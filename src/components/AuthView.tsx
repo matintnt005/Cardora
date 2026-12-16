@@ -292,11 +292,14 @@ export function AuthView({
       setError(t.invalidUsername);
       return;
     }
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
     setTransitioning(true);
     window.setTimeout(() => {
       setTransitioning(false);
       setFlipped(true);
-      window.setTimeout(() => passwordRef.current?.focus(), 240);
+      window.setTimeout(() => passwordRef.current?.focus(), 280);
     }, 520);
   };
 
@@ -512,7 +515,15 @@ export function AuthView({
                 }`}
               >
                 {/* Front Face: Centered Weighted Username with Bending Elastic Line */}
-                <div className="backface-hidden orbit-card-surface absolute inset-0 flex flex-col items-center justify-center rounded-2xl px-6 py-5">
+                <div
+                  aria-hidden={flipped}
+                  style={{ transform: 'translateZ(2px)' }}
+                  className={`backface-hidden orbit-card-surface absolute inset-0 flex flex-col items-center justify-center rounded-2xl px-6 py-5 transition-[opacity,visibility] duration-75 ${
+                    flipped
+                      ? 'pointer-events-none invisible opacity-0 delay-[180ms]'
+                      : 'pointer-events-auto visible opacity-100 delay-[180ms]'
+                  }`}
+                >
                   <span className="absolute top-3.5 inset-inline-end-4 text-[11px] text-white/40">
                     {t.usernameLabel}
                   </span>
@@ -523,6 +534,8 @@ export function AuthView({
                       type="text"
                       dir="ltr"
                       autoComplete="username"
+                      disabled={flipped}
+                      tabIndex={flipped ? -1 : 0}
                       value={username}
                       onChange={(e) => handleUsernameChange(e.target.value)}
                       onKeyDown={(e) => {
@@ -586,6 +599,8 @@ export function AuthView({
 
                   <button
                     type="button"
+                    disabled={flipped}
+                    tabIndex={flipped ? -1 : 0}
                     onClick={handleToPassword}
                     className="mt-2 inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-[#fef08a] via-[#facc15] to-[#f59e0b] px-6 py-2.5 text-sm font-bold text-black hover:brightness-105 active:scale-[0.98] transition-all cursor-pointer"
                   >
@@ -599,7 +614,15 @@ export function AuthView({
                 </div>
 
                 {/* Back Face: Password with Character-by-Character Travelling Eye Blur */}
-                <div className="backface-hidden rotate-y-180 orbit-card-surface-active absolute inset-0 flex flex-col items-center justify-center rounded-2xl px-6 py-5">
+                <div
+                  aria-hidden={!flipped}
+                  style={{ transform: 'rotateY(180deg) translateZ(2px)' }}
+                  className={`backface-hidden orbit-card-surface-active absolute inset-0 flex flex-col items-center justify-center rounded-2xl px-6 py-5 transition-[opacity,visibility] duration-75 ${
+                    flipped
+                      ? 'pointer-events-auto visible opacity-100 delay-[180ms]'
+                      : 'pointer-events-none invisible opacity-0 delay-[180ms]'
+                  }`}
+                >
                   <span className="absolute top-3.5 inset-inline-end-4 text-[11px] text-white/45">
                     {t.passwordLabel}
                   </span>
@@ -659,6 +682,8 @@ export function AuthView({
                         ref={passwordRef}
                         type="text"
                         dir="ltr"
+                        disabled={!flipped}
+                        tabIndex={flipped ? 0 : -1}
                         spellCheck={false}
                         autoCapitalize="off"
                         autoCorrect="off"
@@ -687,6 +712,8 @@ export function AuthView({
                     <button
                       ref={eyeBtnRef}
                       type="button"
+                      disabled={!flipped}
+                      tabIndex={flipped ? 0 : -1}
                       onClick={handleEyeToggleClick}
                       aria-label={
                         isPasswordBlurred ? t.revealPasswordAria : t.blurPasswordAria
@@ -725,7 +752,8 @@ export function AuthView({
 
                   <button
                     type="button"
-                    disabled={submitting}
+                    disabled={!flipped || submitting}
+                    tabIndex={flipped ? 0 : -1}
                     onClick={handleSubmit}
                     className="mt-4 inline-flex items-center justify-center rounded-full bg-gradient-to-r from-[#fef08a] via-[#facc15] to-[#f59e0b] px-6 py-2.5 text-sm font-bold text-black hover:brightness-105 disabled:opacity-50 active:scale-[0.98] transition-all cursor-pointer"
                   >
@@ -737,7 +765,12 @@ export function AuthView({
                   </button>
                   <button
                     type="button"
+                    disabled={!flipped}
+                    tabIndex={flipped ? 0 : -1}
                     onClick={() => {
+                      if (document.activeElement instanceof HTMLElement) {
+                        document.activeElement.blur();
+                      }
                       sweepRunIdRef.current += 1;
                       setTravellingEye((prev) => ({ ...prev, active: false }));
                       setActiveSweepIndex(null);

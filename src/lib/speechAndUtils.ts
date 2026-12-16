@@ -23,18 +23,97 @@ export function parseBulkLine(line: string): { word: string; meaning: string } |
   return null;
 }
 
-export function speakWord(word: string): void {
+let sharedAudio: HTMLAudioElement | null = null;
+let activeUtterance: SpeechSynthesisUtterance | null = null;
+let fallbackSpeechTimer: number | null = null;
+
+function fallbackWebSpeech(clean: string): void {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-  const clean = word.trim();
-  if (!clean) return;
   try {
-    window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(clean);
-    utter.lang = 'en-US';
-    utter.rate = 0.92;
-    window.speechSynthesis.speak(utter);
+    const synth = window.speechSynthesis;
+    const wasActive = synth.speaking || synth.pending;
+    if (wasActive) {
+      synth.cancel();
+    }
+    if (synth.paused) {
+      synth.resume();
+    }
+
+    const runSpeak = () => {
+      try {
+        const utter = new SpeechSynthesisUtterance(clean);
+        utter.lang = 'en-US';
+        utter.rate = 0.92;
+        const voices = synth.getVoices?.() || [];
+        const enVoice =
+          voices.find((v) => /^en[-_]US/i.test(v.lang)) ||
+          voices.find((v) => /^en/i.test(v.lang));
+        if (enVoice) {
+          utter.voice = enVoice;
+        }
+        // Keep strong ref so mobile WebKit/Blink doesn't GC utterance mid-speech
+        activeUtterance = utter;
+        utter.onend = () => {
+          if (activeUtterance === utter) activeUtterance = null;
+        };
+        utter.onerror = () => {
+          if (activeUtterance === utter) activeUtterance = null;
+        };
+        synth.speak(utter);
+      } catch {
+        // Ignore if speech synthesis is blocked
+      }
+    };
+
+    if (fallbackSpeechTimer) {
+      window.clearTimeout(fallbackSpeechTimer);
+      fallbackSpeechTimer = null;
+    }
+
+    // Small delay after cancel() avoids a Chrome Android / iOS Safari bug that drops new utterances
+    if (wasActive) {
+      fallbackSpeechTimer = window.setTimeout(runSpeak, 65);
+    } else {
+      runSpeak();
+    }
   } catch {
     // Ignore if speech synthesis is unavailable
+  }
+}
+
+export function speakWord(word: string): void {
+  if (typeof window === 'undefined') return;
+  const clean = word.trim();
+  if (!clean) return;
+
+  try {
+    if (!sharedAudio) {
+      sharedAudio = new Audio();
+      sharedAudio.preload = 'auto';
+    }
+
+    const audio = sharedAudio;
+    let fellBack = false;
+    const triggerFallback = () => {
+      if (fellBack) return;
+      fellBack = true;
+      fallbackWebSpeech(clean);
+    };
+
+    audio.pause();
+    audio.onended = null;
+    audio.onerror = triggerFallback;
+    audio.src = `/api/tts?word=${encodeURIComponent(clean)}`;
+
+    // Call .play() synchronously inside the user tap/click handler so iOS Safari allows playback
+    const playPromise = audio.play();
+    if (playPromise && typeof playPromise.catch === 'function') {
+      playPromise.catch(() => {
+        triggerFallback();
+      });
+    }
+  } catch {
+    fallbackWebSpeech(clean);
   }
 }
 

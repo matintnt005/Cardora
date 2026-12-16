@@ -1,0 +1,1706 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>کارت‌های واژگان</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: radial-gradient(circle at 30% 0%, #241f3d 0%, #14111f 45%, #0b0a13 100%);
+    font-family: -apple-system, 'Segoe UI', Tahoma, sans-serif;
+    color: #f2f0f7;
+    display: flex;
+    justify-content: center;
+    padding: 40px 16px 80px;
+  }
+  #app { width: 100%; max-width: 480px; position: relative; }
+  .hidden { display: none !important; }
+
+  #lang-toggle-wrap { display: flex; justify-content: center; margin-bottom: 14px; }
+  #lang-scene { perspective: 600px; width: 64px; height: 34px; }
+  #lang-flip {
+    position: relative; width: 100%; height: 100%; cursor: pointer;
+    transform-style: preserve-3d; transition: transform 0.45s cubic-bezier(.4,.2,.2,1);
+  }
+  #lang-flip.flipped { transform: rotateY(180deg); }
+  .lang-face {
+    position: absolute; inset: 0; backface-visibility: hidden; border-radius: 8px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 13px; font-weight: 600; letter-spacing: 0.5px;
+    background: rgba(255,255,255,0.06); border: 1px solid rgba(179,157,219,0.3);
+  }
+  .lang-face-back { transform: rotateY(180deg); }
+
+  h1 {
+    font-size: 24px; font-weight: 600; text-align: center; margin: 0 0 4px;
+    background: linear-gradient(90deg, #b39ddb, #f48fb1);
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;
+  }
+  #count-line, #auth-sub { text-align: center; color: #8b87a3; font-size: 13px; margin: 0 0 28px; }
+
+  #topbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; gap: 8px; }
+  #topbar #welcome-line { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #topbar span { font-size: 14px; color: #cfcbe0; }
+  #logout-btn {
+    background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.12);
+    color: #f2f0f7; border-radius: 10px; padding: 7px 12px; font-size: 12px; cursor: pointer;
+  }
+  #logout-btn:hover { background: rgba(255,255,255,0.1); }
+
+  /* Mastered-words badge (top-left of the main screen) */
+  #mastered-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    background: linear-gradient(90deg, #7e57c2, #d84f8c);
+    border: none;
+    color: #fff;
+    border-radius: 999px;
+    padding: 6px 12px;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  #mastered-badge:hover { filter: brightness(1.08); }
+
+  #mastered-modal {
+    position: fixed;
+    inset: 0;
+    background: rgba(11,10,19,0.78);
+    backdrop-filter: blur(3px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 998;
+    padding: 24px 16px;
+  }
+  #mastered-modal-box {
+    width: 100%;
+    max-width: 420px;
+    max-height: 78vh;
+    display: flex;
+    flex-direction: column;
+    background: linear-gradient(150deg, #241f3d, #17132a);
+    border: 1px solid rgba(179,157,219,0.3);
+    border-radius: 20px;
+    box-shadow: 0 20px 60px rgba(0,0,0,0.6);
+    overflow: hidden;
+  }
+  #mastered-modal-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 16px 18px;
+    border-bottom: 1px solid rgba(255,255,255,0.08);
+    font-weight: 600;
+  }
+  #mastered-close-btn {
+    background: transparent;
+    border: none;
+    color: #8b87a3;
+    font-size: 18px;
+    cursor: pointer;
+    padding: 2px 6px;
+  }
+  #mastered-list { overflow-y: auto; padding: 10px 18px 18px; }
+  .mastered-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 10px 0;
+    border-top: 1px solid rgba(255,255,255,0.06);
+    gap: 8px;
+  }
+  .mastered-row:first-child { border-top: none; }
+  .mastered-row .w { font-weight: 600; }
+  .mastered-row .m { color: #8b87a3; font-size: 13px; }
+  .unmaster-btn {
+    background: rgba(255,255,255,0.06);
+    border: 1px solid rgba(255,255,255,0.14);
+    color: #cfcbe0;
+    border-radius: 8px;
+    padding: 5px 9px;
+    font-size: 12px;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .unmaster-btn:hover { background: rgba(255,255,255,0.12); }
+  #mastered-empty { color: #6f6b87; font-size: 13px; text-align: center; padding: 24px 0; }
+
+  #mark-reviewed-btn {
+    width: 100%;
+    background: linear-gradient(90deg, #2f9e83, #4fd1c5);
+    border: none;
+    color: #0b0a13;
+    font-weight: 700;
+    border-radius: 12px;
+    padding: 12px;
+    font-size: 14px;
+    cursor: pointer;
+    margin-bottom: 14px;
+  }
+  #mark-reviewed-btn:hover { filter: brightness(1.05); }
+  #mark-reviewed-btn:disabled { opacity: 0.4; cursor: default; }
+
+  #flip-card.graduate {
+    animation: graduateFly 0.65s cubic-bezier(.3,.6,.4,1) forwards;
+  }
+  @keyframes graduateFly {
+    0% { transform: translate(0,0) scale(1); opacity: 1; }
+    100% { transform: translate(-160%, -170%) scale(0.15); opacity: 0; }
+  }
+
+  #auto-categorize-btn {
+    width: 100%;
+    background: transparent;
+    border: 1px dashed rgba(255,255,255,0.2);
+    color: #4fd1c5;
+    border-radius: 12px;
+    padding: 10px;
+    font-size: 13px;
+    cursor: pointer;
+    margin-top: 10px;
+  }
+  #auto-categorize-btn:hover { background: rgba(255,255,255,0.04); }
+  #auto-categorize-btn:disabled { opacity: 0.5; cursor: default; }
+  #auto-categorize-progress { display: none; font-size: 12px; color: #8b87a3; margin-top: 8px; text-align: center; }
+
+
+  /* Category chips */
+  #category-section { margin-bottom: 22px; }
+  #category-header {
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: 12px; color: #8b87a3; margin-bottom: 8px;
+  }
+  #manage-cat-btn {
+    background: transparent; border: none; color: #8b87a3; cursor: pointer; font-size: 15px; padding: 2px 6px;
+  }
+  #manage-cat-btn.active { color: #f48fb1; }
+  #category-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .cat-chip-wrap { position: relative; display: inline-flex; }
+  .cat-chip {
+    border: 1px solid rgba(255,255,255,0.14);
+    background: rgba(255,255,255,0.045);
+    color: #cfcbe0;
+    border-radius: 999px;
+    padding: 7px 14px;
+    font-size: 13px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    transition: transform 0.1s, background 0.15s;
+  }
+  .cat-chip:active { transform: scale(0.96); }
+  .cat-chip[data-cat]:not([data-cat="__all__"]):not([data-cat="__nocat__"]) {
+    background: hsla(var(--hue, 260), 55%, 55%, 0.16);
+    border-color: hsla(var(--hue, 260), 60%, 65%, 0.4);
+    color: hsl(var(--hue, 260) 70% 82%);
+  }
+  .cat-chip.active {
+    background: linear-gradient(90deg, #7e57c2, #d84f8c) !important;
+    color: #fff !important;
+    border: none !important;
+    font-weight: 600;
+  }
+  .chip-count { font-size: 11px; opacity: 0.75; }
+  .cat-chip-add {
+    background: rgba(255,255,255,0.03);
+    border: 1px dashed rgba(255,255,255,0.25);
+    color: #8b87a3;
+    font-weight: 600;
+  }
+  .chip-remove {
+    position: absolute;
+    top: -6px;
+    inset-inline-end: -6px;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: #2c1c33;
+    border: 1px solid #f28b82;
+    color: #f28b82;
+    font-size: 11px;
+    line-height: 1;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .new-cat-input {
+    background: rgba(0,0,0,0.3);
+    border: 1px solid #b39ddb;
+    border-radius: 999px;
+    color: #f2f0f7;
+    padding: 6px 12px;
+    font-size: 13px;
+    width: 130px;
+    outline: none;
+  }
+  .chip-confirm {
+    background: linear-gradient(90deg, #7e57c2, #d84f8c);
+    border: none;
+    color: #fff;
+    border-radius: 50%;
+    width: 30px;
+    height: 30px;
+    margin-inline-start: 6px;
+    cursor: pointer;
+    font-size: 13px;
+  }
+  #add-category-hint { font-size: 11px; color: #6f6b87; margin: 0 0 12px; }
+  #add-category-hint b { color: #b39ddb; }
+
+  .scene { perspective: 1400px; height: 220px; margin-bottom: 18px; position: relative; }
+  .flip-card {
+    position: relative; width: 100%; height: 100%;
+    transform-style: preserve-3d; transition: transform 0.5s cubic-bezier(.4,.2,.2,1);
+  }
+  .flip-card.flipped { transform: rotateY(180deg); }
+  .face {
+    position: absolute; inset: 0; backface-visibility: hidden; border-radius: 20px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    text-align: center; padding: 24px;
+    box-shadow: 0 12px 40px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.06);
+  }
+  .face-front { background: linear-gradient(150deg, #362f57, #221c38); border: 1px solid rgba(179,157,219,0.25); cursor: pointer; }
+  .face-back { background: linear-gradient(150deg, #4a2f4d, #2c1c33); border: 1px solid rgba(244,143,177,0.3); transform: rotateY(180deg); }
+  .face-label { position: absolute; top: 14px; inset-inline-end: 18px; font-size: 11px; letter-spacing: 0.5px; color: rgba(255,255,255,0.35); }
+  .face-text { font-size: 26px; font-weight: 600; line-height: 1.4; word-break: break-word; }
+  #hint { text-align: center; font-size: 12px; color: #6f6b87; margin: 0 0 18px; }
+
+  #auth-tabs { display: flex; gap: 8px; margin-bottom: 20px; }
+  .tab-btn {
+    flex: 1; padding: 10px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.1);
+    background: rgba(255,255,255,0.03); color: #8b87a3; font-size: 14px; cursor: pointer;
+  }
+  .tab-btn.active { background: linear-gradient(90deg, #7e57c2, #d84f8c); color: #fff; border: none; font-weight: 600; }
+  .auth-input {
+    width: 85%; background: rgba(0,0,0,0.25); border: 1px solid rgba(255,255,255,0.15);
+    border-radius: 10px; color: #f2f0f7; padding: 12px 14px; font-size: 16px; outline: none; text-align: center;
+  }
+  .auth-input:focus { border-color: #b39ddb; }
+  .face-btn {
+    margin-top: 16px; background: linear-gradient(90deg, #7e57c2, #d84f8c); border: none; color: #fff;
+    font-weight: 600; border-radius: 10px; padding: 10px 22px; font-size: 14px; cursor: pointer;
+  }
+  .back-link { margin-top: 10px; font-size: 12px; color: #8b87a3; cursor: pointer; text-decoration: underline; }
+  #auth-error { display: none; text-align: center; font-size: 13px; color: #f28b82; margin-bottom: 12px; }
+  #auth-security-note { font-size: 11px; color: #6f6b87; text-align: center; margin-top: 6px; }
+
+  /* Small always-spinning corner card on the login screen */
+  #corner-spin-wrap { text-align: left; margin-bottom: 4px; perspective: 400px; }
+  #corner-spin-card {
+    display: inline-flex;
+    width: 36px;
+    height: 46px;
+    border-radius: 9px;
+    background: linear-gradient(150deg, #362f57, #221c38);
+    border: 1px solid rgba(179,157,219,0.4);
+    align-items: center;
+    justify-content: center;
+    font-size: 16px;
+    transform-style: preserve-3d;
+    animation: cornerSpin 3.2s ease-in-out infinite;
+  }
+  @keyframes cornerSpin {
+    0%   { transform: rotate3d(1, 1, 0, 0deg); }
+    18%  { transform: rotate3d(1, 1, 0, 150deg); }
+    30%  { transform: rotate3d(1, 1, 0, 180deg); }
+    70%  { transform: rotate3d(1, 1, 0, 230deg); }
+    82%  { transform: rotate3d(1, 1, 0, 360deg); }
+    100% { transform: rotate3d(1, 1, 0, 360deg); }
+  }
+
+  /* 3-second loading ring shown while moving from username to password */
+  #auth-loading { position: absolute; inset: 0; border-radius: 20px; z-index: 5; }
+  .auth-loading-ring { position: absolute; inset: 0; border-radius: 20px; overflow: hidden; }
+  .auth-loading-ring::before {
+    content: '';
+    position: absolute;
+    inset: -35%;
+    background: conic-gradient(from 0deg, #7e57c2, #d84f8c, #b39ddb, #ffd54f, #7e57c2);
+    animation: ringSpin 0.9s linear infinite;
+  }
+  .auth-loading-ring-inner {
+    position: absolute;
+    inset: 4px;
+    border-radius: 16px;
+    background: linear-gradient(150deg, #221c38, #17132a);
+  }
+  @keyframes ringSpin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+
+  .controls { display: flex; gap: 10px; margin-bottom: 22px; }
+  .icon-btn, .add-btn, .lookup-btn {
+    border: 1px solid rgba(255,255,255,0.12); background: rgba(255,255,255,0.04); color: #f2f0f7;
+    border-radius: 12px; padding: 12px; font-size: 14px; cursor: pointer; transition: background 0.15s, transform 0.1s;
+  }
+  .icon-btn:hover, .add-btn:hover, .lookup-btn:hover { background: rgba(255,255,255,0.09); }
+  .icon-btn:active, .add-btn:active, .lookup-btn:active { transform: scale(0.97); }
+  .icon-btn { flex: 1; }
+
+  #dots { display: flex; justify-content: center; gap: 6px; margin-bottom: 18px; flex-wrap: wrap; }
+  .dot { width: 6px; height: 6px; border-radius: 50%; background: rgba(255,255,255,0.15); }
+  .dot.active { background: #b39ddb; width: 18px; border-radius: 4px; }
+
+  .field-label { display: block; font-size: 12px; color: #8b87a3; margin: 0 0 6px; }
+  select { width: 100%; background: rgba(0,0,0,0.25); border: 1px solid rgba(255,255,255,0.1); border-radius: 10px; color: #f2f0f7; padding: 10px 12px; font-size: 14px; margin-bottom: 12px; outline: none; }
+
+  #form-box { background: rgba(255,255,255,0.035); border: 1px solid rgba(255,255,255,0.08); border-radius: 16px; padding: 18px; margin-bottom: 24px; }
+  #form-box input[type="text"] {
+    width: 100%; background: rgba(0,0,0,0.25); border: 1px solid rgba(255,255,255,0.1); border-radius: 10px;
+    color: #f2f0f7; padding: 10px 12px; font-size: 15px; margin-bottom: 12px; outline: none;
+  }
+  #form-box input:focus { border-color: #b39ddb; }
+  .word-row { display: flex; gap: 8px; align-items: flex-start; }
+  .word-row > div { flex: 1; }
+  .lookup-btn { white-space: nowrap; padding: 10px 14px; height: 42px; }
+  .add-btn { width: 100%; background: linear-gradient(90deg, #7e57c2, #d84f8c); border: none; font-weight: 600; padding: 13px; }
+  #form-error { display: none; font-size: 13px; color: #f28b82; margin-top: 10px; }
+
+  #bulk-toggle-btn {
+    width: 100%;
+    background: transparent;
+    border: 1px dashed rgba(255,255,255,0.2);
+    color: #b39ddb;
+    border-radius: 12px;
+    padding: 10px;
+    font-size: 13px;
+    cursor: pointer;
+    margin-top: 12px;
+  }
+  #bulk-toggle-btn:hover { background: rgba(255,255,255,0.04); }
+  #bulk-panel { margin-top: 14px; padding-top: 14px; border-top: 1px dashed rgba(255,255,255,0.1); }
+  #bulk-format-hint { margin-bottom: 8px; }
+  #bulk-textarea {
+    width: 100%;
+    min-height: 130px;
+    background: rgba(0,0,0,0.25);
+    border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 10px;
+    color: #f2f0f7;
+    padding: 10px 12px;
+    font-size: 14px;
+    outline: none;
+    resize: vertical;
+    font-family: inherit;
+    margin-bottom: 10px;
+  }
+  #bulk-textarea:focus { border-color: #b39ddb; }
+  .bulk-actions { display: flex; gap: 8px; }
+  .bulk-actions button { flex: 1; }
+  .bulk-actions #bulk-cancel-btn {
+    border: 1px solid rgba(255,255,255,0.12);
+    background: rgba(255,255,255,0.04);
+    color: #f2f0f7;
+    border-radius: 12px;
+    padding: 12px;
+    font-size: 14px;
+    cursor: pointer;
+  }
+  #bulk-result { display: none; font-size: 13px; color: #cfcbe0; margin-top: 10px; }
+
+  #lookup-panel {
+    display: none; background: rgba(0,0,0,0.25); border: 1px solid rgba(179,157,219,0.25); border-radius: 10px;
+    padding: 12px; margin-bottom: 12px; font-size: 13px; line-height: 1.8; color: #cfcbe0; max-height: 160px; overflow-y: auto;
+  }
+  #lookup-panel b { color: #f2f0f7; }
+  #lookup-panel .syn-tag {
+    display: inline-block; background: rgba(179,157,219,0.15); border: 1px solid rgba(179,157,219,0.3);
+    border-radius: 6px; padding: 2px 8px; margin: 2px 3px 0 0; font-size: 12px; cursor: pointer;
+  }
+  #lookup-panel .syn-tag:hover { background: rgba(179,157,219,0.3); }
+
+  .cat-heading { font-size: 12px; color: #b39ddb; margin: 18px 0 4px; padding-bottom: 4px; border-bottom: 1px solid rgba(179,157,219,0.2); }
+  .row { display: flex; justify-content: space-between; align-items: center; padding: 12px 4px; border-top: 1px solid rgba(255,255,255,0.06); gap: 8px; }
+  .row .w { font-weight: 600; }
+  .row .m { color: #8b87a3; font-size: 14px; }
+  .row-actions { display: flex; gap: 2px; flex-shrink: 0; }
+  .row-btn { background: transparent; border: none; color: #6f6b87; cursor: pointer; padding: 6px; font-size: 15px; }
+  .row-btn.del:hover { color: #f28b82; }
+  .row-btn.edit:hover { color: #b39ddb; }
+
+  .edit-row { padding: 12px 4px; border-top: 1px solid rgba(255,255,255,0.06); }
+  .edit-row input, .edit-row select {
+    width: 100%; background: rgba(0,0,0,0.25); border: 1px solid rgba(255,255,255,0.1); border-radius: 8px;
+    color: #f2f0f7; padding: 8px 10px; font-size: 14px; margin-bottom: 8px; outline: none;
+  }
+  .edit-actions { display: flex; gap: 8px; }
+  .edit-actions button {
+    flex: 1; border-radius: 8px; border: 1px solid rgba(255,255,255,0.12); background: rgba(255,255,255,0.05);
+    color: #f2f0f7; padding: 8px; font-size: 13px; cursor: pointer;
+  }
+  .edit-actions .save-btn { background: linear-gradient(90deg, #7e57c2, #d84f8c); border: none; font-weight: 600; }
+
+  #export-btn {
+    width: 100%;
+    background: rgba(255,255,255,0.04);
+    border: 1px solid rgba(255,255,255,0.14);
+    color: #f2f0f7;
+    border-radius: 12px;
+    padding: 12px;
+    font-size: 14px;
+    cursor: pointer;
+    margin-bottom: 18px;
+  }
+  #export-btn:hover { background: rgba(255,255,255,0.09); }
+
+  #print-area { display: none; }
+  @media print {
+    body * { visibility: hidden; }
+    #print-area, #print-area * { visibility: visible; }
+    #print-area {
+      display: block;
+      position: absolute;
+      top: 0; left: 0;
+      width: 100%;
+      background: #fff;
+      color: #111;
+      padding: 20px;
+      font-family: -apple-system, 'Segoe UI', Tahoma, sans-serif;
+    }
+    #print-area h2 { margin: 0 0 4px; }
+    #print-area .print-sub { color: #555; font-size: 12px; margin: 0 0 20px; }
+    #print-area .print-cat { font-size: 14px; font-weight: 700; margin: 18px 0 6px; border-bottom: 1px solid #ccc; padding-bottom: 4px; }
+    #print-area table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    #print-area td { padding: 5px 4px; border-bottom: 1px solid #eee; vertical-align: top; }
+    #print-area td.w { font-weight: 600; width: 40%; }
+  }
+
+  /* Celebration overlay */
+  #celebrate-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(11,10,19,0.78);
+    backdrop-filter: blur(3px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 999;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.35s ease;
+  }
+  #celebrate-overlay.show { opacity: 1; pointer-events: all; }
+  #celebrate-stage {
+    position: relative;
+    width: 180px;
+    height: 180px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  #celebrate-card {
+    width: 120px;
+    height: 150px;
+    border-radius: 20px;
+    background: linear-gradient(150deg, #362f57, #221c38);
+    border: 1px solid rgba(179,157,219,0.4);
+    box-shadow: 0 16px 50px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.08);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 46px;
+    transform-style: preserve-3d;
+  }
+  #celebrate-card.spin-normal { animation: spinNormal 2s linear; }
+  #celebrate-card.spin-fast { animation: spinFast 1s cubic-bezier(.3,.1,.3,1); }
+  @keyframes spinNormal { from { transform: rotateY(0deg); } to { transform: rotateY(720deg); } }
+  @keyframes spinFast { from { transform: rotateY(0deg); } to { transform: rotateY(1080deg); } }
+
+  .confetti-piece {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 8px;
+    height: 8px;
+    border-radius: 2px;
+    pointer-events: none;
+    animation: confettiFly 1.3s ease-out forwards;
+  }
+  @keyframes confettiFly {
+    0% { transform: translate(-50%,-50%) rotate(0deg) scale(1); opacity: 1; }
+    100% { transform: translate(calc(-50% + var(--tx)), calc(-50% + var(--ty))) rotate(var(--rot)) scale(0.6); opacity: 0; }
+  }
+</style>
+
+<script src="https://www.gstatic.com/firebasejs/10.13.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.13.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.13.2/firebase-firestore-compat.js"></script>
+</head>
+<body>
+<div id="app">
+
+  <div id="lang-toggle-wrap">
+    <div id="lang-scene">
+      <div id="lang-flip">
+        <div class="lang-face lang-face-front">EN</div>
+        <div class="lang-face lang-face-back">فا</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- AUTH SCREEN -->
+  <div id="auth-screen">
+    <div id="corner-spin-wrap"><div id="corner-spin-card">📚</div></div>
+    <h1 data-i18n="appTitle"></h1>
+    <p id="auth-sub" data-i18n="authSub"></p>
+
+    <div id="auth-tabs">
+      <button class="tab-btn active" id="tab-login" data-mode="login" data-i18n="login"></button>
+      <button class="tab-btn" id="tab-signup" data-mode="signup" data-i18n="signup"></button>
+    </div>
+
+    <p id="auth-error"></p>
+
+    <div class="scene">
+      <div class="flip-card" id="auth-flip">
+        <div class="face face-front" id="auth-front">
+          <span class="face-label" data-i18n="usernameLabel"></span>
+          <input class="auth-input" id="username-input" type="text" autocomplete="off" />
+          <button class="face-btn" id="to-password-btn" data-i18n="continueBtn"></button>
+        </div>
+        <div class="face face-back">
+          <span class="face-label" data-i18n="passwordLabel"></span>
+          <input class="auth-input" id="password-input" type="password" autocomplete="off" />
+          <button class="face-btn" id="auth-submit-btn"></button>
+          <span class="back-link" id="back-to-username" data-i18n="editUsername"></span>
+        </div>
+      </div>
+      <div id="auth-loading" class="hidden">
+        <div class="auth-loading-ring"><div class="auth-loading-ring-inner"></div></div>
+      </div>
+    </div>
+    <p id="auth-security-note" data-i18n="securityNote"></p>
+  </div>
+
+  <!-- MAIN APP SCREEN -->
+  <div id="main-screen" class="hidden">
+    <div id="topbar">
+      <span id="welcome-line"></span>
+      <button id="logout-btn" data-i18n="logout"></button>
+      <button id="mastered-badge" class="hidden">🎓 <span id="mastered-count">0</span></button>
+    </div>
+    <h1 data-i18n="appTitle"></h1>
+    <p id="count-line"></p>
+
+    <button id="export-btn" data-i18n="exportPdf"></button>
+
+    <div id="category-section">
+      <div id="category-header">
+        <span data-i18n="categoriesLabel"></span>
+        <button id="manage-cat-btn" aria-label="manage categories">⚙</button>
+      </div>
+      <div id="category-chips"></div>
+    </div>
+
+    <div class="scene">
+      <div class="flip-card" id="flip-card">
+        <div class="face face-front">
+          <span class="face-label" data-i18n="wordLabel"></span>
+          <span class="face-text" id="front-text"></span>
+        </div>
+        <div class="face face-back">
+          <span class="face-label" data-i18n="meaningLabel"></span>
+          <span class="face-text" id="back-text"></span>
+        </div>
+      </div>
+    </div>
+    <p id="hint"></p>
+
+    <button id="mark-reviewed-btn"></button>
+
+    <div class="controls" id="controls">
+      <button class="icon-btn" id="prev-btn" data-i18n="prevBtn"></button>
+      <button class="icon-btn" id="shuffle-btn" data-i18n="shuffleBtn"></button>
+      <button class="icon-btn" id="next-btn" data-i18n="nextBtn"></button>
+    </div>
+    <div id="dots"></div>
+
+    <div id="form-box">
+      <label class="field-label" for="word-input" data-i18n="wordFieldLabel"></label>
+      <div class="word-row">
+        <div><input id="word-input" type="text" /></div>
+        <button class="lookup-btn" id="lookup-btn" data-i18n="dictionarySearch"></button>
+      </div>
+      <div id="lookup-panel"></div>
+      <label class="field-label" for="meaning-input" data-i18n="meaningFieldLabel"></label>
+      <input id="meaning-input" type="text" />
+      <p id="add-category-hint"></p>
+      <button class="add-btn" id="add-btn" data-i18n="addCard"></button>
+      <p id="form-error"></p>
+
+      <button id="bulk-toggle-btn" data-i18n="bulkToggle"></button>
+      <div id="bulk-panel" class="hidden">
+        <p class="field-label" id="bulk-format-hint" data-i18n="bulkFormatHint"></p>
+        <textarea id="bulk-textarea" rows="6"></textarea>
+        <div class="bulk-actions">
+          <button class="add-btn" id="bulk-confirm-btn" data-i18n="bulkConfirm"></button>
+          <button id="bulk-cancel-btn" data-i18n="cancel"></button>
+        </div>
+        <p id="bulk-result"></p>
+      </div>
+
+      <button id="auto-categorize-btn" data-i18n="autoCategorizeBtn"></button>
+      <p id="auto-categorize-progress"></p>
+    </div>
+
+    <div id="list-area"></div>
+  </div>
+
+  <div id="mastered-modal" class="hidden">
+    <div id="mastered-modal-box">
+      <div id="mastered-modal-header">
+        <span data-i18n="masteredTitle"></span>
+        <button id="mastered-close-btn">✕</button>
+      </div>
+      <div id="mastered-list"></div>
+    </div>
+  </div>
+
+</div>
+
+<div id="print-area"></div>
+<div id="celebrate-overlay">
+  <div id="celebrate-stage">
+    <div id="celebrate-card">🎉</div>
+  </div>
+</div>
+<datalist id="category-list"></datalist>
+
+<script>
+(function () {
+  // ---------- Translations ----------
+  const translations = {
+    fa: {
+      appTitle: 'کارت‌های واژگان',
+      authSub: 'برای ذخیره‌ی کارت‌هات وارد شو یا حساب بساز',
+      login: 'ورود',
+      signup: 'ثبت‌نام',
+      usernameLabel: 'یوزرنیم',
+      passwordLabel: 'پسورد',
+      continueBtn: 'ادامه ›',
+      editUsername: '‹ ویرایش یوزرنیم',
+      securityNote: 'حسابت با یه دیتابیس واقعی ذخیره می‌شه و از هر گوشی و لپ‌تاپی که باهاش وارد شی در دسترسه.',
+      createAccount: 'ساخت حساب',
+      hello: 'سلام، ',
+      logout: 'خروج',
+      cardsCount: (n) => `${n} کارت`,
+      createYourCards: 'کارت‌های خودت رو بساز',
+      categoriesLabel: 'دسته‌ها',
+      all: 'همه',
+      noCategory: 'بدون دسته',
+      newCategoryPlaceholder: 'اسم دسته جدید',
+      addingToAll: 'کارت جدید بدون دسته اضافه می‌شه',
+      addingToCategory: (name) => `کارت جدید به دسته «${name}» اضافه می‌شه`,
+      wordLabel: 'کلمه',
+      meaningLabel: 'معنی',
+      hintFlip: 'روی کارت بزن تا معنی رو ببینی',
+      hintEmptyCategory: 'کارتی توی این دسته نیست',
+      hintNoCards: 'هنوز کارتی نساخته‌ای — پایین رو پر کن',
+      prevBtn: '‹ قبلی',
+      shuffleBtn: 'مخلوط',
+      nextBtn: 'بعدی ›',
+      wordFieldLabel: 'کلمه (انگلیسی)',
+      wordPlaceholder: 'مثلاً apple',
+      dictionarySearch: 'جستجو در دیکشنری',
+      meaningFieldLabel: 'معنی',
+      meaningPlaceholder: 'مثلاً سیب',
+      categoryFieldLabel: 'دسته',
+      addCard: 'افزودن کارت',
+      errNeedBoth: 'کلمه و معنی رو هر دو وارد کن.',
+      save: 'ذخیره',
+      cancel: 'انصراف',
+      editAria: 'ویرایش',
+      deleteAria: 'حذف',
+      removeCatAria: 'حذف دسته',
+      typeWordFirst: 'اول یه کلمه بنویس.',
+      searching: 'در حال جستجو...',
+      synonyms: 'هم‌معنی‌ها',
+      nothingFound: 'چیزی پیدا نشد.',
+      notFoundDict: 'این کلمه در دیکشنری پیدا نشد (فقط کلمات انگلیسی پشتیبانی می‌شن).',
+      dictNetworkBlocked: 'اتصال به دیکشنری برقرار نشد. اگه داخل پیش‌نمایش چت هستی، بعد از آپلود سایت رو یه بار دیگه امتحان کن؛ وگرنه اتصال اینترنتت رو چک کن.',
+      needUsername: 'یوزرنیم رو بنویس.',
+      needBothAuth: 'یوزرنیم و پسورد رو کامل کن.',
+      usernameTaken: 'این یوزرنیم قبلاً گرفته شده.',
+      wrongCredentials: 'یوزرنیم یا پسورد اشتباهه.',
+      invalidUsername: 'یوزرنیم فقط می‌تونه حروف انگلیسی، عدد، نقطه، خط تیره یا زیرخط باشه (حداقل ۳ کاراکتر).',
+      passwordTooShort: 'پسورد باید حداقل ۶ کاراکتر باشه.',
+      networkError: 'اتصال به سرور برقرار نشد. اگه داخل پیش‌نمایش چت هستی طبیعیه — بعد از آپلود روی Netlify امتحان کن.',
+      unknownAuthError: (code) => `مشکلی پیش اومد (${code}). اگه داخل پیش‌نمایش چت هستی، بعد از آپلود روی Netlify دوباره امتحان کن.`,
+      exportPdf: '📄 خروجی PDF از همه‌ی کلمات',
+      printTitle: 'کارت‌های واژگان',
+      printSub: (n) => `${n} کلمه`,
+      printWordCol: 'کلمه',
+      printMeaningCol: 'معنی',
+      bulkToggle: '➕ افزودن گروهی کلمات',
+      bulkFormatHint: 'هر خط یه کلمه، به این شکل: کلمه - معنی (مثلاً: apple - سیب). می‌تونی به‌جای خط‌تیره از «:» یا «،» هم استفاده کنی.',
+      bulkConfirm: 'افزودن همه',
+      bulkEmptyError: 'حداقل یه خط بنویس.',
+      bulkAddedCount: (n) => `${n} کلمه اضافه شد.`,
+      bulkSkippedCount: (n) => ` ${n} خط قابل تشخیص نبود و رد شد.`,
+      bulkFailed: 'مشکلی پیش اومد، دوباره امتحان کن.',
+      markReviewedLabel: (n, total) => `✓ بلدمش (${n} از ${total})`,
+      masteredTitle: 'کلمات یادگرفته‌شده 🎓',
+      masteredEmpty: 'هنوز کلمه‌ای اینجا نیست.',
+      unmasterAria: 'برگردون به مرور',
+      autoCategorizeBtn: '🏷️ دسته‌بندی خودکار کلمات بدون دسته',
+      autoCategorizeProgress: (done, total) => `در حال دسته‌بندی... ${done} از ${total}`,
+      autoCategorizeDone: (n) => `${n} کلمه دسته‌بندی شد.`,
+      autoCategorizeNone: 'همه‌ی کلمات از قبل دسته دارن.',
+      catNoun: 'اسم',
+      catVerb: 'فعل',
+      catAdjective: 'صفت',
+      catAdverb: 'قید',
+      catIdiom: 'اصطلاح و عبارت',
+      catMisc: 'متفرقه'
+    },
+    en: {
+      appTitle: 'Vocabulary Cards',
+      authSub: 'Log in or create an account to save your cards',
+      login: 'Log in',
+      signup: 'Sign up',
+      usernameLabel: 'Username',
+      passwordLabel: 'Password',
+      continueBtn: 'Continue ›',
+      editUsername: '‹ Edit username',
+      securityNote: 'Your account is stored in a real database and stays in sync on every phone or laptop you log in on.',
+      createAccount: 'Create account',
+      hello: 'Hi, ',
+      logout: 'Log out',
+      cardsCount: (n) => `${n} card${n === 1 ? '' : 's'}`,
+      createYourCards: 'Create your own cards',
+      categoriesLabel: 'Categories',
+      all: 'All',
+      noCategory: 'Uncategorized',
+      newCategoryPlaceholder: 'New category name',
+      addingToAll: 'New cards will be uncategorized',
+      addingToCategory: (name) => `New cards will be added to "${name}"`,
+      wordLabel: 'Word',
+      meaningLabel: 'Meaning',
+      hintFlip: 'Tap the card to see the meaning',
+      hintEmptyCategory: 'No cards in this category',
+      hintNoCards: 'No cards yet — add one below',
+      prevBtn: '‹ Prev',
+      shuffleBtn: 'Shuffle',
+      nextBtn: 'Next ›',
+      wordFieldLabel: 'Word (English)',
+      wordPlaceholder: 'e.g. apple',
+      dictionarySearch: 'Look up dictionary',
+      meaningFieldLabel: 'Meaning',
+      meaningPlaceholder: 'e.g. a red fruit',
+      categoryFieldLabel: 'Category',
+      addCard: 'Add card',
+      errNeedBoth: 'Enter both a word and a meaning.',
+      save: 'Save',
+      cancel: 'Cancel',
+      editAria: 'Edit',
+      deleteAria: 'Delete',
+      removeCatAria: 'Remove category',
+      typeWordFirst: 'Type a word first.',
+      searching: 'Searching...',
+      synonyms: 'Synonyms',
+      nothingFound: 'Nothing found.',
+      notFoundDict: 'This word wasn\u2019t found in the dictionary (English words only).',
+      dictNetworkBlocked: 'Couldn\u2019t reach the dictionary. If you\u2019re in the chat preview, try again once the site is hosted; otherwise check your internet connection.',
+      needUsername: 'Enter a username.',
+      needBothAuth: 'Fill in both username and password.',
+      usernameTaken: 'This username is already taken.',
+      wrongCredentials: 'Wrong username or password.',
+      invalidUsername: 'Username can only contain English letters, numbers, dots, dashes or underscores (min 3 characters).',
+      passwordTooShort: 'Password must be at least 6 characters.',
+      networkError: 'Couldn\u2019t reach the server. That\u2019s expected inside the chat preview \u2014 try again once it\u2019s hosted on Netlify.',
+      unknownAuthError: (code) => `Something went wrong (${code}). If you\u2019re in the chat preview, try again once it\u2019s hosted on Netlify.`,
+      exportPdf: '📄 Export all words as PDF',
+      printTitle: 'Vocabulary Cards',
+      printSub: (n) => `${n} word${n === 1 ? '' : 's'}`,
+      printWordCol: 'Word',
+      printMeaningCol: 'Meaning',
+      bulkToggle: '➕ Bulk add words',
+      bulkFormatHint: 'One word per line, like: word - meaning (e.g. apple - a red fruit). You can also use ":" or "," instead of the dash.',
+      bulkConfirm: 'Add all',
+      bulkEmptyError: 'Write at least one line.',
+      bulkAddedCount: (n) => `${n} word${n === 1 ? '' : 's'} added.`,
+      bulkSkippedCount: (n) => ` ${n} line${n === 1 ? '' : 's'} couldn\u2019t be read and ${n === 1 ? 'was' : 'were'} skipped.`,
+      bulkFailed: 'Something went wrong, try again.',
+      markReviewedLabel: (n, total) => `✓ Got it (${n}/${total})`,
+      masteredTitle: 'Learned words 🎓',
+      masteredEmpty: 'Nothing here yet.',
+      unmasterAria: 'Send back to review',
+      autoCategorizeBtn: '🏷️ Auto-categorize uncategorized words',
+      autoCategorizeProgress: (done, total) => `Categorizing... ${done}/${total}`,
+      autoCategorizeDone: (n) => `${n} word${n === 1 ? '' : 's'} categorized.`,
+      autoCategorizeNone: 'Every word already has a category.',
+      catNoun: 'Nouns',
+      catVerb: 'Verbs',
+      catAdjective: 'Adjectives',
+      catAdverb: 'Adverbs',
+      catIdiom: 'Idioms & Phrases',
+      catMisc: 'Misc'
+    }
+  };
+  let lang = 'fa';
+  function t(key, ...args) {
+    const val = translations[lang][key];
+    return typeof val === 'function' ? val(...args) : val;
+  }
+
+  const langFlip = document.getElementById('lang-flip');
+  langFlip.addEventListener('click', () => setLang(lang === 'fa' ? 'en' : 'fa'));
+
+  function setLang(newLang) {
+    lang = newLang;
+    langFlip.classList.toggle('flipped', lang === 'fa');
+    document.documentElement.setAttribute('lang', lang);
+    document.documentElement.setAttribute('dir', lang === 'fa' ? 'rtl' : 'ltr');
+
+    document.querySelectorAll('[data-i18n]').forEach(el => {
+      el.textContent = t(el.getAttribute('data-i18n'));
+    });
+
+    wordInput.placeholder = t('wordPlaceholder');
+    meaningInput.placeholder = t('meaningPlaceholder');
+    usernameInput.placeholder = t('usernameLabel');
+    passwordInput.placeholder = t('passwordLabel');
+    authSubmitBtn.textContent = authMode === 'login' ? t('login') : t('createAccount');
+    if (currentUser) welcomeLine.textContent = t('hello') + currentUser;
+
+    render();
+  }
+
+  // ---------- Elements ----------
+  const authScreen = document.getElementById('auth-screen');
+  const mainScreen = document.getElementById('main-screen');
+  const tabLogin = document.getElementById('tab-login');
+  const tabSignup = document.getElementById('tab-signup');
+  const authError = document.getElementById('auth-error');
+  const authFlip = document.getElementById('auth-flip');
+  const authLoading = document.getElementById('auth-loading');
+  const usernameInput = document.getElementById('username-input');
+  const passwordInput = document.getElementById('password-input');
+  const toPasswordBtn = document.getElementById('to-password-btn');
+  const authSubmitBtn = document.getElementById('auth-submit-btn');
+  const backToUsername = document.getElementById('back-to-username');
+  const welcomeLine = document.getElementById('welcome-line');
+  const logoutBtn = document.getElementById('logout-btn');
+
+  const frontText = document.getElementById('front-text');
+  const backText = document.getElementById('back-text');
+  const flipCard = document.getElementById('flip-card');
+  const countLine = document.getElementById('count-line');
+  const controls = document.getElementById('controls');
+  const dotsEl = document.getElementById('dots');
+  const hint = document.getElementById('hint');
+  const wordInput = document.getElementById('word-input');
+  const meaningInput = document.getElementById('meaning-input');
+  const addCategoryHint = document.getElementById('add-category-hint');
+  const categoryChips = document.getElementById('category-chips');
+  const manageCatBtn = document.getElementById('manage-cat-btn');
+  const addBtn = document.getElementById('add-btn');
+  const formError = document.getElementById('form-error');
+  const listArea = document.getElementById('list-area');
+  const prevBtn = document.getElementById('prev-btn');
+  const nextBtn = document.getElementById('next-btn');
+  const shuffleBtn = document.getElementById('shuffle-btn');
+  const lookupBtn = document.getElementById('lookup-btn');
+  const lookupPanel = document.getElementById('lookup-panel');
+  const exportBtn = document.getElementById('export-btn');
+  const printArea = document.getElementById('print-area');
+  const bulkToggleBtn = document.getElementById('bulk-toggle-btn');
+  const bulkPanel = document.getElementById('bulk-panel');
+  const bulkTextarea = document.getElementById('bulk-textarea');
+  const bulkConfirmBtn = document.getElementById('bulk-confirm-btn');
+  const bulkCancelBtn = document.getElementById('bulk-cancel-btn');
+  const bulkResult = document.getElementById('bulk-result');
+  const markReviewedBtn = document.getElementById('mark-reviewed-btn');
+  const masteredBadge = document.getElementById('mastered-badge');
+  const masteredCountEl = document.getElementById('mastered-count');
+  const masteredModal = document.getElementById('mastered-modal');
+  const masteredList = document.getElementById('mastered-list');
+  const masteredCloseBtn = document.getElementById('mastered-close-btn');
+  const autoCategorizeBtn = document.getElementById('auto-categorize-btn');
+  const autoCategorizeProgress = document.getElementById('auto-categorize-progress');
+  const MASTERY_THRESHOLD = 5;
+  const celebrateOverlay = document.getElementById('celebrate-overlay');
+  const celebrateStage = document.getElementById('celebrate-stage');
+  const celebrateCard = document.getElementById('celebrate-card');
+
+  function spawnConfetti(count) {
+    const colors = ['#b39ddb', '#f48fb1', '#7e57c2', '#d84f8c', '#ffd54f', '#4fd1c5'];
+    for (let i = 0; i < count; i++) {
+      const el = document.createElement('span');
+      el.className = 'confetti-piece';
+      const angle = Math.random() * 2 * Math.PI;
+      const dist = 70 + Math.random() * 110;
+      const tx = Math.cos(angle) * dist;
+      const ty = Math.sin(angle) * dist - 30;
+      el.style.setProperty('--tx', tx + 'px');
+      el.style.setProperty('--ty', ty + 'px');
+      el.style.setProperty('--rot', (Math.random() * 720 - 360) + 'deg');
+      el.style.background = colors[Math.floor(Math.random() * colors.length)];
+      el.style.animationDelay = (Math.random() * 0.12) + 's';
+      celebrateStage.appendChild(el);
+      setTimeout(() => el.remove(), 1700);
+    }
+  }
+
+  function playCelebration(onDone) {
+    celebrateOverlay.classList.add('show');
+    celebrateCard.classList.remove('spin-normal', 'spin-fast');
+    void celebrateCard.offsetWidth; // restart animation
+    celebrateCard.classList.add('spin-normal');
+    setTimeout(() => {
+      celebrateCard.classList.remove('spin-normal');
+      void celebrateCard.offsetWidth;
+      celebrateCard.classList.add('spin-fast');
+      spawnConfetti(26);
+    }, 2000);
+    setTimeout(() => {
+      celebrateOverlay.classList.remove('show');
+      celebrateCard.classList.remove('spin-fast');
+      if (onDone) onDone();
+    }, 3000);
+  }
+
+  // ---------- Firebase ----------
+  const firebaseConfig = {
+    apiKey: "AIzaSyD_cZMCTIpP3hSL1nvo1q0P_BpBoZnWsNE",
+    authDomain: "vocab-cards-7866f.firebaseapp.com",
+    projectId: "vocab-cards-7866f",
+    storageBucket: "vocab-cards-7866f.firebasestorage.app",
+    messagingSenderId: "274430159933",
+    appId: "1:274430159933:web:abee8f6da74d382c190e54"
+  };
+  firebase.initializeApp(firebaseConfig);
+  const auth = firebase.auth();
+  const db = firebase.firestore();
+
+  function fakeEmail(username) { return username.toLowerCase() + '@vocabcards.app'; }
+
+  // ---------- Auth state ----------
+  let authMode = 'login';
+  let currentUser = null;
+  let currentUid = null;
+  let unsubUser = null;
+  let unsubCards = null;
+
+  function setAuthMode(mode) {
+    authMode = mode;
+    tabLogin.classList.toggle('active', mode === 'login');
+    tabSignup.classList.toggle('active', mode === 'signup');
+    authSubmitBtn.textContent = mode === 'login' ? t('login') : t('createAccount');
+    authError.style.display = 'none';
+    authFlip.classList.remove('flipped');
+    authLoading.classList.add('hidden');
+    passwordInput.value = '';
+  }
+  tabLogin.addEventListener('click', () => setAuthMode('login'));
+  tabSignup.addEventListener('click', () => setAuthMode('signup'));
+
+  toPasswordBtn.addEventListener('click', () => {
+    const u = usernameInput.value.trim();
+    authError.style.display = 'none';
+    if (!u) {
+      authError.textContent = t('needUsername');
+      authError.style.display = 'block';
+      return;
+    }
+    authLoading.classList.remove('hidden');
+    setTimeout(() => {
+      authLoading.classList.add('hidden');
+      authFlip.classList.add('flipped');
+      setTimeout(() => passwordInput.focus(), 300);
+    }, 3000);
+  });
+  backToUsername.addEventListener('click', () => authFlip.classList.remove('flipped'));
+  usernameInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') toPasswordBtn.click(); });
+  passwordInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') authSubmitBtn.click(); });
+
+  authSubmitBtn.addEventListener('click', async () => {
+    const u = usernameInput.value.trim();
+    const p = passwordInput.value;
+    authError.style.display = 'none';
+    if (!u || !p) {
+      authError.textContent = t('needBothAuth');
+      authError.style.display = 'block';
+      return;
+    }
+    if (!/^[a-zA-Z0-9_.-]{3,30}$/.test(u)) {
+      authError.textContent = t('invalidUsername');
+      authError.style.display = 'block';
+      return;
+    }
+    const email = fakeEmail(u);
+    try {
+      if (authMode === 'signup') {
+        if (p.length < 6) {
+          authError.textContent = t('passwordTooShort');
+          authError.style.display = 'block';
+          return;
+        }
+        const cred = await auth.createUserWithEmailAndPassword(email, p);
+        await db.collection('users').doc(cred.user.uid).set({ username: u, categories: [] });
+      } else {
+        await auth.signInWithEmailAndPassword(email, p);
+      }
+      usernameInput.value = '';
+      passwordInput.value = '';
+      authFlip.classList.remove('flipped');
+    } catch (err) {
+      console.error('Auth error:', err);
+      const code = err && err.code;
+      if (code === 'auth/email-already-in-use') authError.textContent = t('usernameTaken');
+      else if (['auth/wrong-password', 'auth/user-not-found', 'auth/invalid-credential', 'auth/invalid-login-credentials'].includes(code)) authError.textContent = t('wrongCredentials');
+      else if (code === 'auth/weak-password') authError.textContent = t('passwordTooShort');
+      else if (code === 'auth/network-request-failed') authError.textContent = t('networkError');
+      else authError.textContent = t('unknownAuthError', (err && (err.code || err.message)) || '?');
+      authError.style.display = 'block';
+    }
+  });
+
+  logoutBtn.addEventListener('click', () => { auth.signOut(); });
+
+  // ---------- Data state ----------
+  let cards = [];
+  let categories = [];
+  let order = [];
+  let pos = 0;
+  let flipped = false;
+  let editingIdx = null;
+  let activeCategory = '__all__';
+  let manageMode = false;
+  let addingCategory = false;
+
+  function detachListeners() {
+    if (unsubUser) { unsubUser(); unsubUser = null; }
+    if (unsubCards) { unsubCards(); unsubCards = null; }
+  }
+
+  function attachListeners() {
+    detachListeners();
+    const userRef = db.collection('users').doc(currentUid);
+    unsubUser = userRef.onSnapshot(doc => {
+      const data = doc.data() || {};
+      categories = data.categories || [];
+      if (activeCategory !== '__all__' && activeCategory !== '__nocat__' && !categories.includes(activeCategory)) {
+        activeCategory = '__all__';
+        rebuildOrder();
+      }
+      renderCategoryChips();
+      updateAddCategoryHint();
+      renderList();
+    });
+    unsubCards = userRef.collection('cards').orderBy('createdAt', 'asc').onSnapshot(snap => {
+      const newCards = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      const prevCurrentId = (order.length && cards[order[pos]]) ? cards[order[pos]].id : null;
+      cards = newCards;
+      order = visibleIndexes();
+      if (prevCurrentId) {
+        const foundPos = order.findIndex(i => cards[i].id === prevCurrentId);
+        pos = foundPos >= 0 ? foundPos : 0;
+      } else {
+        pos = 0;
+      }
+      flipped = false;
+      render();
+      renderMasteredBadge();
+      if (!masteredModal.classList.contains('hidden')) renderMasteredList();
+    });
+  }
+
+  auth.onAuthStateChanged(async (user) => {
+    if (user) {
+      let displayName = user.email.split('@')[0];
+      try {
+        const snap = await db.collection('users').doc(user.uid).get();
+        if (snap.exists && snap.data().username) displayName = snap.data().username;
+      } catch (e) { /* fall back to email-derived name */ }
+      currentUser = displayName;
+      currentUid = user.uid;
+      manageMode = false;
+      addingCategory = false;
+      activeCategory = '__all__';
+      authScreen.classList.add('hidden');
+      mainScreen.classList.remove('hidden');
+      welcomeLine.textContent = t('hello') + displayName;
+      attachListeners();
+    } else {
+      detachListeners();
+      currentUser = null;
+      currentUid = null;
+      cards = [];
+      categories = [];
+      masteredModal.classList.add('hidden');
+      mainScreen.classList.add('hidden');
+      authScreen.classList.remove('hidden');
+    }
+  });
+
+  function categoryHue(name) {
+    let hash = 0;
+    for (let i = 0; i < name.length; i++) hash = name.charCodeAt(i) + ((hash << 5) - hash);
+    return Math.abs(hash) % 360;
+  }
+
+  function isActive(c) { return c.mastered !== true; }
+
+  function visibleIndexes() {
+    return cards.map((c, i) => i).filter(i => {
+      if (!isActive(cards[i])) return false;
+      if (activeCategory === '__all__') return true;
+      if (activeCategory === '__nocat__') return !cards[i].category;
+      return cards[i].category === activeCategory;
+    });
+  }
+  function rebuildOrder() { order = visibleIndexes(); pos = 0; flipped = false; }
+
+  function shuffleOrder() {
+    order = visibleIndexes();
+    for (let i = order.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [order[i], order[j]] = [order[j], order[i]];
+    }
+    pos = 0; flipped = false;
+    renderCard();
+  }
+
+  // ---------- Category chips ----------
+  function renderCategoryChips() {
+    manageCatBtn.classList.toggle('active', manageMode);
+    const activeCards = cards.filter(isActive);
+    let html = `<button class="cat-chip ${activeCategory === '__all__' ? 'active' : ''}" data-cat="__all__">${escapeHtml(t('all'))} <span class="chip-count">${activeCards.length}</span></button>`;
+
+    categories.forEach(cat => {
+      const hue = categoryHue(cat);
+      const n = activeCards.filter(c => c.category === cat).length;
+      html += `<span class="cat-chip-wrap">`;
+      html += `<button class="cat-chip ${activeCategory === cat ? 'active' : ''}" data-cat="${escapeAttr(cat)}" style="--hue:${hue}">${escapeHtml(cat)} <span class="chip-count">${n}</span></button>`;
+      if (manageMode) html += `<button class="chip-remove" data-remove="${escapeAttr(cat)}" aria-label="${escapeAttr(t('removeCatAria'))}">×</button>`;
+      html += `</span>`;
+    });
+
+    const uncatCount = activeCards.filter(c => !c.category).length;
+    if (uncatCount) {
+      html += `<button class="cat-chip ${activeCategory === '__nocat__' ? 'active' : ''}" data-cat="__nocat__">${escapeHtml(t('noCategory'))} <span class="chip-count">${uncatCount}</span></button>`;
+    }
+
+    if (addingCategory) {
+      html += `<span class="cat-chip-wrap"><input id="new-cat-input" class="new-cat-input" placeholder="${escapeAttr(t('newCategoryPlaceholder'))}" /><button id="confirm-new-cat" class="chip-confirm">✓</button></span>`;
+    } else {
+      html += `<button class="cat-chip cat-chip-add" id="add-cat-chip">+</button>`;
+    }
+
+    categoryChips.innerHTML = html;
+
+    categoryChips.querySelectorAll('.cat-chip[data-cat]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        activeCategory = btn.getAttribute('data-cat');
+        rebuildOrder();
+        renderCard();
+        renderCategoryChips();
+        updateAddCategoryHint();
+      });
+    });
+    categoryChips.querySelectorAll('.chip-remove').forEach(btn => {
+      btn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const name = btn.getAttribute('data-remove');
+        if (activeCategory === name) activeCategory = '__all__';
+        try {
+          const userRef = db.collection('users').doc(currentUid);
+          await userRef.update({ categories: firebase.firestore.FieldValue.arrayRemove(name) });
+          const toUnset = cards.filter(c => c.category === name);
+          if (toUnset.length) {
+            const batch = db.batch();
+            toUnset.forEach(c => batch.update(userRef.collection('cards').doc(c.id), { category: null }));
+            await batch.commit();
+          }
+        } catch (err) { /* listeners will re-sync regardless */ }
+        rebuildOrder();
+        render();
+      });
+    });
+    const addChip = document.getElementById('add-cat-chip');
+    if (addChip) {
+      addChip.addEventListener('click', () => {
+        addingCategory = true;
+        renderCategoryChips();
+        const inp = document.getElementById('new-cat-input');
+        if (inp) inp.focus();
+      });
+    }
+    const confirmBtn = document.getElementById('confirm-new-cat');
+    const newCatInput = document.getElementById('new-cat-input');
+    if (confirmBtn && newCatInput) {
+      const commit = async () => {
+        const name = newCatInput.value.trim();
+        addingCategory = false;
+        if (name && !categories.includes(name)) {
+          try {
+            await db.collection('users').doc(currentUid).update({ categories: firebase.firestore.FieldValue.arrayUnion(name) });
+            activeCategory = name;
+          } catch (err) { /* listener will re-sync */ }
+        }
+        renderCategoryChips();
+        updateAddCategoryHint();
+      };
+      confirmBtn.addEventListener('click', commit);
+      newCatInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') commit();
+        if (e.key === 'Escape') { addingCategory = false; renderCategoryChips(); }
+      });
+    }
+  }
+
+  manageCatBtn.addEventListener('click', () => {
+    manageMode = !manageMode;
+    renderCategoryChips();
+  });
+
+  function updateAddCategoryHint() {
+    addCategoryHint.textContent = (activeCategory === '__all__' || activeCategory === '__nocat__')
+      ? t('addingToAll')
+      : t('addingToCategory', activeCategory);
+  }
+
+  function renderCard() {
+    flipCard.classList.toggle('flipped', flipped);
+    if (!order.length) {
+      frontText.textContent = '';
+      backText.textContent = '';
+      controls.style.display = 'none';
+      dotsEl.style.display = 'none';
+      markReviewedBtn.style.display = 'none';
+      hint.textContent = cards.length ? t('hintEmptyCategory') : t('hintNoCards');
+      return;
+    }
+    controls.style.display = 'flex';
+    dotsEl.style.display = 'flex';
+    markReviewedBtn.style.display = 'block';
+    hint.textContent = t('hintFlip');
+    const idx = order[pos];
+    const c = cards[idx];
+    frontText.textContent = c.word;
+    backText.textContent = c.meaning;
+    markReviewedBtn.textContent = t('markReviewedLabel', c.reviewCount || 0, MASTERY_THRESHOLD);
+    renderDots();
+  }
+  function renderDots() {
+    dotsEl.innerHTML = order.map((_, i) => `<span class="dot ${i === pos ? 'active' : ''}"></span>`).join('');
+  }
+
+  // ---------- Mastered words ----------
+  function renderMasteredBadge() {
+    const n = cards.filter(c => c.mastered === true).length;
+    masteredCountEl.textContent = n;
+    masteredBadge.classList.toggle('hidden', n === 0);
+  }
+
+  function renderMasteredList() {
+    const masteredCards = cards.filter(c => c.mastered === true);
+    if (!masteredCards.length) {
+      masteredList.innerHTML = `<p id="mastered-empty">${escapeHtml(t('masteredEmpty'))}</p>`;
+      return;
+    }
+    masteredList.innerHTML = masteredCards.map(c => `
+      <div class="mastered-row">
+        <div><span class="w">${escapeHtml(c.word)}</span> <span class="m">— ${escapeHtml(c.meaning)}</span></div>
+        <button class="unmaster-btn" data-id="${escapeAttr(c.id)}" aria-label="${escapeAttr(t('unmasterAria'))}">↩</button>
+      </div>
+    `).join('');
+    masteredList.querySelectorAll('.unmaster-btn').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const id = btn.getAttribute('data-id');
+        try {
+          await db.collection('users').doc(currentUid).collection('cards').doc(id).update({ mastered: false, reviewCount: 0 });
+        } catch (err) { /* snapshot will re-sync */ }
+      });
+    });
+  }
+
+  masteredBadge.addEventListener('click', () => {
+    renderMasteredList();
+    masteredModal.classList.remove('hidden');
+  });
+  masteredCloseBtn.addEventListener('click', () => masteredModal.classList.add('hidden'));
+  masteredModal.addEventListener('click', (e) => { if (e.target === masteredModal) masteredModal.classList.add('hidden'); });
+
+  markReviewedBtn.addEventListener('click', async () => {
+    if (!order.length) return;
+    const idx = order[pos];
+    const c = cards[idx];
+    const newCount = (c.reviewCount || 0) + 1;
+    const willMaster = newCount >= MASTERY_THRESHOLD;
+    markReviewedBtn.disabled = true;
+    if (willMaster) {
+      flipped = false;
+      flipCard.classList.remove('flipped');
+      flipCard.classList.add('graduate');
+      await new Promise(resolve => setTimeout(resolve, 650));
+      flipCard.classList.remove('graduate');
+    }
+    try {
+      await db.collection('users').doc(currentUid).collection('cards').doc(c.id)
+        .update({ reviewCount: newCount, mastered: willMaster });
+    } catch (err) { /* snapshot will re-sync */ }
+    markReviewedBtn.disabled = false;
+    if (!willMaster) nextBtn.click();
+  });
+
+  function renderList() {
+    if (!cards.length) { listArea.innerHTML = ''; return; }
+    const groups = {};
+    cards.forEach((c, i) => {
+      if (!isActive(c)) return;
+      const key = c.category || t('noCategory');
+      if (!groups[key]) groups[key] = [];
+      groups[key].push(i);
+    });
+    if (!Object.keys(groups).length) { listArea.innerHTML = ''; return; }
+    const noCatLabel = t('noCategory');
+    const orderedKeys = Object.keys(groups).sort((a, b) => {
+      if (a === noCatLabel) return 1;
+      if (b === noCatLabel) return -1;
+      return a.localeCompare(b);
+    });
+
+    let html = '';
+    orderedKeys.forEach(key => {
+      html += `<div class="cat-heading">${escapeHtml(key)}</div>`;
+      groups[key].forEach(i => {
+        const c = cards[i];
+        if (i === editingIdx) {
+          const catOptions = `<option value="">${escapeHtml(t('noCategory'))}</option>` +
+            categories.map(cat => `<option value="${escapeAttr(cat)}" ${cat === c.category ? 'selected' : ''}>${escapeHtml(cat)}</option>`).join('');
+          html += `
+            <div class="edit-row">
+              <input type="text" id="edit-word-${i}" value="${escapeAttr(c.word)}" placeholder="${escapeAttr(t('wordFieldLabel'))}" />
+              <input type="text" id="edit-meaning-${i}" value="${escapeAttr(c.meaning)}" placeholder="${escapeAttr(t('meaningFieldLabel'))}" />
+              <select id="edit-category-${i}">${catOptions}</select>
+              <p class="edit-error" id="edit-error-${i}" style="display:none;color:#f28b82;font-size:12px;margin:0 0 8px"></p>
+              <div class="edit-actions">
+                <button class="save-btn" data-idx="${i}" data-action="save">${escapeHtml(t('save'))}</button>
+                <button data-idx="${i}" data-action="cancel">${escapeHtml(t('cancel'))}</button>
+              </div>
+            </div>
+          `;
+        } else {
+          html += `
+            <div class="row">
+              <div><span class="w">${escapeHtml(c.word)}</span> <span class="m">— ${escapeHtml(c.meaning)}</span></div>
+              <div class="row-actions">
+                <button class="row-btn edit" data-idx="${i}" data-action="edit" aria-label="${escapeAttr(t('editAria'))}">✎</button>
+                <button class="row-btn del" data-idx="${i}" data-action="delete" aria-label="${escapeAttr(t('deleteAria'))}">✕</button>
+              </div>
+            </div>
+          `;
+        }
+      });
+    });
+    listArea.innerHTML = html;
+
+    listArea.querySelectorAll('[data-action="edit"]').forEach(btn => {
+      btn.addEventListener('click', () => { editingIdx = parseInt(btn.getAttribute('data-idx'), 10); renderList(); });
+    });
+    listArea.querySelectorAll('[data-action="cancel"]').forEach(btn => {
+      btn.addEventListener('click', () => { editingIdx = null; renderList(); });
+    });
+    listArea.querySelectorAll('[data-action="save"]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const idx = parseInt(btn.getAttribute('data-idx'), 10);
+        const w = document.getElementById(`edit-word-${idx}`).value.trim();
+        const m = document.getElementById(`edit-meaning-${idx}`).value.trim();
+        const cat = document.getElementById(`edit-category-${idx}`).value;
+        const errEl = document.getElementById(`edit-error-${idx}`);
+        if (!w || !m) {
+          errEl.textContent = t('errNeedBoth');
+          errEl.style.display = 'block';
+          return;
+        }
+        try {
+          await db.collection('users').doc(currentUid).collection('cards').doc(cards[idx].id)
+            .update({ word: w, meaning: m, category: cat || null });
+        } catch (err) {
+          errEl.textContent = t('errNeedBoth');
+          errEl.style.display = 'block';
+          return;
+        }
+        editingIdx = null;
+        renderList();
+      });
+    });
+    listArea.querySelectorAll('[data-action="delete"]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const idx = parseInt(btn.getAttribute('data-idx'), 10);
+        try {
+          await db.collection('users').doc(currentUid).collection('cards').doc(cards[idx].id).delete();
+        } catch (err) { /* listener will re-sync */ }
+        editingIdx = null;
+      });
+    });
+  }
+
+  function escapeHtml(s) {
+    const d = document.createElement('div');
+    d.textContent = s;
+    return d.innerHTML;
+  }
+  function escapeAttr(s) { return escapeHtml(s).replace(/"/g, '&quot;'); }
+
+  function render() {
+    countLine.textContent = cards.length ? t('cardsCount', cards.length) : t('createYourCards');
+    renderCategoryChips();
+    updateAddCategoryHint();
+    renderCard();
+    renderList();
+  }
+
+  flipCard.addEventListener('click', () => {
+    if (!order.length) return;
+    flipped = !flipped;
+    flipCard.classList.toggle('flipped', flipped);
+  });
+  prevBtn.addEventListener('click', () => {
+    if (!order.length) return;
+    pos = (pos - 1 + order.length) % order.length;
+    flipped = false;
+    renderCard();
+  });
+  nextBtn.addEventListener('click', () => {
+    if (!order.length) return;
+    const wasLast = pos === order.length - 1;
+    pos = (pos + 1) % order.length;
+    flipped = false;
+    renderCard();
+    if (wasLast && order.length > 1) playCelebration();
+  });
+  shuffleBtn.addEventListener('click', shuffleOrder);
+
+  addBtn.addEventListener('click', async () => {
+    const word = wordInput.value.trim();
+    const meaning = meaningInput.value.trim();
+    formError.style.display = 'none';
+    if (!word || !meaning) {
+      formError.textContent = t('errNeedBoth');
+      formError.style.display = 'block';
+      return;
+    }
+    const category = (activeCategory !== '__all__' && activeCategory !== '__nocat__') ? activeCategory : null;
+    try {
+      await db.collection('users').doc(currentUid).collection('cards').add({
+        word, meaning, category, reviewCount: 0, mastered: false, createdAt: firebase.firestore.FieldValue.serverTimestamp()
+      });
+    } catch (err) {
+      formError.textContent = t('errNeedBoth');
+      formError.style.display = 'block';
+      return;
+    }
+    wordInput.value = '';
+    meaningInput.value = '';
+    lookupPanel.style.display = 'none';
+    wordInput.focus();
+  });
+
+  [wordInput, meaningInput].forEach(el => {
+    el.addEventListener('keydown', (e) => { if (e.key === 'Enter') addBtn.click(); });
+  });
+
+  bulkToggleBtn.addEventListener('click', () => {
+    bulkPanel.classList.toggle('hidden');
+    bulkResult.style.display = 'none';
+    if (!bulkPanel.classList.contains('hidden')) bulkTextarea.focus();
+  });
+  bulkCancelBtn.addEventListener('click', () => {
+    bulkPanel.classList.add('hidden');
+    bulkTextarea.value = '';
+    bulkResult.style.display = 'none';
+  });
+
+  function parseBulkLine(line) {
+    line = line.trim();
+    if (!line) return null;
+    const delims = [' - ', ' – ', ' — ', ':', '،', ',', '-'];
+    for (const d of delims) {
+      const idx = line.indexOf(d);
+      if (idx > 0 && idx < line.length - d.length) {
+        const word = line.slice(0, idx).trim();
+        const meaning = line.slice(idx + d.length).trim();
+        if (word && meaning) return { word, meaning };
+      }
+    }
+    return null;
+  }
+
+  bulkConfirmBtn.addEventListener('click', async () => {
+    const lines = bulkTextarea.value.split('\n');
+    const parsed = [];
+    let skipped = 0;
+    lines.forEach(l => {
+      if (!l.trim()) return;
+      const r = parseBulkLine(l);
+      if (r) parsed.push(r); else skipped++;
+    });
+    bulkResult.style.display = 'block';
+    if (!parsed.length) {
+      bulkResult.textContent = t('bulkEmptyError');
+      return;
+    }
+    const category = (activeCategory !== '__all__' && activeCategory !== '__nocat__') ? activeCategory : null;
+    const colRef = db.collection('users').doc(currentUid).collection('cards');
+    try {
+      const batch = db.batch();
+      parsed.forEach(p => {
+        const ref = colRef.doc();
+        batch.set(ref, { word: p.word, meaning: p.meaning, category, reviewCount: 0, mastered: false, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
+      });
+      await batch.commit();
+      bulkTextarea.value = '';
+      bulkResult.textContent = t('bulkAddedCount', parsed.length) + (skipped ? t('bulkSkippedCount', skipped) : '');
+    } catch (err) {
+      bulkResult.textContent = t('bulkFailed');
+    }
+  });
+
+  const POS_CATEGORY_MAP = {
+    noun: 'catNoun',
+    verb: 'catVerb',
+    adjective: 'catAdjective',
+    adverb: 'catAdverb'
+  };
+
+  autoCategorizeBtn.addEventListener('click', async () => {
+    const targets = cards.filter(c => isActive(c) && !c.category);
+    if (!targets.length) {
+      autoCategorizeProgress.style.display = 'block';
+      autoCategorizeProgress.textContent = t('autoCategorizeNone');
+      return;
+    }
+    autoCategorizeBtn.disabled = true;
+    autoCategorizeProgress.style.display = 'block';
+    const colRef = db.collection('users').doc(currentUid).collection('cards');
+    const newCategoryNames = new Set();
+    let done = 0;
+
+    for (const c of targets) {
+      autoCategorizeProgress.textContent = t('autoCategorizeProgress', done, targets.length);
+      let categoryKey = 'catMisc';
+      if (c.word.trim().includes(' ')) {
+        categoryKey = 'catIdiom';
+      } else {
+        try {
+          const res = await fetch('https://api.dictionaryapi.dev/api/v2/entries/en/' + encodeURIComponent(c.word.trim()));
+          if (res.ok) {
+            const data = await res.json();
+            const pos = data[0] && data[0].meanings && data[0].meanings[0] && data[0].meanings[0].partOfSpeech;
+            if (pos && POS_CATEGORY_MAP[pos]) categoryKey = POS_CATEGORY_MAP[pos];
+          }
+        } catch (err) { /* leave as misc on failure */ }
+      }
+      const categoryName = t(categoryKey);
+      newCategoryNames.add(categoryName);
+      try {
+        await colRef.doc(c.id).update({ category: categoryName });
+      } catch (err) { /* skip on failure, continue with rest */ }
+      done++;
+      autoCategorizeProgress.textContent = t('autoCategorizeProgress', done, targets.length);
+      await new Promise(resolve => setTimeout(resolve, 120));
+    }
+
+    if (newCategoryNames.size) {
+      try {
+        await db.collection('users').doc(currentUid).update({
+          categories: firebase.firestore.FieldValue.arrayUnion(...newCategoryNames)
+        });
+      } catch (err) { /* non-critical */ }
+    }
+    autoCategorizeProgress.textContent = t('autoCategorizeDone', done);
+    autoCategorizeBtn.disabled = false;
+  });
+
+  lookupBtn.addEventListener('click', async () => {
+    const word = wordInput.value.trim();
+    if (!word) {
+      lookupPanel.style.display = 'block';
+      lookupPanel.textContent = t('typeWordFirst');
+      return;
+    }
+    lookupPanel.style.display = 'block';
+    lookupPanel.textContent = t('searching');
+    try {
+      const res = await fetch('https://api.dictionaryapi.dev/api/v2/entries/en/' + encodeURIComponent(word));
+      if (!res.ok) throw new Error('not found');
+      const data = await res.json();
+      const entry = data[0];
+      let html = '';
+      const seenDefs = new Set();
+      const synonyms = new Set();
+      (entry.meanings || []).forEach(m => {
+        (m.synonyms || []).forEach(s => synonyms.add(s));
+        (m.definitions || []).slice(0, 1).forEach(d => {
+          const key = m.partOfSpeech + ':' + d.definition;
+          if (!seenDefs.has(key)) {
+            seenDefs.add(key);
+            html += `<div><b>${escapeHtml(m.partOfSpeech)}</b>: ${escapeHtml(d.definition)}</div>`;
+            if (d.synonyms) d.synonyms.forEach(s => synonyms.add(s));
+          }
+        });
+      });
+      if (synonyms.size) {
+        html += `<div style="margin-top:8px"><b>${escapeHtml(t('synonyms'))}</b>:</div><div>`;
+        Array.from(synonyms).slice(0, 10).forEach(s => {
+          html += `<span class="syn-tag" data-syn="${escapeAttr(s)}">${escapeHtml(s)}</span>`;
+        });
+        html += '</div>';
+      }
+      if (!html) html = t('nothingFound');
+      lookupPanel.innerHTML = html;
+      lookupPanel.querySelectorAll('.syn-tag').forEach(tag => {
+        tag.addEventListener('click', () => { wordInput.value = tag.getAttribute('data-syn'); });
+      });
+    } catch (e) {
+      if (e instanceof TypeError) {
+        lookupPanel.textContent = t('dictNetworkBlocked');
+      } else {
+        lookupPanel.textContent = t('notFoundDict');
+      }
+    }
+  });
+
+  exportBtn.addEventListener('click', () => {
+    const groups = {};
+    cards.forEach(c => {
+      const key = c.category || t('noCategory');
+      if (!groups[key]) groups[key] = [];
+      groups[key].push(c);
+    });
+    const noCatLabel = t('noCategory');
+    const orderedKeys = Object.keys(groups).sort((a, b) => {
+      if (a === noCatLabel) return 1;
+      if (b === noCatLabel) return -1;
+      return a.localeCompare(b);
+    });
+
+    let html = `<h2>${escapeHtml(t('printTitle'))}${currentUser ? ' — ' + escapeHtml(currentUser) : ''}</h2>`;
+    html += `<p class="print-sub">${escapeHtml(t('printSub', cards.length))}</p>`;
+    orderedKeys.forEach(key => {
+      html += `<div class="print-cat">${escapeHtml(key)}</div><table>`;
+      groups[key].forEach(c => {
+        html += `<tr><td class="w">${escapeHtml(c.word)}</td><td>${escapeHtml(c.meaning)}</td></tr>`;
+      });
+      html += '</table>';
+    });
+    printArea.innerHTML = html;
+    printArea.setAttribute('dir', lang === 'fa' ? 'rtl' : 'ltr');
+    window.print();
+  });
+
+  // ---------- Init ----------
+  setAuthMode('login');
+  setLang('en');
+})();
+</script>
+</body>
+</html>

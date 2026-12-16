@@ -75,26 +75,34 @@ html[lang="fa"] .font-editorial {
   font-variant-numeric: tabular-nums;
 }
 
-/* 3D card flip helpers */
+/* 3D card flip helpers (mobile WebKit hardened) */
 .perspective-1400 {
   perspective: 1400px;
+  -webkit-perspective: 1400px;
 }
 
 .perspective-800 {
   perspective: 800px;
+  -webkit-perspective: 800px;
 }
 
 .preserve-3d {
   transform-style: preserve-3d;
+  -webkit-transform-style: preserve-3d;
 }
 
 .backface-hidden {
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
+  transform: translateZ(1px);
 }
 
 .rotate-y-180 {
   transform: rotateY(180deg);
+}
+
+.rotate-y-180-front-safe {
+  transform: rotateY(180deg) translateZ(1px);
 }
 
 /* Golden & celestial-blue obsidian card surfaces matching the mind-stream theme */

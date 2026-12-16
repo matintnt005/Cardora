@@ -288,9 +288,35 @@ export function TopBar({ lang, onToggleLang, currentUser, onLogout }: TopBarProp
           <div className="hidden md:block" />
         )}
 
-        {/* Zone 3: Single primary action — Logout with Arrow Launch & Horizontal Text Slice! */}
-        <div className="relative z-10 flex items-center shrink-0">
-          {currentUser ? (
+        {/* Zone 3: Language Switcher (EN / FA) always reachable + Primary Logout action */}
+        <div className="relative z-10 flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={onToggleLang}
+            aria-label={lang === 'fa' ? 'Switch language to English (EN)' : 'Switch language to Persian (FA)'}
+            dir="ltr"
+            className="liquid-glass inline-flex items-center gap-1 rounded-full bg-white/[0.06] px-2.5 py-1.5 sm:px-3 sm:py-2 text-[10px] sm:text-[11px] font-semibold tracking-wider text-white/70 hover:bg-white/[0.12] active:scale-[0.98] transition-all whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#facc15]"
+          >
+            <span
+              className={`transition-colors ${
+                lang === 'en' ? 'text-[#fef08a]' : 'text-white/40'
+              }`}
+            >
+              EN
+            </span>
+            <span aria-hidden="true" className="text-white/25">
+              /
+            </span>
+            <span
+              className={`transition-colors ${
+                lang === 'fa' ? 'text-[#fef08a]' : 'text-white/40'
+              }`}
+            >
+              FA
+            </span>
+          </button>
+
+          {currentUser && (
             <button
               type="button"
               onClick={onLogout}
@@ -400,14 +426,6 @@ export function TopBar({ lang, onToggleLang, currentUser, onLogout }: TopBarProp
                   />
                 )}
               </span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={onToggleLang}
-              className="liquid-glass inline-flex items-center justify-center rounded-full bg-white/[0.06] px-3.5 py-1.5 sm:px-4 sm:py-2 text-[11px] sm:text-xs font-medium text-white hover:bg-white/[0.12] active:scale-[0.98] transition-all whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#facc15]"
-            >
-              {lang === 'fa' ? 'English' : 'فارسی'}
             </button>
           )}
         </div>

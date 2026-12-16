@@ -288,12 +288,16 @@ export function StudyDock({
             >
               {/* Front Face: Word */}
               <div
-                style={
-                  currentCard
-                    ? { borderColor: stageStyle.ring }
-                    : undefined
-                }
-                className="backface-hidden orbit-card-surface-active absolute inset-0 flex flex-col items-center justify-center rounded-2xl p-6 text-center"
+                aria-hidden={flipped}
+                style={{
+                  transform: 'translateZ(2px)',
+                  ...(currentCard ? { borderColor: stageStyle.ring } : {}),
+                }}
+                className={`backface-hidden orbit-card-surface-active absolute inset-0 flex flex-col items-center justify-center rounded-2xl p-6 text-center transition-[opacity,visibility] duration-75 ${
+                  flipped
+                    ? 'pointer-events-none invisible opacity-0 delay-[180ms]'
+                    : 'pointer-events-auto visible opacity-100 delay-[180ms]'
+                }`}
               >
                 <div className="absolute inset-x-5 top-4 flex items-center justify-between text-[11px] text-white/50">
                   <span className="inline-flex items-center gap-2">
@@ -312,14 +316,17 @@ export function StudyDock({
                   {currentCard && (
                     <button
                       type="button"
+                      tabIndex={flipped ? -1 : 0}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onTouchStart={(e) => e.stopPropagation()}
                       onClick={(e) => {
                         e.stopPropagation();
                         speakWord(currentCard.word);
                       }}
                       aria-label={t.pronounceAria}
-                      className="inline-flex items-center gap-1 rounded-full border border-white/12 bg-white/[0.06] px-2.5 py-1 text-white/80 hover:bg-white/[0.14] hover:text-white transition-colors cursor-pointer"
+                      className="inline-flex h-9 min-w-[36px] items-center justify-center rounded-full border border-white/15 bg-white/[0.08] px-2.5 text-white/85 hover:bg-white/[0.16] hover:text-white active:scale-95 transition-all cursor-pointer"
                     >
-                      <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      <Volume2 className="h-4 w-4" aria-hidden="true" />
                     </button>
                   )}
                 </div>
@@ -351,7 +358,15 @@ export function StudyDock({
               </div>
 
               {/* Back Face: Meaning */}
-              <div className="backface-hidden rotate-y-180 absolute inset-0 flex flex-col items-center justify-center rounded-2xl border border-[#f59e0b]/45 bg-[radial-gradient(120%_90%_at_80%_20%,rgba(245,158,11,0.22),transparent_58%),linear-gradient(150deg,#14110b,#060608)] p-6 text-center shadow-[0_18px_48px_rgba(0,0,0,0.75)]">
+              <div
+                aria-hidden={!flipped}
+                style={{ transform: 'rotateY(180deg) translateZ(2px)' }}
+                className={`backface-hidden absolute inset-0 flex flex-col items-center justify-center rounded-2xl border border-[#f59e0b]/45 bg-[radial-gradient(120%_90%_at_80%_20%,rgba(245,158,11,0.22),transparent_58%),linear-gradient(150deg,#14110b,#060608)] p-6 text-center shadow-[0_18px_48px_rgba(0,0,0,0.75)] transition-[opacity,visibility] duration-75 ${
+                  flipped
+                    ? 'pointer-events-auto visible opacity-100 delay-[180ms]'
+                    : 'pointer-events-none invisible opacity-0 delay-[180ms]'
+                }`}
+              >
                 <span className="absolute top-4 inset-inline-end-5 text-[11px] text-white/45">
                   {t.meaningLabel}
                 </span>

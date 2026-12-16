@@ -578,6 +578,114 @@ async function startServer(): Promise<void> {
     }
   );
 
+  // ---------- Reliable Pronunciation Audio Proxy (/api/tts) for Mobile & Desktop ----------
+  const ttsCache = new Map<string, { contentType: string; buf: Buffer }>();
+  const TTS_CACHE_MAX = 200;
+
+  app.get('/api/tts', async (req: Request, res: Response) => {
+    const rawWord = typeof req.query.word === 'string' ? req.query.word.trim() : '';
+    if (!rawWord || rawWord.length > 120) {
+      res.status(400).end();
+      return;
+    }
+
+    const cacheKey = rawWord.toLowerCase();
+    const cached = ttsCache.get(cacheKey);
+    if (cached) {
+      res.setHeader('Content-Type', cached.contentType);
+      res.setHeader('Content-Length', String(cached.buf.length));
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.setHeader('Accept-Ranges', 'bytes');
+      res.status(200).send(cached.buf);
+      return;
+    }
+
+    const fetchWithTimeout = async (url: string, init?: RequestInit, ms = 4500) => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), ms);
+      try {
+        return await fetch(url, { ...init, signal: controller.signal });
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+
+    try {
+      let audioBuf: Buffer | null = null;
+      let contentType = 'audio/mpeg';
+
+      // 1. Try studio human pronunciation MP3 from dictionaryapi.dev for single words
+      if (!rawWord.includes(' ')) {
+        try {
+          const dictRes = await fetchWithTimeout(
+            `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(rawWord)}`
+          );
+          if (dictRes.ok) {
+            const data = (await dictRes.json()) as Array<{
+              phonetics?: Array<{ audio?: string }>;
+            }>;
+            const rawAudio = data?.[0]?.phonetics?.find((p) => Boolean(p?.audio))?.audio;
+            if (rawAudio) {
+              const audioUrl = rawAudio.startsWith('//') ? `https:${rawAudio}` : rawAudio;
+              const mp3Res = await fetchWithTimeout(audioUrl);
+              if (mp3Res.ok) {
+                const arr = await mp3Res.arrayBuffer();
+                if (arr.byteLength > 256) {
+                  audioBuf = Buffer.from(arr);
+                  contentType = mp3Res.headers.get('content-type') || 'audio/mpeg';
+                }
+              }
+            }
+          }
+        } catch {
+          // Fall through to TTS
+        }
+      }
+
+      // 2. Fallback to crisp English TTS MP3 stream (works for any word or phrase)
+      if (!audioBuf) {
+        try {
+          const ttsUrl = `https://translate.google.com/translate_tts?ie=UTF-8&tl=en&client=tw-ob&q=${encodeURIComponent(rawWord)}`;
+          const ttsRes = await fetchWithTimeout(ttsUrl, {
+            headers: {
+              'User-Agent':
+                'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1',
+              Referer: 'https://translate.google.com/',
+            },
+          });
+          if (ttsRes.ok) {
+            const arr = await ttsRes.arrayBuffer();
+            if (arr.byteLength > 256) {
+              audioBuf = Buffer.from(arr);
+              contentType = ttsRes.headers.get('content-type') || 'audio/mpeg';
+            }
+          }
+        } catch {
+          // Handled below
+        }
+      }
+
+      if (!audioBuf) {
+        res.status(404).end();
+        return;
+      }
+
+      if (ttsCache.size >= TTS_CACHE_MAX) {
+        const oldestKey = ttsCache.keys().next().value;
+        if (oldestKey) ttsCache.delete(oldestKey);
+      }
+      ttsCache.set(cacheKey, { contentType, buf: audioBuf });
+
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Content-Length', String(audioBuf.length));
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.setHeader('Accept-Ranges', 'bytes');
+      res.status(200).send(audioBuf);
+    } catch {
+      res.status(502).end();
+    }
+  });
+
   // ---------- Frontend Serving (Vite Dev Middleware or Built Dist) ----------
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');

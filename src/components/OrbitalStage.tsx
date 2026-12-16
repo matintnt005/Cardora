@@ -1104,19 +1104,29 @@ export function OrbitalStage({
                 <button
                   type="button"
                   onClick={onToggleLang}
-                  aria-label="Toggle language"
-                  className="perspective-800 h-[28px] w-[48px] shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#fde047] rounded-full"
+                  aria-label="Toggle language (EN / FA)"
+                  className="perspective-800 h-[28px] w-[50px] shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#fde047] rounded-full"
                 >
                   <div
                     className={`relative h-full w-full preserve-3d transition-transform duration-500 ${
                       lang === 'fa' ? 'rotate-y-180' : ''
                     }`}
                   >
-                    <span className="backface-hidden absolute inset-0 flex items-center justify-center rounded-full border border-white/15 bg-white/[0.06] text-[10px] font-semibold text-white">
+                    <span
+                      style={{ transform: 'translateZ(1px)' }}
+                      className={`backface-hidden absolute inset-0 flex items-center justify-center rounded-full border border-white/15 bg-white/[0.06] text-[10px] font-semibold tracking-wider text-white transition-[opacity] duration-75 ${
+                        lang === 'fa' ? 'opacity-0 delay-[180ms]' : 'opacity-100 delay-[180ms]'
+                      }`}
+                    >
                       EN
                     </span>
-                    <span className="backface-hidden rotate-y-180 absolute inset-0 flex items-center justify-center rounded-full border border-white/15 bg-white/[0.06] text-[10px] font-semibold text-white">
-                      فا
+                    <span
+                      style={{ transform: 'rotateY(180deg) translateZ(1px)' }}
+                      className={`backface-hidden absolute inset-0 flex items-center justify-center rounded-full border border-[#fde047]/35 bg-white/[0.08] text-[10px] font-semibold tracking-wider text-[#fef08a] transition-[opacity] duration-75 ${
+                        lang === 'fa' ? 'opacity-100 delay-[180ms]' : 'opacity-0 delay-[180ms]'
+                      }`}
+                    >
+                      FA
                     </span>
                   </div>
                 </button>
@@ -1221,12 +1231,18 @@ export function OrbitalStage({
                   >
                     {/* Front: English Word */}
                     <div
+                      aria-hidden={expandedFlipped}
                       style={{
+                        transform: 'translateZ(2px)',
                         borderColor: isMastered
                           ? 'rgba(125, 211, 252, 0.55)'
                           : stageStyle.ring,
                       }}
-                      className={`backface-hidden absolute inset-0 flex flex-col items-center justify-center rounded-2xl border p-5 text-center ${
+                      className={`backface-hidden absolute inset-0 flex flex-col items-center justify-center rounded-2xl border p-5 text-center transition-[opacity,visibility] duration-75 ${
+                        expandedFlipped
+                          ? 'pointer-events-none invisible opacity-0 delay-[180ms]'
+                          : 'pointer-events-auto visible opacity-100 delay-[180ms]'
+                      } ${
                         isMastered
                           ? 'bg-[radial-gradient(110%_90%_at_50%_0%,rgba(56,189,248,0.18),transparent_65%),rgba(6,12,22,0.94)]'
                           : 'bg-[radial-gradient(110%_90%_at_50%_0%,rgba(250,204,21,0.16),transparent_65%),rgba(8,10,16,0.92)]'
@@ -1248,7 +1264,15 @@ export function OrbitalStage({
                     </div>
 
                     {/* Back: Meaning */}
-                    <div className="backface-hidden rotate-y-180 absolute inset-0 flex flex-col items-center justify-center rounded-2xl border border-[#f59e0b]/45 bg-[radial-gradient(110%_90%_at_50%_100%,rgba(245,158,11,0.22),transparent_65%),rgba(12,10,8,0.95)] p-5 text-center">
+                    <div
+                      aria-hidden={!expandedFlipped}
+                      style={{ transform: 'rotateY(180deg) translateZ(2px)' }}
+                      className={`backface-hidden absolute inset-0 flex flex-col items-center justify-center rounded-2xl border border-[#f59e0b]/45 bg-[radial-gradient(110%_90%_at_50%_100%,rgba(245,158,11,0.22),transparent_65%),rgba(12,10,8,0.95)] p-5 text-center transition-[opacity,visibility] duration-75 ${
+                        expandedFlipped
+                          ? 'pointer-events-auto visible opacity-100 delay-[180ms]'
+                          : 'pointer-events-none invisible opacity-0 delay-[180ms]'
+                      }`}
+                    >
                       <span className="absolute top-3 inset-inline-end-4 text-[10px] text-white/45">
                         {t.meaningLabel}
                       </span>
