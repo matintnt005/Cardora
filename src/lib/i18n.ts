@@ -403,3 +403,79 @@ export const PREVIEW_ORBIT_WORDS: Array<{ id: string; word: string; meaning: str
   { id: 'p7', word: 'Aesthetic', meaning: 'زیبایی‌شناختی' },
   { id: 'p8', word: 'Momentum', meaning: 'شتاب حرکت' },
 ];
+
+const EXTRA_POS_TRANSLATIONS: Record<string, { fa: string; en: string }> = {
+  pronoun: { fa: 'ضمیر', en: 'Pronouns' },
+  pronouns: { fa: 'ضمیر', en: 'Pronouns' },
+  ضمیر: { fa: 'ضمیر', en: 'Pronouns' },
+  preposition: { fa: 'حرف اضافه', en: 'Prepositions' },
+  prepositions: { fa: 'حرف اضافه', en: 'Prepositions' },
+  'حرف اضافه': { fa: 'حرف اضافه', en: 'Prepositions' },
+  conjunction: { fa: 'حرف ربط', en: 'Conjunctions' },
+  conjunctions: { fa: 'حرف ربط', en: 'Conjunctions' },
+  'حرف ربط': { fa: 'حرف ربط', en: 'Conjunctions' },
+  interjection: { fa: 'حرف ندا', en: 'Interjections' },
+  interjections: { fa: 'حرف ندا', en: 'Interjections' },
+  'حرف ندا': { fa: 'حرف ندا', en: 'Interjections' },
+  determiner: { fa: 'تعیین‌کننده', en: 'Determiners' },
+  determiners: { fa: 'تعیین‌کننده', en: 'Determiners' },
+  article: { fa: 'حرف تعریف', en: 'Articles' },
+  articles: { fa: 'حرف تعریف', en: 'Articles' },
+};
+
+const BUILTIN_CATEGORY_KEY_MAP: Record<
+  string,
+  'catNoun' | 'catVerb' | 'catAdjective' | 'catAdverb' | 'catIdiom' | 'catMisc'
+> = {
+  noun: 'catNoun',
+  nouns: 'catNoun',
+  اسم: 'catNoun',
+  اسامی: 'catNoun',
+  verb: 'catVerb',
+  verbs: 'catVerb',
+  فعل: 'catVerb',
+  افعال: 'catVerb',
+  adjective: 'catAdjective',
+  adjectives: 'catAdjective',
+  adj: 'catAdjective',
+  صفت: 'catAdjective',
+  صفات: 'catAdjective',
+  adverb: 'catAdverb',
+  adverbs: 'catAdverb',
+  adv: 'catAdverb',
+  قید: 'catAdverb',
+  قیود: 'catAdverb',
+  idiom: 'catIdiom',
+  idioms: 'catIdiom',
+  phrase: 'catIdiom',
+  phrases: 'catIdiom',
+  'idiom & phrase': 'catIdiom',
+  'idioms & phrases': 'catIdiom',
+  'idioms and phrases': 'catIdiom',
+  اصطلاح: 'catIdiom',
+  اصطلاحات: 'catIdiom',
+  عبارت: 'catIdiom',
+  عبارات: 'catIdiom',
+  'اصطلاح و عبارت': 'catIdiom',
+  misc: 'catMisc',
+  miscellaneous: 'catMisc',
+  other: 'catMisc',
+  general: 'catMisc',
+  متفرقه: 'catMisc',
+  سایر: 'catMisc',
+};
+
+export function formatCategoryName(name: string, lang: Lang): string {
+  const trimmed = name.trim();
+  if (!trimmed) return name;
+  const normalized = trimmed.toLowerCase().replace(/\s+/g, ' ');
+  const key = BUILTIN_CATEGORY_KEY_MAP[normalized];
+  if (key) {
+    return translations[lang][key];
+  }
+  const extra = EXTRA_POS_TRANSLATIONS[normalized];
+  if (extra) {
+    return extra[lang];
+  }
+  return trimmed;
+}

@@ -5,7 +5,7 @@ import {
   type Lang,
   type VocabCard,
 } from './types/vocab';
-import { STARTER_WORDS, translations } from './lib/i18n';
+import { STARTER_WORDS, formatCategoryName, translations } from './lib/i18n';
 import {
   addUserCategories,
   addUserCategory,
@@ -13,6 +13,7 @@ import {
   bulkAddVocabCards,
   deleteVocabCard,
   fetchCurrentWorkspace,
+  flushSyncQueue,
   logOutUser,
   removeUserCategory,
   updateUserGender,
@@ -27,6 +28,7 @@ import { ManageTools } from './components/ManageTools';
 import { MasteredModal } from './components/MasteredModal';
 import { CelebrationOverlay } from './components/CelebrationOverlay';
 import { PrintArea } from './components/PrintArea';
+import { OfflineSyncIndicator } from './components/PWAControls';
 
 const POS_CATEGORY_KEY_MAP: Record<
   string,
@@ -104,6 +106,35 @@ export default function App() {
       active = false;
     };
   }, [applyWorkspace]);
+
+  const handleSyncNow = useCallback(async () => {
+    if (!uid) return;
+    const synced = await flushSyncQueue(uid);
+    if (synced) {
+      setGender(synced.user.gender === 'male' ? 'male' : 'female');
+      setCategories(synced.user.categories);
+      setCards(synced.cards);
+    }
+  }, [uid]);
+
+  // Automatically flush queued offline mutations when connection returns or app regains focus
+  useEffect(() => {
+    if (!uid) return;
+    const onOnline = () => {
+      void handleSyncNow();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible' && navigator.onLine) {
+        void handleSyncNow();
+      }
+    };
+    window.addEventListener('online', onOnline);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [uid, handleSyncNow]);
 
   // Reset activeCategory if a category gets deleted
   useEffect(() => {
@@ -398,7 +429,11 @@ export default function App() {
           }
         }
 
-        const catName = t[catKey];
+        const preferred = t[catKey];
+        const existingMatch = categories.find(
+          (existing) => formatCategoryName(existing, lang) === preferred
+        );
+        const catName = existingMatch || preferred;
         newCatNames.add(catName);
         try {
           const nextCards = await updateVocabCard(c.id, { category: catName });
@@ -422,7 +457,7 @@ export default function App() {
 
       return { done, none: false };
     },
-    [uid, cards, lang]
+    [uid, cards, categories, lang]
   );
 
   const handleExportPdf = useCallback(() => {
@@ -520,6 +555,7 @@ export default function App() {
       )}
 
       <PrintArea lang={lang} username={username} cards={cards} />
+      <OfflineSyncIndicator lang={lang} onRetrySync={() => void handleSyncNow()} />
     </div>
   );
 }

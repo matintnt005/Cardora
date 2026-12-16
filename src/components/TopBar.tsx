@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Globe } from 'lucide-react';
 import type { Lang } from '../types/vocab';
 import { translations } from '../lib/i18n';
+import { PWAInstallButton } from './PWAControls';
 
 interface TopBarProps {
   lang: Lang;
@@ -290,8 +291,10 @@ export function TopBar({ lang, onToggleLang, currentUser, onLogout }: TopBarProp
           <div className="hidden md:block" />
         )}
 
-        {/* Zone 3: Language Switcher (EN / FA) always reachable + Primary Logout action */}
+        {/* Zone 3: PWA Install + Language Switcher (EN / FA) + Primary Logout action */}
         <div className="relative z-10 flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <PWAInstallButton lang={lang} />
+
           <button
             type="button"
             onClick={onToggleLang}

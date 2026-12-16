@@ -1,5 +1,5 @@
 import type { Lang, VocabCard } from '../types/vocab';
-import { translations } from '../lib/i18n';
+import { formatCategoryName, translations } from '../lib/i18n';
 
 interface PrintAreaProps {
   lang: Lang;
@@ -11,7 +11,7 @@ export function PrintArea({ lang, username, cards }: PrintAreaProps) {
   const t = translations[lang];
   const groups: Record<string, VocabCard[]> = {};
   cards.forEach((c) => {
-    const key = c.category || t.noCategory;
+    const key = c.category ? formatCategoryName(c.category, lang) : t.noCategory;
     if (!groups[key]) groups[key] = [];
     groups[key].push(c);
   });

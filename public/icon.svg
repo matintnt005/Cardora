@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <radialGradient id="bgGlow" cx="50%" cy="46%" r="60%">
+      <stop offset="0%" stop-color="#0f2544" />
+      <stop offset="55%" stop-color="#050b16" />
+      <stop offset="100%" stop-color="#000000" />
+    </radialGradient>
+    <radialGradient id="goldAura" cx="50%" cy="38%" r="42%">
+      <stop offset="0%" stop-color="#fef08a" stop-opacity="0.45" />
+      <stop offset="55%" stop-color="#f59e0b" stop-opacity="0.12" />
+      <stop offset="100%" stop-color="#000000" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="cardStroke" x1="150" y1="180" x2="362" y2="380" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fef08a" />
+      <stop offset="50%" stop-color="#facc15" />
+      <stop offset="100%" stop-color="#38bdf8" />
+    </linearGradient>
+    <radialGradient id="sparkCore" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="35%" stop-color="#fef08a" />
+      <stop offset="75%" stop-color="#f59e0b" />
+      <stop offset="100%" stop-color="#f59e0b" stop-opacity="0" />
+    </radialGradient>
+  </defs>
+
+  <rect width="512" height="512" rx="112" fill="url(#bgGlow)" />
+  <rect width="512" height="512" rx="112" fill="url(#goldAura)" />
+
+  <!-- Subtle starry dots -->
+  <circle cx="118" cy="142" r="3" fill="#e0f2fe" fill-opacity="0.7" />
+  <circle cx="388" cy="128" r="2.5" fill="#fef08a" fill-opacity="0.8" />
+  <circle cx="404" cy="340" r="2.5" fill="#bae6fd" fill-opacity="0.6" />
+  <circle cx="112" cy="364" r="2" fill="#fde047" fill-opacity="0.6" />
+
+  <!-- Layered minimalist vocabulary flashcard -->
+  <rect x="148" y="216" width="216" height="156" rx="28" fill="#070c17" fill-opacity="0.88" stroke="url(#cardStroke)" stroke-width="8" />
+  <line x1="194" y1="276" x2="318" y2="276" stroke="#fefce8" stroke-width="10" stroke-linecap="round" />
+  <line x1="216" y1="316" x2="296" y2="316" stroke="#fde047" stroke-opacity="0.78" stroke-width="8" stroke-linecap="round" />
+
+  <!-- Rising golden mind-spark star above the card -->
+  <circle cx="256" cy="154" r="44" fill="url(#sparkCore)" fill-opacity="0.55" />
+  <path d="M256 96 L268 142 L314 154 L268 166 L256 212 L244 166 L198 154 L244 142 Z" fill="#fef08a" />
+  <circle cx="256" cy="154" r="14" fill="#ffffff" />
+</svg>

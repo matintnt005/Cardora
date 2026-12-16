@@ -21,6 +21,18 @@ export interface DictionaryResult {
   synonyms: string[];
 }
 
+export interface WorkspaceUser {
+  uid: string;
+  username: string;
+  gender: Gender;
+  categories: string[];
+}
+
+export interface WorkspaceSnapshot {
+  user: WorkspaceUser;
+  cards: VocabCard[];
+}
+
 export const MASTERY_THRESHOLD = 5;
 
 export const PORTRAIT_PATHS: Record<Gender, { open: string; closed: string }> = {

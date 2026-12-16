@@ -15,7 +15,7 @@ import {
   type Lang,
   type VocabCard,
 } from '../types/vocab';
-import { translations } from '../lib/i18n';
+import { formatCategoryName, translations } from '../lib/i18n';
 import { speakWord } from '../lib/speechAndUtils';
 
 // Faithful 8K photographic remaster of the user's original hero artwork (zero extra objects added)
@@ -57,61 +57,61 @@ function mapImagePoint(
   };
 }
 
-// 5 unmistakable, richly luminous shades of yellow/gold corresponding to reviewCount 0..4
+// 5 unmistakable, richly luminous shades of yellow/gold/amber corresponding to reviewCount 0..4
 export const YELLOW_STAGE_STYLES = [
   {
     stage: 0,
-    core: '#ffffff',
-    mid: '#fef08a',
-    outer: '#facc15',
-    glow: 'rgba(254, 240, 138, 0.85)',
-    ring: 'rgba(254, 249, 195, 0.8)',
-    trail: 'rgba(254, 240, 138, 0.55)',
-    size: 11,
+    core: '#fefce8',
+    mid: '#fef9c3',
+    outer: '#fde047',
+    glow: 'rgba(254, 249, 195, 0.52)',
+    ring: 'rgba(254, 249, 195, 0.65)',
+    trail: 'rgba(254, 249, 195, 0.36)',
+    size: 10,
     starFlare: false,
   },
   {
     stage: 1,
-    core: '#fefce8',
+    core: '#fef08a',
     mid: '#fde047',
     outer: '#eab308',
-    glow: 'rgba(253, 224, 71, 0.92)',
-    ring: 'rgba(253, 224, 71, 0.85)',
-    trail: 'rgba(253, 224, 71, 0.62)',
-    size: 12.5,
+    glow: 'rgba(253, 224, 71, 0.85)',
+    ring: 'rgba(253, 224, 71, 0.82)',
+    trail: 'rgba(253, 224, 71, 0.58)',
+    size: 12,
     starFlare: false,
   },
   {
     stage: 2,
-    core: '#fef08a',
+    core: '#fde047',
     mid: '#eab308',
-    outer: '#ca8a04',
-    glow: 'rgba(234, 179, 8, 0.96)',
-    ring: 'rgba(250, 204, 21, 0.9)',
-    trail: 'rgba(234, 179, 8, 0.7)',
+    outer: '#a16207',
+    glow: 'rgba(234, 179, 8, 0.94)',
+    ring: 'rgba(234, 179, 8, 0.9)',
+    trail: 'rgba(234, 179, 8, 0.72)',
     size: 14,
     starFlare: true,
   },
   {
     stage: 3,
-    core: '#fde047',
+    core: '#facc15',
     mid: '#f59e0b',
-    outer: '#d97706',
+    outer: '#b45309',
     glow: 'rgba(245, 158, 11, 0.98)',
-    ring: 'rgba(251, 191, 36, 0.95)',
-    trail: 'rgba(245, 158, 11, 0.78)',
-    size: 15.5,
+    ring: 'rgba(245, 158, 11, 0.96)',
+    trail: 'rgba(245, 158, 11, 0.82)',
+    size: 16,
     starFlare: true,
   },
   {
     stage: 4,
-    core: '#ffffff',
-    mid: '#fb923c',
-    outer: '#ea580c',
+    core: '#fbbf24',
+    mid: '#ea580c',
+    outer: '#9a3412',
     glow: 'rgba(234, 88, 12, 1)',
-    ring: 'rgba(253, 186, 116, 0.98)',
-    trail: 'rgba(251, 146, 60, 0.85)',
-    size: 17,
+    ring: 'rgba(251, 146, 60, 0.98)',
+    trail: 'rgba(234, 88, 12, 0.9)',
+    size: 18,
     starFlare: true,
   },
 ] as const;
@@ -946,16 +946,16 @@ export function OrbitalStage({
                   </>
                 )}
 
-                {/* Crisp radiant luminous particle core (strictly a particle — no floating text!) */}
+                {/* Crisp radiant luminous particle core (distinct color per review stage) */}
                 <span
                   aria-hidden="true"
                   style={{
                     width: `${style.size}px`,
                     height: `${style.size}px`,
-                    background: `radial-gradient(circle at 34% 34%, #ffffff 0%, ${style.core} 26%, ${style.mid} 68%, ${style.outer} 100%)`,
-                    boxShadow: `0 0 ${style.size * 1.6}px ${style.glow}, 0 0 ${style.size * 0.6}px #ffffff`,
+                    background: `radial-gradient(circle at 35% 35%, ${style.core} 0%, ${style.mid} 55%, ${style.outer} 100%)`,
+                    boxShadow: `0 0 ${style.size * 1.45}px ${style.glow}, 0 0 ${style.size * 0.5}px ${style.mid}`,
                   }}
-                  className="pointer-events-none relative rounded-full transition-transform duration-200"
+                  className="pointer-events-none relative rounded-full transition-[width,height,background,box-shadow,transform] duration-300"
                 />
 
                 {/* Crisp active target ring on hover/focus */}
@@ -1185,7 +1185,9 @@ export function OrbitalStage({
                       className="h-2.5 w-2.5 shrink-0 rounded-full"
                     />
                     <span className="truncate font-medium text-white">
-                      {expandedCard.category || t.noCategory}
+                      {expandedCard.category
+                        ? formatCategoryName(expandedCard.category, lang)
+                        : t.noCategory}
                     </span>
                     <span aria-hidden="true" className="text-white/30">
                       ·

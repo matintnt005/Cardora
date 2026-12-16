@@ -10,7 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import { MASTERY_THRESHOLD, type Lang, type VocabCard } from '../types/vocab';
-import { translations } from '../lib/i18n';
+import { formatCategoryName, translations } from '../lib/i18n';
 import { categoryHue, speakWord } from '../lib/speechAndUtils';
 import { getYellowStageStyle } from './OrbitalStage';
 
@@ -189,7 +189,7 @@ export function StudyDock({
                         : 'hover:brightness-115'
                     }`}
                   >
-                    <span>{cat}</span>
+                    <span>{formatCategoryName(cat, lang)}</span>
                     <span className="font-mono-nums opacity-75">{count}</span>
                   </button>
                   {manageMode && (
@@ -311,7 +311,11 @@ export function StudyDock({
                         className="h-2 w-2 rounded-full"
                       />
                     )}
-                    <span>{currentCard?.category || t.wordLabel}</span>
+                    <span>
+                      {currentCard?.category
+                        ? formatCategoryName(currentCard.category, lang)
+                        : t.wordLabel}
+                    </span>
                   </span>
                   {currentCard && (
                     <button

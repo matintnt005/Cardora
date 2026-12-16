@@ -16,7 +16,7 @@ import {
   type Lang,
   type VocabCard,
 } from '../types/vocab';
-import { translations } from '../lib/i18n';
+import { formatCategoryName, translations } from '../lib/i18n';
 import { lookupEnglishWord, parseBulkLine, speakWord } from '../lib/speechAndUtils';
 import { getYellowStageStyle } from './OrbitalStage';
 
@@ -191,16 +191,18 @@ export function ManageTools({
     const active = cards.filter((c) => {
       if (c.mastered) return false;
       if (!q) return true;
+      const localizedCat = c.category ? formatCategoryName(c.category, lang) : '';
       return (
         c.word.toLowerCase().includes(q) ||
         c.meaning.toLowerCase().includes(q) ||
-        (c.category || '').toLowerCase().includes(q)
+        (c.category || '').toLowerCase().includes(q) ||
+        localizedCat.toLowerCase().includes(q)
       );
     });
 
     const map: Record<string, VocabCard[]> = {};
     active.forEach((c) => {
-      const key = c.category || t.noCategory;
+      const key = c.category ? formatCategoryName(c.category, lang) : t.noCategory;
       if (!map[key]) map[key] = [];
       map[key].push(c);
     });
@@ -212,7 +214,7 @@ export function ManageTools({
     });
 
     return orderedKeys.map((key) => ({ category: key, items: map[key] }));
-  }, [cards, searchQuery, t.noCategory]);
+  }, [cards, searchQuery, t.noCategory, lang]);
 
   const startEdit = (card: VocabCard) => {
     setEditingId(card.id);
@@ -327,7 +329,7 @@ export function ManageTools({
                       className="block w-full rounded-lg p-1.5 text-left hover:bg-white/[0.06] transition-colors cursor-pointer"
                     >
                       <span className="font-semibold text-[#fde047]">
-                        {d.partOfSpeech}:
+                        {formatCategoryName(d.partOfSpeech, lang)}:
                       </span>{' '}
                       <span className="text-white/80">{d.definition}</span>
                     </button>
@@ -379,7 +381,7 @@ export function ManageTools({
 
           <p className="mb-4 text-[11px] text-white/45">
             {targetCategoryForAdd
-              ? t.addingToCategory(targetCategoryForAdd)
+              ? t.addingToCategory(formatCategoryName(targetCategoryForAdd, lang))
               : t.addingToAll}
           </p>
 
@@ -547,7 +549,7 @@ export function ManageTools({
                               <option value="">{t.noCategory}</option>
                               {categories.map((cat) => (
                                 <option key={cat} value={cat}>
-                                  {cat}
+                                  {formatCategoryName(cat, lang)}
                                 </option>
                               ))}
                             </select>

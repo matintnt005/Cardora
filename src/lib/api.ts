@@ -1,15 +1,28 @@
-import type { Gender, VocabCard } from '../types/vocab';
+import type {
+  Gender,
+  VocabCard,
+  WorkspaceSnapshot,
+  WorkspaceUser,
+} from '../types/vocab';
+import {
+  enqueueSyncOperation,
+  getActiveOfflineUid,
+  getSyncQueue,
+  getSyncQueueCount,
+  loadWorkspaceOffline,
+  removeSyncOperation,
+  rewriteTempCardIdInQueue,
+  saveWorkspaceOffline,
+  setActiveOfflineUid,
+  type NewSyncOperation,
+} from './offlineDb';
 
-export interface WorkspaceUser {
-  uid: string;
-  username: string;
-  gender: Gender;
-  categories: string[];
-}
+export type { WorkspaceUser, WorkspaceSnapshot };
 
-export interface WorkspaceSnapshot {
-  user: WorkspaceUser;
-  cards: VocabCard[];
+export interface SyncStatus {
+  pendingCount: number;
+  isSyncing: boolean;
+  justSyncedAt: number | null;
 }
 
 export class ApiAuthError extends Error {
@@ -23,11 +36,67 @@ export class ApiAuthError extends Error {
 // Held strictly in JS memory (never written to localStorage/sessionStorage);
 // HttpOnly cookie handles persistence across page reloads seamlessly.
 let inMemoryBearerToken: string | null = null;
+let activeUid: string | null = null;
+let flushInFlight: Promise<WorkspaceSnapshot | null> | null = null;
+
+let syncStatus: SyncStatus = {
+  pendingCount: 0,
+  isSyncing: false,
+  justSyncedAt: null,
+};
+
+const syncListeners = new Set<(status: SyncStatus) => void>();
+
+function notifySyncListeners(): void {
+  syncListeners.forEach((cb) => cb({ ...syncStatus }));
+}
+
+export function subscribeSyncStatus(cb: (status: SyncStatus) => void): () => void {
+  syncListeners.add(cb);
+  cb({ ...syncStatus });
+  return () => {
+    syncListeners.delete(cb);
+  };
+}
+
+async function refreshPendingCount(uid: string | null): Promise<void> {
+  const count = uid ? await getSyncQueueCount(uid) : 0;
+  if (syncStatus.pendingCount !== count) {
+    syncStatus = { ...syncStatus, pendingCount: count };
+    notifySyncListeners();
+  }
+}
+
+function isNetworkFailure(err: unknown): boolean {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return true;
+  }
+  if (err instanceof ApiAuthError) {
+    return (
+      err.code === 'auth/network-request-failed' ||
+      err.code === 'http/502' ||
+      err.code === 'http/503' ||
+      err.code === 'http/504'
+    );
+  }
+  return err instanceof TypeError;
+}
+
+function makeTempCardId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `offline_${crypto.randomUUID()}`;
+  }
+  return `offline_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
 
 async function apiRequest<T>(
   url: string,
   options: { method?: string; body?: unknown } = {}
 ): Promise<T> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw new ApiAuthError('auth/network-request-failed');
+  }
+
   const headers: Record<string, string> = {
     'X-Requested-With': 'fetch',
   };
@@ -63,11 +132,239 @@ async function apiRequest<T>(
   return data as T;
 }
 
+async function getCurrentOfflineWorkspace(): Promise<WorkspaceSnapshot> {
+  const uid = activeUid || (await getActiveOfflineUid());
+  if (!uid) {
+    throw new ApiAuthError('auth/unauthenticated');
+  }
+  const ws = await loadWorkspaceOffline(uid);
+  if (!ws) {
+    throw new ApiAuthError('auth/unauthenticated');
+  }
+  activeUid = ws.user.uid;
+  return ws;
+}
+
+async function queueOfflineMutation(
+  mutator: (ws: WorkspaceSnapshot) => WorkspaceSnapshot,
+  opBuilder: (uid: string) => NewSyncOperation
+): Promise<WorkspaceSnapshot> {
+  const current = await getCurrentOfflineWorkspace();
+  const next = mutator({
+    user: { ...current.user, categories: [...current.user.categories] },
+    cards: current.cards.map((c) => ({ ...c })),
+  });
+  await saveWorkspaceOffline(next);
+  await enqueueSyncOperation(opBuilder(current.user.uid));
+  await refreshPendingCount(current.user.uid);
+  return next;
+}
+
+export async function flushSyncQueue(targetUid?: string): Promise<WorkspaceSnapshot | null> {
+  const uid = targetUid || activeUid || (await getActiveOfflineUid());
+  if (!uid) return null;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    await refreshPendingCount(uid);
+    return null;
+  }
+
+  if (flushInFlight) {
+    return flushInFlight;
+  }
+
+  flushInFlight = (async () => {
+    const queue = await getSyncQueue(uid);
+    if (!queue.length) {
+      await refreshPendingCount(uid);
+      return null;
+    }
+
+    syncStatus = { ...syncStatus, isSyncing: true, pendingCount: queue.length };
+    notifySyncListeners();
+
+    let syncedAny = false;
+
+    try {
+      while (true) {
+        const remaining = await getSyncQueue(uid);
+        if (!remaining.length) break;
+        const op = remaining[0];
+
+        try {
+          if (op.type === 'UPDATE_GENDER') {
+            await apiRequest('/api/profile/gender', {
+              method: 'PATCH',
+              body: { gender: op.payload.gender },
+            });
+          } else if (op.type === 'ADD_CATEGORIES') {
+            await apiRequest('/api/categories', {
+              method: 'POST',
+              body: { names: op.payload.names },
+            });
+          } else if (op.type === 'REMOVE_CATEGORY') {
+            await apiRequest(
+              `/api/categories/${encodeURIComponent(op.payload.name)}`,
+              { method: 'DELETE' }
+            );
+          } else if (op.type === 'ADD_CARD') {
+            const res = await apiRequest<{ card: VocabCard; cards: VocabCard[] }>(
+              '/api/cards',
+              {
+                method: 'POST',
+                body: {
+                  word: op.payload.word,
+                  meaning: op.payload.meaning,
+                  category: op.payload.category,
+                },
+              }
+            );
+            if (res.card?.id) {
+              await rewriteTempCardIdInQueue(uid, op.payload.tempId, res.card.id);
+            }
+          } else if (op.type === 'BULK_ADD_CARDS') {
+            const res = await apiRequest<{ addedCount: number; cards: VocabCard[] }>(
+              '/api/cards/bulk',
+              {
+                method: 'POST',
+                body: {
+                  items: op.payload.items.map(({ word, meaning, category }) => ({
+                    word,
+                    meaning,
+                    category,
+                  })),
+                },
+              }
+            );
+            if (Array.isArray(res.cards) && res.addedCount > 0) {
+              const inserted = res.cards.slice(-res.addedCount);
+              for (let i = 0; i < Math.min(op.payload.items.length, inserted.length); i++) {
+                const tempId = op.payload.items[i]?.tempId;
+                const realId = inserted[i]?.id;
+                if (tempId && realId) {
+                  await rewriteTempCardIdInQueue(uid, tempId, realId);
+                }
+              }
+            }
+          } else if (op.type === 'UPDATE_CARD') {
+            try {
+              await apiRequest(
+                `/api/cards/${encodeURIComponent(op.payload.cardId)}`,
+                {
+                  method: 'PATCH',
+                  body: op.payload.patch,
+                }
+              );
+            } catch (err) {
+              // If card no longer exists on server, drop stale patch cleanly
+              if (!(err instanceof ApiAuthError && err.code === 'http/404')) {
+                throw err;
+              }
+            }
+          } else if (op.type === 'DELETE_CARD') {
+            try {
+              await apiRequest(
+                `/api/cards/${encodeURIComponent(op.payload.cardId)}`,
+                { method: 'DELETE' }
+              );
+            } catch (err) {
+              if (!(err instanceof ApiAuthError && err.code === 'http/404')) {
+                throw err;
+              }
+            }
+          }
+
+          await removeSyncOperation(op.id);
+          syncedAny = true;
+          const leftCount = await getSyncQueueCount(uid);
+          syncStatus = { ...syncStatus, pendingCount: leftCount };
+          notifySyncListeners();
+        } catch (err) {
+          if (isNetworkFailure(err)) {
+            break;
+          }
+          // Non-network validation/4xx error on an individual queued item:
+          // drop bad entry so subsequent operations keep syncing cleanly.
+          if (
+            err instanceof ApiAuthError &&
+            !err.code.startsWith('auth/') &&
+            err.code.startsWith('http/4')
+          ) {
+            await removeSyncOperation(op.id);
+            continue;
+          }
+          break;
+        }
+      }
+
+      const finalPending = await getSyncQueueCount(uid);
+      if (syncedAny && finalPending === 0) {
+        const fresh = await apiRequest<WorkspaceSnapshot>('/api/me');
+        await saveWorkspaceOffline(fresh);
+        syncStatus = {
+          pendingCount: 0,
+          isSyncing: false,
+          justSyncedAt: Date.now(),
+        };
+        notifySyncListeners();
+        return fresh;
+      }
+      return null;
+    } finally {
+      const left = await getSyncQueueCount(uid);
+      syncStatus = {
+        ...syncStatus,
+        pendingCount: left,
+        isSyncing: false,
+      };
+      notifySyncListeners();
+      flushInFlight = null;
+    }
+  })();
+
+  return flushInFlight;
+}
+
 export async function fetchCurrentWorkspace(): Promise<WorkspaceSnapshot | null> {
   try {
-    return await apiRequest<WorkspaceSnapshot>('/api/me');
+    const serverWs = await apiRequest<WorkspaceSnapshot>('/api/me');
+    activeUid = serverWs.user.uid;
+
+    // Replay any queued offline changes BEFORE overwriting local state
+    const pendingCount = await getSyncQueueCount(serverWs.user.uid);
+    if (pendingCount > 0) {
+      const synced = await flushSyncQueue(serverWs.user.uid);
+      if (synced) {
+        activeUid = synced.user.uid;
+        await saveWorkspaceOffline(synced);
+        return synced;
+      }
+      const cached = await loadWorkspaceOffline(serverWs.user.uid);
+      await refreshPendingCount(serverWs.user.uid);
+      return cached || serverWs;
+    }
+
+    await saveWorkspaceOffline(serverWs);
+    await refreshPendingCount(serverWs.user.uid);
+    return serverWs;
   } catch (err) {
+    if (isNetworkFailure(err)) {
+      const offlineUid = activeUid || (await getActiveOfflineUid());
+      if (offlineUid) {
+        const cached = await loadWorkspaceOffline(offlineUid);
+        if (cached) {
+          activeUid = cached.user.uid;
+          await refreshPendingCount(offlineUid);
+          return cached;
+        }
+      }
+      return null;
+    }
+
+    // Explicit 401 from reachable server: clear active offline pointer
     if (err instanceof ApiAuthError && err.code.startsWith('auth/')) {
+      activeUid = null;
+      await setActiveOfflineUid(null);
+      await refreshPendingCount(null);
       return null;
     }
     return null;
@@ -87,7 +384,11 @@ export async function signUpWithUsername(
     }
   );
   if (res.token) inMemoryBearerToken = res.token;
-  return { user: res.user, cards: res.cards };
+  const ws: WorkspaceSnapshot = { user: res.user, cards: res.cards };
+  activeUid = ws.user.uid;
+  await saveWorkspaceOffline(ws);
+  await refreshPendingCount(ws.user.uid);
+  return ws;
 }
 
 export async function signInWithUsername(
@@ -102,46 +403,154 @@ export async function signInWithUsername(
     }
   );
   if (res.token) inMemoryBearerToken = res.token;
-  return { user: res.user, cards: res.cards };
+  let ws: WorkspaceSnapshot = { user: res.user, cards: res.cards };
+  activeUid = ws.user.uid;
+
+  const pending = await getSyncQueueCount(ws.user.uid);
+  if (pending > 0) {
+    const synced = await flushSyncQueue(ws.user.uid);
+    if (synced) ws = synced;
+  }
+  await saveWorkspaceOffline(ws);
+  await refreshPendingCount(ws.user.uid);
+  return ws;
 }
 
 export async function logOutUser(): Promise<void> {
   try {
     await apiRequest('/api/auth/logout', { method: 'POST' });
+  } catch {
+    // Allow signing out cleanly even while offline
   } finally {
     inMemoryBearerToken = null;
+    activeUid = null;
+    await setActiveOfflineUid(null);
+    await refreshPendingCount(null);
   }
 }
 
+async function shouldQueueFirst(uid: string | null): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+  if (!uid) return false;
+  return (await getSyncQueueCount(uid)) > 0;
+}
+
 export async function updateUserGender(gender: Gender): Promise<void> {
-  await apiRequest('/api/profile/gender', {
-    method: 'PATCH',
-    body: { gender },
-  });
+  const uid = activeUid || (await getActiveOfflineUid());
+  const applyOffline = () =>
+    queueOfflineMutation(
+      (ws) => ({ ...ws, user: { ...ws.user, gender } }),
+      (u) => ({ uid: u, type: 'UPDATE_GENDER', payload: { gender } })
+    );
+
+  if (await shouldQueueFirst(uid)) {
+    await applyOffline();
+    return;
+  }
+
+  try {
+    await apiRequest('/api/profile/gender', {
+      method: 'PATCH',
+      body: { gender },
+    });
+    if (uid) {
+      const ws = await loadWorkspaceOffline(uid);
+      if (ws) {
+        await saveWorkspaceOffline({ ...ws, user: { ...ws.user, gender } });
+      }
+    }
+  } catch (err) {
+    if (isNetworkFailure(err)) {
+      await applyOffline();
+      return;
+    }
+    throw err;
+  }
 }
 
 export async function addUserCategory(name: string): Promise<string[]> {
-  const res = await apiRequest<{ categories: string[] }>('/api/categories', {
-    method: 'POST',
-    body: { name },
-  });
-  return res.categories;
+  return addUserCategories([name]);
 }
 
 export async function addUserCategories(names: string[]): Promise<string[]> {
   if (!names.length) return [];
-  const res = await apiRequest<{ categories: string[] }>('/api/categories', {
-    method: 'POST',
-    body: { names },
-  });
-  return res.categories;
+  const uid = activeUid || (await getActiveOfflineUid());
+
+  const applyOffline = async () => {
+    const next = await queueOfflineMutation(
+      (ws) => {
+        const cats = [...ws.user.categories];
+        names.forEach((n) => {
+          if (!cats.includes(n)) cats.push(n);
+        });
+        return { ...ws, user: { ...ws.user, categories: cats } };
+      },
+      (u) => ({ uid: u, type: 'ADD_CATEGORIES', payload: { names } })
+    );
+    return next.user.categories;
+  };
+
+  if (await shouldQueueFirst(uid)) {
+    return applyOffline();
+  }
+
+  try {
+    const res = await apiRequest<{ categories: string[] }>('/api/categories', {
+      method: 'POST',
+      body: { names },
+    });
+    if (uid) {
+      const ws = await loadWorkspaceOffline(uid);
+      if (ws) {
+        await saveWorkspaceOffline({
+          ...ws,
+          user: { ...ws.user, categories: res.categories },
+        });
+      }
+    }
+    return res.categories;
+  } catch (err) {
+    if (isNetworkFailure(err)) {
+      return applyOffline();
+    }
+    throw err;
+  }
 }
 
 export async function removeUserCategory(name: string): Promise<WorkspaceSnapshot> {
-  return apiRequest<WorkspaceSnapshot>(
-    `/api/categories/${encodeURIComponent(name)}`,
-    { method: 'DELETE' }
-  );
+  const uid = activeUid || (await getActiveOfflineUid());
+
+  const applyOffline = () =>
+    queueOfflineMutation(
+      (ws) => ({
+        user: {
+          ...ws.user,
+          categories: ws.user.categories.filter((c) => c !== name),
+        },
+        cards: ws.cards.map((c) =>
+          c.category === name ? { ...c, category: null } : c
+        ),
+      }),
+      (u) => ({ uid: u, type: 'REMOVE_CATEGORY', payload: { name } })
+    );
+
+  if (await shouldQueueFirst(uid)) {
+    return applyOffline();
+  }
+
+  try {
+    const ws = await apiRequest<WorkspaceSnapshot>(
+      `/api/categories/${encodeURIComponent(name)}`,
+      { method: 'DELETE' }
+    );
+    await saveWorkspaceOffline(ws);
+    return ws;
+  } catch (err) {
+    if (isNetworkFailure(err)) {
+      return applyOffline();
+    }
+    throw err;
+  }
 }
 
 export async function addVocabCard(
@@ -149,21 +558,109 @@ export async function addVocabCard(
   meaning: string,
   category: string | null
 ): Promise<VocabCard[]> {
-  const res = await apiRequest<{ cards: VocabCard[] }>('/api/cards', {
-    method: 'POST',
-    body: { word, meaning, category },
-  });
-  return res.cards;
+  const uid = activeUid || (await getActiveOfflineUid());
+
+  const applyOffline = async () => {
+    const tempId = makeTempCardId();
+    const newCard: VocabCard = {
+      id: tempId,
+      word,
+      meaning,
+      category,
+      reviewCount: 0,
+      mastered: false,
+      createdAt: Date.now(),
+    };
+    const next = await queueOfflineMutation(
+      (ws) => ({ ...ws, cards: [...ws.cards, newCard] }),
+      (u) => ({
+        uid: u,
+        type: 'ADD_CARD',
+        payload: { tempId, word, meaning, category },
+      })
+    );
+    return next.cards;
+  };
+
+  if (await shouldQueueFirst(uid)) {
+    return applyOffline();
+  }
+
+  try {
+    const res = await apiRequest<{ cards: VocabCard[] }>('/api/cards', {
+      method: 'POST',
+      body: { word, meaning, category },
+    });
+    if (uid) {
+      const ws = await loadWorkspaceOffline(uid);
+      if (ws) {
+        await saveWorkspaceOffline({ ...ws, cards: res.cards });
+      }
+    }
+    return res.cards;
+  } catch (err) {
+    if (isNetworkFailure(err)) {
+      return applyOffline();
+    }
+    throw err;
+  }
 }
 
 export async function bulkAddVocabCards(
   items: Array<{ word: string; meaning: string; category: string | null }>
 ): Promise<VocabCard[]> {
-  const res = await apiRequest<{ cards: VocabCard[] }>('/api/cards/bulk', {
-    method: 'POST',
-    body: { items },
-  });
-  return res.cards;
+  const uid = activeUid || (await getActiveOfflineUid());
+
+  const applyOffline = async () => {
+    const now = Date.now();
+    const queuedItems = items.map((it) => ({
+      tempId: makeTempCardId(),
+      word: it.word,
+      meaning: it.meaning,
+      category: it.category,
+    }));
+    const newCards: VocabCard[] = queuedItems.map((it, idx) => ({
+      id: it.tempId,
+      word: it.word,
+      meaning: it.meaning,
+      category: it.category,
+      reviewCount: 0,
+      mastered: false,
+      createdAt: now + idx,
+    }));
+    const next = await queueOfflineMutation(
+      (ws) => ({ ...ws, cards: [...ws.cards, ...newCards] }),
+      (u) => ({
+        uid: u,
+        type: 'BULK_ADD_CARDS',
+        payload: { items: queuedItems },
+      })
+    );
+    return next.cards;
+  };
+
+  if (await shouldQueueFirst(uid)) {
+    return applyOffline();
+  }
+
+  try {
+    const res = await apiRequest<{ cards: VocabCard[] }>('/api/cards/bulk', {
+      method: 'POST',
+      body: { items },
+    });
+    if (uid) {
+      const ws = await loadWorkspaceOffline(uid);
+      if (ws) {
+        await saveWorkspaceOffline({ ...ws, cards: res.cards });
+      }
+    }
+    return res.cards;
+  } catch (err) {
+    if (isNetworkFailure(err)) {
+      return applyOffline();
+    }
+    throw err;
+  }
 }
 
 export async function updateVocabCard(
@@ -172,22 +669,90 @@ export async function updateVocabCard(
     Pick<VocabCard, 'word' | 'meaning' | 'category' | 'reviewCount' | 'mastered'>
   >
 ): Promise<VocabCard[]> {
-  const res = await apiRequest<{ cards: VocabCard[] }>(
-    `/api/cards/${encodeURIComponent(cardId)}`,
-    {
-      method: 'PATCH',
-      body: patch,
+  const uid = activeUid || (await getActiveOfflineUid());
+
+  const applyOffline = async () => {
+    const next = await queueOfflineMutation(
+      (ws) => ({
+        ...ws,
+        cards: ws.cards.map((c) => (c.id === cardId ? { ...c, ...patch } : c)),
+      }),
+      (u) => ({
+        uid: u,
+        type: 'UPDATE_CARD',
+        payload: { cardId, patch },
+      })
+    );
+    return next.cards;
+  };
+
+  if (await shouldQueueFirst(uid)) {
+    return applyOffline();
+  }
+
+  try {
+    const res = await apiRequest<{ cards: VocabCard[] }>(
+      `/api/cards/${encodeURIComponent(cardId)}`,
+      {
+        method: 'PATCH',
+        body: patch,
+      }
+    );
+    if (uid) {
+      const ws = await loadWorkspaceOffline(uid);
+      if (ws) {
+        await saveWorkspaceOffline({ ...ws, cards: res.cards });
+      }
     }
-  );
-  return res.cards;
+    return res.cards;
+  } catch (err) {
+    if (isNetworkFailure(err)) {
+      return applyOffline();
+    }
+    throw err;
+  }
 }
 
 export async function deleteVocabCard(cardId: string): Promise<VocabCard[]> {
-  const res = await apiRequest<{ cards: VocabCard[] }>(
-    `/api/cards/${encodeURIComponent(cardId)}`,
-    {
-      method: 'DELETE',
+  const uid = activeUid || (await getActiveOfflineUid());
+
+  const applyOffline = async () => {
+    const next = await queueOfflineMutation(
+      (ws) => ({
+        ...ws,
+        cards: ws.cards.filter((c) => c.id !== cardId),
+      }),
+      (u) => ({
+        uid: u,
+        type: 'DELETE_CARD',
+        payload: { cardId },
+      })
+    );
+    return next.cards;
+  };
+
+  if (await shouldQueueFirst(uid)) {
+    return applyOffline();
+  }
+
+  try {
+    const res = await apiRequest<{ cards: VocabCard[] }>(
+      `/api/cards/${encodeURIComponent(cardId)}`,
+      {
+        method: 'DELETE',
+      }
+    );
+    if (uid) {
+      const ws = await loadWorkspaceOffline(uid);
+      if (ws) {
+        await saveWorkspaceOffline({ ...ws, cards: res.cards });
+      }
     }
-  );
-  return res.cards;
+    return res.cards;
+  } catch (err) {
+    if (isNetworkFailure(err)) {
+      return applyOffline();
+    }
+    throw err;
+  }
 }
