@@ -23,7 +23,6 @@ interface RainGrain {
 
 export function TopBar({ lang, onToggleLang, currentUser, onLogout }: TopBarProps) {
   const t = translations[lang];
-  const isRtl = lang === 'fa';
 
   const [barHovered, setBarHovered] = useState(false);
   const [logoutHovered, setLogoutHovered] = useState(false);
@@ -188,7 +187,10 @@ export function TopBar({ lang, onToggleLang, currentUser, onLogout }: TopBarProp
   const fillTopInset = ((1 - goldFill) * 100).toFixed(1);
 
   return (
-    <header className="fixed inset-x-0 top-0 z-50 px-3 py-3 sm:px-6 sm:py-4 pointer-events-none">
+    <header
+      dir="ltr"
+      className="fixed inset-x-0 top-0 z-50 px-3 py-3 sm:px-6 sm:py-4 pointer-events-none"
+    >
       <div
         onMouseEnter={() => setBarHovered(true)}
         onMouseLeave={() => setBarHovered(false)}
@@ -330,7 +332,7 @@ export function TopBar({ lang, onToggleLang, currentUser, onLogout }: TopBarProp
                   : ''
               }`}
             >
-              {/* Two-part Logout Icon: stationary door + launchable kinetic arrow */}
+              {/* Two-part Logout Icon: stationary door + launchable kinetic arrow (locked LTR inside fixed TopBar) */}
               <span
                 aria-hidden="true"
                 className="relative inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center overflow-visible"
@@ -345,7 +347,7 @@ export function TopBar({ lang, onToggleLang, currentUser, onLogout }: TopBarProp
                   strokeLinejoin="round"
                   className={`h-3.5 w-3.5 transition-colors duration-200 ${
                     logoutHovered ? 'text-white/65' : 'text-white'
-                  } ${isRtl ? '-scale-x-100' : ''}`}
+                  }`}
                 >
                   <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
                 </svg>
@@ -354,9 +356,7 @@ export function TopBar({ lang, onToggleLang, currentUser, onLogout }: TopBarProp
                 <span
                   className={`pointer-events-none absolute inset-0 inline-flex items-center justify-center ${
                     logoutHovered
-                      ? isRtl
-                        ? 'text-[#fde047] drop-shadow-[0_0_6px_rgba(250,204,21,0.95)] animate-logout-arrow-rtl'
-                        : 'text-[#fde047] drop-shadow-[0_0_6px_rgba(250,204,21,0.95)] animate-logout-arrow-ltr'
+                      ? 'text-[#fde047] drop-shadow-[0_0_6px_rgba(250,204,21,0.95)] animate-logout-arrow-ltr'
                       : 'text-white transition-transform duration-300'
                   }`}
                 >
@@ -367,7 +367,7 @@ export function TopBar({ lang, onToggleLang, currentUser, onLogout }: TopBarProp
                     strokeWidth="2.2"
                     strokeLinecap="round"
                     strokeLinejoin="round"
-                    className={`h-3.5 w-3.5 ${isRtl ? '-scale-x-100' : ''}`}
+                    className="h-3.5 w-3.5"
                   >
                     <polyline points="16 17 21 12 16 7" />
                     <line x1="21" y1="12" x2="9" y2="12" />
@@ -386,9 +386,7 @@ export function TopBar({ lang, onToggleLang, currentUser, onLogout }: TopBarProp
                   style={{
                     clipPath: 'inset(0 0 49% 0)',
                     transform: logoutHovered
-                      ? isRtl
-                        ? 'translate3d(-2.5px, -3.5px, 0) rotate(1.8deg)'
-                        : 'translate3d(2.5px, -3.5px, 0) rotate(-1.8deg)'
+                      ? 'translate3d(2.5px, -3.5px, 0) rotate(-1.8deg)'
                       : 'translate3d(0, 0, 0) rotate(0deg)',
                   }}
                   className={`pointer-events-none absolute inset-0 flex items-center justify-center transition-[transform,color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
@@ -404,9 +402,7 @@ export function TopBar({ lang, onToggleLang, currentUser, onLogout }: TopBarProp
                   style={{
                     clipPath: 'inset(51% 0 0 0)',
                     transform: logoutHovered
-                      ? isRtl
-                        ? 'translate3d(2.5px, 3.5px, 0) rotate(-1.8deg)'
-                        : 'translate3d(-2.5px, 3.5px, 0) rotate(1.8deg)'
+                      ? 'translate3d(-2.5px, 3.5px, 0) rotate(1.8deg)'
                       : 'translate3d(0, 0, 0) rotate(0deg)',
                   }}
                   className={`pointer-events-none absolute inset-0 flex items-center justify-center transition-[transform,color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
@@ -420,9 +416,7 @@ export function TopBar({ lang, onToggleLang, currentUser, onLogout }: TopBarProp
                 {logoutHovered && (
                   <span
                     aria-hidden="true"
-                    className={`pointer-events-none absolute inset-x-[-4px] top-1/2 h-[1.5px] -translate-y-1/2 rounded-full bg-gradient-to-r from-transparent via-[#fef08a] to-transparent shadow-[0_0_8px_rgba(250,204,21,0.95)] opacity-0 animate-slice-beam ${
-                      isRtl ? 'origin-right' : 'origin-left'
-                    }`}
+                    className="pointer-events-none absolute inset-x-[-4px] top-1/2 h-[1.5px] -translate-y-1/2 origin-left rounded-full bg-gradient-to-r from-transparent via-[#fef08a] to-transparent shadow-[0_0_8px_rgba(250,204,21,0.95)] opacity-0 animate-slice-beam"
                   />
                 )}
               </span>

@@ -977,7 +977,7 @@ export function OrbitalStage({
             dir="ltr"
             className="font-instrument text-balance text-[1.45rem] leading-tight tracking-[0.015em] text-white/75 sm:text-3xl md:text-[2.2rem] drop-shadow-[0_2px_18px_rgba(0,0,0,0.85)]"
           >
-            Keep them in here and in your{' '}
+            Keep WORDS in here and in your{' '}
             <em className="italic text-[#fef08a]/90">mind</em>
           </h1>
 

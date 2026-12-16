@@ -384,7 +384,7 @@ export function AuthView({
               dir="ltr"
               className="font-instrument text-balance text-4xl leading-[1.06] tracking-tight text-white sm:text-5xl md:text-6xl"
             >
-              Keep them in here and in your{' '}
+              Keep WORDS in here and in your{' '}
               <em className="italic text-[#fef08a]">mind</em>
             </h1>
             <p className="mt-3 text-sm leading-relaxed text-white/60">
