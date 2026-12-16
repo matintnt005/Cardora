@@ -1,0 +1,405 @@
+import type { Lang } from '../types/vocab';
+
+type TranslationFn1 = (a: number) => string;
+type TranslationFn1Str = (a: string) => string;
+type TranslationFn2 = (a: number, b: number) => string;
+
+export interface Translations {
+  brandName: string;
+  navOrbit: string;
+  navStudy: string;
+  navAdd: string;
+  navLibrary: string;
+  heroTitleStart: string;
+  heroTitleItalic: string;
+  heroTitleEnd: string;
+  heroSubtitle: string;
+  authHeroSubtitle: string;
+  appTitle: string;
+  authSub: string;
+  login: string;
+  signup: string;
+  usernameLabel: string;
+  passwordLabel: string;
+  continueBtn: string;
+  editUsername: string;
+  securityNote: string;
+  createAccount: string;
+  hello: string;
+  logout: string;
+  genderLabel: string;
+  genderFemale: string;
+  genderMale: string;
+  orbitPause: string;
+  orbitResume: string;
+  orbitClickHint: string;
+  orbitEmptyTitle: string;
+  orbitEmptySub: string;
+  orbitSampleLabel: string;
+  stageLegendLabel: string;
+  stageLabel: TranslationFn1;
+  tapToFlipCard: string;
+  openInDeck: string;
+  closeCard: string;
+  addStarterPack: string;
+  addingStarterPack: string;
+  cardsCount: TranslationFn1;
+  activeLabel: string;
+  masteredLabel: string;
+  createYourCards: string;
+  categoriesLabel: string;
+  all: string;
+  noCategory: string;
+  newCategoryPlaceholder: string;
+  addingToAll: string;
+  addingToCategory: TranslationFn1Str;
+  wordLabel: string;
+  meaningLabel: string;
+  hintFlip: string;
+  hintShortcuts: string;
+  hintEmptyCategory: string;
+  hintNoCards: string;
+  prevBtn: string;
+  shuffleBtn: string;
+  nextBtn: string;
+  pronounceAria: string;
+  wordFieldLabel: string;
+  wordPlaceholder: string;
+  dictionarySearch: string;
+  meaningFieldLabel: string;
+  meaningPlaceholder: string;
+  categoryFieldLabel: string;
+  addCard: string;
+  addStudioTitle: string;
+  libraryTitle: string;
+  searchPlaceholder: string;
+  searchNoResults: string;
+  errNeedBoth: string;
+  save: string;
+  cancel: string;
+  editAria: string;
+  deleteAria: string;
+  focusAria: string;
+  removeCatAria: string;
+  manageCategoriesAria: string;
+  typeWordFirst: string;
+  searching: string;
+  synonyms: string;
+  clickDefToFill: string;
+  nothingFound: string;
+  notFoundDict: string;
+  dictNetworkBlocked: string;
+  needUsername: string;
+  needBothAuth: string;
+  usernameTaken: string;
+  wrongCredentials: string;
+  invalidUsername: string;
+  passwordTooShort: string;
+  tooManyRequests: string;
+  blurPasswordAria: string;
+  revealPasswordAria: string;
+  networkError: string;
+  unknownAuthError: TranslationFn1Str;
+  exportPdf: string;
+  printTitle: string;
+  printSub: TranslationFn1;
+  bulkToggle: string;
+  bulkFormatHint: string;
+  bulkConfirm: string;
+  bulkEmptyError: string;
+  bulkAddedCount: TranslationFn1;
+  bulkSkippedCount: TranslationFn1;
+  bulkFailed: string;
+  markReviewedLabel: TranslationFn2;
+  masteredTitle: string;
+  masteredEmpty: string;
+  unmasterAria: string;
+  autoCategorizeBtn: string;
+  autoCategorizeProgress: TranslationFn2;
+  autoCategorizeDone: TranslationFn1;
+  autoCategorizeNone: string;
+  catNoun: string;
+  catVerb: string;
+  catAdjective: string;
+  catAdverb: string;
+  catIdiom: string;
+  catMisc: string;
+  deckCompleted: string;
+}
+
+export const translations: Record<Lang, Translations> = {
+  fa: {
+    brandName: 'Cardio Vocab',
+    navOrbit: 'جریان ذهن',
+    navStudy: 'مرور کارت',
+    navAdd: 'افزودن',
+    navLibrary: 'کتابخانه',
+    heroTitleStart: 'واژه‌هایی که در ',
+    heroTitleItalic: 'ذهن',
+    heroTitleEnd: ' تو جان می‌گیرند.',
+    heroSubtitle: 'هر ذره‌ی طلایی که از ذهن برمی‌خیزد یک واژه‌ی واقعی از مجموعه توست — روی هر ذره بزن تا به‌شکل کارت ثابت باز شود.',
+    authHeroSubtitle: 'وارد حساب کاربری شو یا حساب بساز تا واژگان شخصی تو ذخیره و در جریان زنده ذهنت روشن شوند.',
+    appTitle: 'Cardio Vocab',
+    authSub: 'برای ذخیره‌ی کارت‌هات وارد شو یا حساب بساز',
+    login: 'ورود',
+    signup: 'ثبت‌نام',
+    usernameLabel: 'یوزرنیم',
+    passwordLabel: 'پسورد',
+    continueBtn: 'ادامه',
+    editUsername: 'ویرایش یوزرنیم',
+    securityNote: 'حساب و واژه‌های تو به‌صورت امن ذخیره می‌شن.',
+    createAccount: 'ساخت حساب',
+    hello: 'سلام، ',
+    logout: 'خروج',
+    genderLabel: 'پرتره',
+    genderFemale: 'زن',
+    genderMale: 'مرد',
+    orbitPause: 'توقف ذرات',
+    orbitResume: 'حرکت ذرات',
+    orbitClickHint: 'روی هر ذره‌ی نورانی کلیک کن تا به‌صورت کارت ثابت باز شود',
+    orbitEmptyTitle: 'ذهن تو منتظر اولین ذره‌ی واژه است',
+    orbitEmptySub: 'از فرم پایین کلمه‌ی جدید اضافه کن تا به‌صورت ذره‌ی طلایی از ذهن برانگیخته شود.',
+    orbitSampleLabel: 'پیش‌نمایش',
+    stageLegendLabel: '۵ مرحله مرور:',
+    stageLabel: (n) => `مرحله ${n + 1}`,
+    tapToFlipCard: 'برای دیدن معنی روی کارت بزن',
+    openInDeck: 'مرور در دسته',
+    closeCard: 'بستن',
+    addStarterPack: 'افزودن ۶ واژه‌ی نمونه برای شروع',
+    addingStarterPack: 'در حال افزودن...',
+    cardsCount: (n) => `${n} کارت`,
+    activeLabel: 'در حال مرور',
+    masteredLabel: 'یادگرفته‌شده',
+    createYourCards: 'کارت‌های خودت رو بساز',
+    categoriesLabel: 'دسته‌بندی‌ها',
+    all: 'همه',
+    noCategory: 'بدون دسته',
+    newCategoryPlaceholder: 'نام دسته جدید',
+    addingToAll: 'کارت جدید بدون دسته اضافه می‌شه',
+    addingToCategory: (name) => `کارت جدید به دسته «${name}» اضافه می‌شه`,
+    wordLabel: 'کلمه',
+    meaningLabel: 'معنی',
+    hintFlip: 'روی کارت بزن یا Space را فشار بده تا معنی را ببینی',
+    hintShortcuts: 'Space: برگرداندن · ←/→: قبلی/بعدی · P: تلفظ',
+    hintEmptyCategory: 'کارتی توی این دسته نیست',
+    hintNoCards: 'هنوز کارتی نساخته‌ای — از بخش افزودن شروع کن',
+    prevBtn: 'قبلی',
+    shuffleBtn: 'مخلوط',
+    nextBtn: 'بعدی',
+    pronounceAria: 'پخش تلفظ انگلیسی',
+    wordFieldLabel: 'کلمه (انگلیسی)',
+    wordPlaceholder: 'مثلاً ephemeral',
+    dictionarySearch: 'دیکشنری',
+    meaningFieldLabel: 'معنی',
+    meaningPlaceholder: 'مثلاً زودگذر، کوتاه‌مدت',
+    categoryFieldLabel: 'دسته',
+    addCard: 'افزودن کارت',
+    addStudioTitle: 'افزودن و مدیریت واژگان',
+    libraryTitle: 'فهرست واژگان تو',
+    searchPlaceholder: 'جستجو در کلمات و معنی‌ها...',
+    searchNoResults: 'کلمه‌ای با این عبارت پیدا نشد.',
+    errNeedBoth: 'کلمه و معنی رو هر دو وارد کن.',
+    save: 'ذخیره',
+    cancel: 'انصراف',
+    editAria: 'ویرایش',
+    deleteAria: 'حذف',
+    focusAria: 'مرور در مدار',
+    removeCatAria: 'حذف دسته',
+    manageCategoriesAria: 'مدیریت دسته‌ها',
+    typeWordFirst: 'اول یه کلمه بنویس.',
+    searching: 'در حال جستجو...',
+    synonyms: 'هم‌معنی‌ها',
+    clickDefToFill: 'روی هر تعریف بزن تا در فیلد معنی قرار بگیرد',
+    nothingFound: 'چیزی پیدا نشد.',
+    notFoundDict: 'این کلمه در دیکشنری پیدا نشد (فقط کلمات انگلیسی پشتیبانی می‌شن).',
+    dictNetworkBlocked: 'اتصال به دیکشنری برقرار نشد. اتصال اینترنت را بررسی کن.',
+    needUsername: 'یوزرنیم رو بنویس.',
+    needBothAuth: 'یوزرنیم و پسورد رو کامل کن.',
+    usernameTaken: 'این یوزرنیم قبلاً گرفته شده.',
+    wrongCredentials: 'یوزرنیم یا پسورد اشتباهه.',
+    invalidUsername: 'یوزرنیم فقط می‌تونه حروف انگلیسی، عدد، نقطه، خط تیره یا زیرخط باشه (حداقل ۳ کاراکتر).',
+    passwordTooShort: 'پسورد باید حداقل ۶ کاراکتر باشه.',
+    tooManyRequests: 'تلاش‌های ناموفق زیاد بوده؛ کمی صبر کن و دوباره امتحان کن.',
+    blurPasswordAria: 'تار کردن حرف‌به‌حرف رمز عبور',
+    revealPasswordAria: 'نمایش حرف‌به‌حرف رمز عبور',
+    networkError: 'اتصال به سرور برقرار نشد. اتصال اینترنت را بررسی کن.',
+    unknownAuthError: (code) => `مشکلی پیش اومد (${code}).`,
+    exportPdf: 'خروجی PDF از همه‌ی کلمات',
+    printTitle: 'کارت‌های واژگان',
+    printSub: (n) => `${n} کلمه`,
+    bulkToggle: 'افزودن گروهی کلمات',
+    bulkFormatHint: 'هر خط یه کلمه، به این شکل: کلمه - معنی (مثلاً: apple - سیب). می‌تونی به‌جای خط‌تیره از «:» یا «،» هم استفاده کنی.',
+    bulkConfirm: 'افزودن همه',
+    bulkEmptyError: 'حداقل یه خط بنویس.',
+    bulkAddedCount: (n) => `${n} کلمه اضافه شد.`,
+    bulkSkippedCount: (n) => ` ${n} خط قابل تشخیص نبود و رد شد.`,
+    bulkFailed: 'مشکلی پیش اومد، دوباره امتحان کن.',
+    markReviewedLabel: (n, total) => `بلدمش (${n} از ${total})`,
+    masteredTitle: 'کلمات یادگرفته‌شده',
+    masteredEmpty: 'هنوز کلمه‌ای به تسلط کامل نرسیده است.',
+    unmasterAria: 'برگردون به مرور',
+    autoCategorizeBtn: 'دسته‌بندی خودکار کلمات بدون دسته',
+    autoCategorizeProgress: (done, total) => `در حال دسته‌بندی... ${done} از ${total}`,
+    autoCategorizeDone: (n) => `${n} کلمه دسته‌بندی شد.`,
+    autoCategorizeNone: 'همه‌ی کلمات از قبل دسته دارن.',
+    catNoun: 'اسم',
+    catVerb: 'فعل',
+    catAdjective: 'صفت',
+    catAdverb: 'قید',
+    catIdiom: 'اصطلاح و عبارت',
+    catMisc: 'متفرقه',
+    deckCompleted: 'یک دور کامل مرور شد!',
+  },
+  en: {
+    brandName: 'Cardio Vocab',
+    navOrbit: 'Mind Stream',
+    navStudy: 'Review',
+    navAdd: 'Add Words',
+    navLibrary: 'Library',
+    heroTitleStart: 'Keep them in here and in your ',
+    heroTitleItalic: 'mind',
+    heroTitleEnd: '.',
+    heroSubtitle: 'Each golden particle rising from the mind is a real word from your deck — click any spark to open it as a stationary card.',
+    authHeroSubtitle: 'Sign in or create an account to save your personal vocabulary and watch every word illuminate your mind stream.',
+    appTitle: 'Cardio Vocab',
+    authSub: 'Log in or create an account to save your cards',
+    login: 'Log in',
+    signup: 'Sign up',
+    usernameLabel: 'Username',
+    passwordLabel: 'Password',
+    continueBtn: 'Continue',
+    editUsername: 'Edit username',
+    securityNote: 'Your account and cards are saved securely per user.',
+    createAccount: 'Create account',
+    hello: 'Hi, ',
+    logout: 'Log out',
+    genderLabel: 'Portrait',
+    genderFemale: 'Woman',
+    genderMale: 'Man',
+    orbitPause: 'Pause stream',
+    orbitResume: 'Resume stream',
+    orbitClickHint: 'Click any golden particle to expand it into a stationary card',
+    orbitEmptyTitle: 'Your mind stream awaits its first word',
+    orbitEmptySub: 'Add a word below to release a luminous golden particle from your mind.',
+    orbitSampleLabel: 'Preview',
+    stageLegendLabel: '5 review stages:',
+    stageLabel: (n) => `Stage ${n + 1}`,
+    tapToFlipCard: 'Click card to flip',
+    openInDeck: 'Open in deck',
+    closeCard: 'Close',
+    addStarterPack: 'Add 6 starter words to try it',
+    addingStarterPack: 'Adding words...',
+    cardsCount: (n) => `${n} card${n === 1 ? '' : 's'}`,
+    activeLabel: 'active',
+    masteredLabel: 'mastered',
+    createYourCards: 'Create your own cards',
+    categoriesLabel: 'Categories',
+    all: 'All',
+    noCategory: 'Uncategorized',
+    newCategoryPlaceholder: 'New category name',
+    addingToAll: 'New cards will be uncategorized',
+    addingToCategory: (name) => `New cards will be added to "${name}"`,
+    wordLabel: 'Word',
+    meaningLabel: 'Meaning',
+    hintFlip: 'Click the card or press Space to reveal the meaning',
+    hintShortcuts: 'Space: Flip · ←/→: Navigate · P: Pronounce',
+    hintEmptyCategory: 'No cards in this category',
+    hintNoCards: 'No cards yet — add one below',
+    prevBtn: 'Prev',
+    shuffleBtn: 'Shuffle',
+    nextBtn: 'Next',
+    pronounceAria: 'Listen to English pronunciation',
+    wordFieldLabel: 'Word (English)',
+    wordPlaceholder: 'e.g. ephemeral',
+    dictionarySearch: 'Dictionary',
+    meaningFieldLabel: 'Meaning',
+    meaningPlaceholder: 'e.g. lasting for a very short time',
+    categoryFieldLabel: 'Category',
+    addCard: 'Add card',
+    addStudioTitle: 'Add & Organize',
+    libraryTitle: 'Your Vocabulary Library',
+    searchPlaceholder: 'Search words and meanings...',
+    searchNoResults: 'No matching words found.',
+    errNeedBoth: 'Enter both a word and a meaning.',
+    save: 'Save',
+    cancel: 'Cancel',
+    editAria: 'Edit',
+    deleteAria: 'Delete',
+    focusAria: 'Focus in orbit',
+    removeCatAria: 'Remove category',
+    manageCategoriesAria: 'Manage categories',
+    typeWordFirst: 'Type a word first.',
+    searching: 'Searching...',
+    synonyms: 'Synonyms',
+    clickDefToFill: 'Click any definition to fill the meaning field',
+    nothingFound: 'Nothing found.',
+    notFoundDict: "This word wasn't found in the dictionary (English words only).",
+    dictNetworkBlocked: "Couldn't reach the dictionary. Please check your internet connection.",
+    needUsername: 'Enter a username.',
+    needBothAuth: 'Fill in both username and password.',
+    usernameTaken: 'This username is already taken.',
+    wrongCredentials: 'Wrong username or password.',
+    invalidUsername: 'Username can only contain English letters, numbers, dots, dashes or underscores (min 3 characters).',
+    passwordTooShort: 'Password must be at least 6 characters.',
+    tooManyRequests: 'Too many failed attempts. Please wait a moment and try again.',
+    blurPasswordAria: 'Blur password character by character',
+    revealPasswordAria: 'Reveal password character by character',
+    networkError: "Couldn't reach the server. Please check your internet connection.",
+    unknownAuthError: (code) => `Something went wrong (${code}).`,
+    exportPdf: 'Export all words as PDF',
+    printTitle: 'Vocabulary Cards',
+    printSub: (n) => `${n} word${n === 1 ? '' : 's'}`,
+    bulkToggle: 'Bulk add words',
+    bulkFormatHint: 'One word per line, like: word - meaning (e.g. apple - a red fruit). You can also use ":" or "," instead of the dash.',
+    bulkConfirm: 'Add all',
+    bulkEmptyError: 'Write at least one line.',
+    bulkAddedCount: (n) => `${n} word${n === 1 ? '' : 's'} added.`,
+    bulkSkippedCount: (n) => ` ${n} line${n === 1 ? '' : 's'} couldn't be read and ${n === 1 ? 'was' : 'were'} skipped.`,
+    bulkFailed: 'Something went wrong, try again.',
+    markReviewedLabel: (n, total) => `Got it (${n}/${total})`,
+    masteredTitle: 'Mastered Words',
+    masteredEmpty: 'No mastered words yet.',
+    unmasterAria: 'Send back to review',
+    autoCategorizeBtn: 'Auto-categorize uncategorized words',
+    autoCategorizeProgress: (done, total) => `Categorizing... ${done}/${total}`,
+    autoCategorizeDone: (n) => `${n} word${n === 1 ? '' : 's'} categorized.`,
+    autoCategorizeNone: 'Every word already has a category.',
+    catNoun: 'Nouns',
+    catVerb: 'Verbs',
+    catAdjective: 'Adjectives',
+    catAdverb: 'Adverbs',
+    catIdiom: 'Idioms & Phrases',
+    catMisc: 'Misc',
+    deckCompleted: 'Full deck reviewed!',
+  },
+};
+
+export const STARTER_WORDS: Record<Lang, Array<{ word: string; meaning: string; category: string }>> = {
+  fa: [
+    { word: 'Ephemeral', meaning: 'زودگذر، کوتاه‌مدت', category: 'صفت' },
+    { word: 'Serendipity', meaning: 'اتفاق خوشایند و ناگهانی', category: 'اسم' },
+    { word: 'Resilient', meaning: 'تاب‌آور، انعطاف‌پذیر در سختی', category: 'صفت' },
+    { word: 'Eloquent', meaning: 'فصیح، شیوا در بیان', category: 'صفت' },
+    { word: 'Illuminate', meaning: 'روشن کردن، شفاف‌سازی کردن', category: 'فعل' },
+    { word: 'Solitude', meaning: 'خلوت آرامش‌بخش', category: 'اسم' },
+  ],
+  en: [
+    { word: 'Ephemeral', meaning: 'Lasting for a very short time', category: 'Adjectives' },
+    { word: 'Serendipity', meaning: 'Finding something valuable by chance', category: 'Nouns' },
+    { word: 'Resilient', meaning: 'Able to recover quickly from difficulties', category: 'Adjectives' },
+    { word: 'Eloquent', meaning: 'Fluent and persuasive in speaking or writing', category: 'Adjectives' },
+    { word: 'Illuminate', meaning: 'To light up or make something clear', category: 'Verbs' },
+    { word: 'Solitude', meaning: 'A peaceful state of being alone', category: 'Nouns' },
+  ],
+};
+
+export const PREVIEW_ORBIT_WORDS: Array<{ id: string; word: string; meaning: string }> = [
+  { id: 'p1', word: 'Ephemeral', meaning: 'زودگذر' },
+  { id: 'p2', word: 'Luminous', meaning: 'درخشان' },
+  { id: 'p3', word: 'Serendipity', meaning: 'اتفاق شیرین' },
+  { id: 'p4', word: 'Eloquent', meaning: 'شیوا' },
+  { id: 'p5', word: 'Resilient', meaning: 'تاب‌آور' },
+  { id: 'p6', word: 'Solitude', meaning: 'خلوت آرام' },
+  { id: 'p7', word: 'Aesthetic', meaning: 'زیبایی‌شناختی' },
+  { id: 'p8', word: 'Momentum', meaning: 'شتاب حرکت' },
+];

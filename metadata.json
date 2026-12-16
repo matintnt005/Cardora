@@ -1,0 +1,6 @@
+{
+  "name": "Auria Vocab",
+  "description": "Interactive 3D orbital vocabulary flashcard studio with synced user accounts, customizable portraits, dictionary lookup, and mastery tracking.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
