@@ -1,3 +1,8 @@
+import portraitFemaleClosed from '../assets/images/portrait_female_ginger_closed_1797353280638.jpg';
+import portraitFemaleOpen from '../assets/images/portrait_female_ginger_open_1797353035908.jpg';
+import portraitMaleClosed from '../assets/images/portrait_male_glasses_closed_1797353274576.jpg';
+import portraitMaleOpen from '../assets/images/portrait_male_glasses_open_1797353276362.jpg';
+
 export type Lang = 'fa' | 'en';
 export type Gender = 'female' | 'male';
 
@@ -9,6 +14,17 @@ export interface VocabCard {
   reviewCount: number;
   mastered: boolean;
   createdAt?: unknown;
+  nextReviewAt?: number | null;
+  lastReviewedAt?: number | null;
+  intervalDays?: number;
+  lapseCount?: number;
+  example?: string | null;
+  phonetic?: string | null;
+  partOfSpeech?: string | null;
+  synonyms?: string[];
+  antonyms?: string[];
+  notes?: string | null;
+  updatedAt?: number;
 }
 
 export interface DictionaryResult {
@@ -17,8 +33,11 @@ export interface DictionaryResult {
   definitions: Array<{
     partOfSpeech: string;
     definition: string;
+    example?: string;
   }>;
+  examples: string[];
   synonyms: string[];
+  antonyms: string[];
 }
 
 export interface WorkspaceUser {
@@ -37,11 +56,11 @@ export const MASTERY_THRESHOLD = 5;
 
 export const PORTRAIT_PATHS: Record<Gender, { open: string; closed: string }> = {
   female: {
-    open: '/src/assets/images/portrait_female_ginger_open_1797353035908.jpg',
-    closed: '/src/assets/images/portrait_female_ginger_closed_1797353280638.jpg',
+    open: portraitFemaleOpen,
+    closed: portraitFemaleClosed,
   },
   male: {
-    open: '/src/assets/images/portrait_male_glasses_open_1797353276362.jpg',
-    closed: '/src/assets/images/portrait_male_glasses_closed_1797353274576.jpg',
+    open: portraitMaleOpen,
+    closed: portraitMaleClosed,
   },
 };

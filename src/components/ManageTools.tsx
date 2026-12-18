@@ -1,14 +1,24 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
+  AlertCircle,
   BookOpen,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  DatabaseBackup,
   FileDown,
+  FileSpreadsheet,
   Layers,
+  Loader2,
   Orbit,
   Pencil,
+  Plus,
   Search,
   Tags,
   Trash2,
   Volume2,
+  Wand2,
+  X,
 } from 'lucide-react';
 import {
   MASTERY_THRESHOLD,
@@ -17,7 +27,16 @@ import {
   type VocabCard,
 } from '../types/vocab';
 import { formatCategoryName, translations } from '../lib/i18n';
-import { lookupEnglishWord, parseBulkLine, speakWord } from '../lib/speechAndUtils';
+import type { CardExtrasInput } from '../lib/api';
+import type { CardMutableFields } from '../lib/offlineDb';
+import {
+  exportCardsAsCsv,
+  exportCardsAsJson,
+  isCardDueForReview,
+  lookupEnglishWord,
+  parseBulkLine,
+  speakWord,
+} from '../lib/speechAndUtils';
 import { getYellowStageStyle } from './OrbitalStage';
 
 interface ManageToolsProps {
@@ -25,18 +44,50 @@ interface ManageToolsProps {
   cards: VocabCard[];
   categories: string[];
   activeCategory: string;
-  onAddCard: (word: string, meaning: string, category: string | null) => Promise<void>;
-  onBulkAdd: (items: Array<{ word: string; meaning: string; category: string | null }>) => Promise<void>;
-  onUpdateCard: (
-    cardId: string,
-    patch: { word: string; meaning: string; category: string | null }
+  onAddCard: (
+    word: string,
+    meaning: string,
+    category: string | null,
+    extras?: CardExtrasInput
   ) => Promise<void>;
+  onBulkAdd: (
+    items: Array<{ word: string; meaning: string; category: string | null }>
+  ) => Promise<void>;
+  onUpdateCard: (cardId: string, patch: CardMutableFields) => Promise<void>;
   onDeleteCard: (cardId: string) => Promise<void>;
   onAutoCategorize: (
     onProgress: (done: number, total: number) => void
   ) => Promise<{ done: number; none: boolean }>;
   onExportPdf: () => void;
   onFocusCard: (cardId: string) => void;
+}
+
+type StatusFilter = 'all' | 'due' | 'learning' | 'mastered' | 'hardest' | 'missing';
+type SortOption = 'newest' | 'az' | 'least_reviewed' | 'most_missed';
+
+function mergeUniqueWords(existing: string[], incoming: string[], max = 16): string[] {
+  const seen = new Set(existing.map((w) => w.trim().toLowerCase()));
+  const result = [...existing];
+  for (const item of incoming) {
+    const clean = item.trim();
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(clean);
+    if (result.length >= max) break;
+  }
+  return result;
+}
+
+function createdAtTimestamp(card: VocabCard): number {
+  const raw = card.createdAt;
+  if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+  if (typeof raw === 'string') {
+    const parsed = Date.parse(raw);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  return 0;
 }
 
 export function ManageTools({
@@ -57,6 +108,22 @@ export function ManageTools({
   // Single add form state
   const [word, setWord] = useState('');
   const [meaning, setMeaning] = useState('');
+  const [selectedAddCategory, setSelectedAddCategory] = useState<string>(() =>
+    activeCategory !== '__all__' && activeCategory !== '__nocat__' ? activeCategory : ''
+  );
+  const [categoryTouched, setCategoryTouched] = useState(false);
+
+  // Rich details for Add form
+  const [showMoreDetails, setShowMoreDetails] = useState(false);
+  const [phonetic, setPhonetic] = useState('');
+  const [partOfSpeech, setPartOfSpeech] = useState('');
+  const [example, setExample] = useState('');
+  const [synonyms, setSynonyms] = useState<string[]>([]);
+  const [synInput, setSynInput] = useState('');
+  const [antonyms, setAntonyms] = useState<string[]>([]);
+  const [antInput, setAntInput] = useState('');
+  const [notes, setNotes] = useState('');
+
   const [formError, setFormError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
 
@@ -64,6 +131,12 @@ export function ManageTools({
   const [lookupLoading, setLookupLoading] = useState(false);
   const [lookupError, setLookupError] = useState<string | null>(null);
   const [lookupData, setLookupData] = useState<DictionaryResult | null>(null);
+  const [selectedDictSyns, setSelectedDictSyns] = useState<string[]>([]);
+  const [selectedDictAnts, setSelectedDictAnts] = useState<string[]>([]);
+  const [appliedDictNotice, setAppliedDictNotice] = useState<string | null>(null);
+  const [quickAddTarget, setQuickAddTarget] = useState<string | null>(null);
+  const [quickAddMeaning, setQuickAddMeaning] = useState('');
+  const [quickAdding, setQuickAdding] = useState(false);
 
   // Bulk add state
   const [showBulk, setShowBulk] = useState(false);
@@ -75,18 +148,86 @@ export function ManageTools({
   const [autoBusy, setAutoBusy] = useState(false);
   const [autoMsg, setAutoMsg] = useState<string | null>(null);
 
-  // Library search & inline edit state
+  // Library filter, sort & row enrich state
   const [searchQuery, setSearchQuery] = useState('');
-  const [editingId, setEditingId] = useState<string | null>(null);
+  const [libCategoryFilter, setLibCategoryFilter] = useState<string>('__all__');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [sortOption, setSortOption] = useState<SortOption>('newest');
+  const [enrichingRowId, setEnrichingRowId] = useState<string | null>(null);
+
+  // Card Edit Modal state
+  const [editingCard, setEditingCard] = useState<VocabCard | null>(null);
   const [editWord, setEditWord] = useState('');
   const [editMeaning, setEditMeaning] = useState('');
   const [editCategory, setEditCategory] = useState('');
+  const [editPhonetic, setEditPhonetic] = useState('');
+  const [editPos, setEditPos] = useState('');
+  const [editExample, setEditExample] = useState('');
+  const [editSynonyms, setEditSynonyms] = useState<string[]>([]);
+  const [editSynInput, setEditSynInput] = useState('');
+  const [editAntonyms, setEditAntonyms] = useState<string[]>([]);
+  const [editAntInput, setEditAntInput] = useState('');
+  const [editNotes, setEditNotes] = useState('');
   const [editError, setEditError] = useState<string | null>(null);
+  const [editSaving, setEditSaving] = useState(false);
+  const [editEnriching, setEditEnriching] = useState(false);
+  const [editEnrichMsg, setEditEnrichMsg] = useState<string | null>(null);
 
-  const targetCategoryForAdd =
-    activeCategory !== '__all__' && activeCategory !== '__nocat__'
-      ? activeCategory
-      : null;
+  // Keep Add category selector synced with StudyDock selection unless user overrode it manually
+  useEffect(() => {
+    if (categoryTouched) return;
+    if (activeCategory !== '__all__' && activeCategory !== '__nocat__') {
+      setSelectedAddCategory(activeCategory);
+    } else {
+      setSelectedAddCategory('');
+    }
+  }, [activeCategory, categoryTouched]);
+
+  // Reset category filter if deleted
+  useEffect(() => {
+    if (
+      libCategoryFilter !== '__all__' &&
+      libCategoryFilter !== '__nocat__' &&
+      !categories.includes(libCategoryFilter)
+    ) {
+      setLibCategoryFilter('__all__');
+    }
+  }, [categories, libCategoryFilter]);
+
+  // Close edit modal on Escape
+  useEffect(() => {
+    if (!editingCard) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setEditingCard(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [editingCard]);
+
+  // Case-insensitive duplicate detection
+  const duplicateCard = useMemo(() => {
+    const clean = word.trim().toLowerCase();
+    if (!clean) return null;
+    return cards.find((c) => c.word.trim().toLowerCase() === clean) || null;
+  }, [cards, word]);
+
+  const targetCategoryForAdd = selectedAddCategory.trim() || null;
+
+  const commitSynTag = () => {
+    const clean = synInput.trim();
+    if (!clean) return;
+    setSynonyms((prev) => mergeUniqueWords(prev, [clean], 16));
+    setSynInput('');
+  };
+
+  const commitAntTag = () => {
+    const clean = antInput.trim();
+    if (!clean) return;
+    setAntonyms((prev) => mergeUniqueWords(prev, [clean], 12));
+    setAntInput('');
+  };
 
   const handleAddSingle = async () => {
     setFormError(null);
@@ -96,13 +237,44 @@ export function ManageTools({
       setFormError(t.errNeedBoth);
       return;
     }
+
+    const pendingSyn = synInput.trim();
+    const finalSyns = pendingSyn
+      ? mergeUniqueWords(synonyms, [pendingSyn], 16)
+      : synonyms;
+    const pendingAnt = antInput.trim();
+    const finalAnts = pendingAnt
+      ? mergeUniqueWords(antonyms, [pendingAnt], 12)
+      : antonyms;
+
+    const extras: CardExtrasInput = {};
+    if (phonetic.trim()) extras.phonetic = phonetic.trim();
+    if (partOfSpeech.trim()) extras.partOfSpeech = partOfSpeech.trim();
+    if (example.trim()) extras.example = example.trim();
+    if (finalSyns.length) extras.synonyms = finalSyns;
+    if (finalAnts.length) extras.antonyms = finalAnts;
+    if (notes.trim()) extras.notes = notes.trim();
+
     setAdding(true);
     try {
-      await onAddCard(w, m, targetCategoryForAdd);
+      await onAddCard(w, m, targetCategoryForAdd, extras);
       setWord('');
       setMeaning('');
+      setPhonetic('');
+      setPartOfSpeech('');
+      setExample('');
+      setSynonyms([]);
+      setSynInput('');
+      setAntonyms([]);
+      setAntInput('');
+      setNotes('');
       setLookupData(null);
       setLookupError(null);
+      setSelectedDictSyns([]);
+      setSelectedDictAnts([]);
+      setAppliedDictNotice(null);
+      setQuickAddTarget(null);
+      setCategoryTouched(false);
     } catch {
       setFormError(t.errNeedBoth);
     } finally {
@@ -114,6 +286,10 @@ export function ManageTools({
     const w = word.trim();
     setLookupError(null);
     setLookupData(null);
+    setSelectedDictSyns([]);
+    setSelectedDictAnts([]);
+    setAppliedDictNotice(null);
+    setQuickAddTarget(null);
     if (!w) {
       setLookupError(t.typeWordFirst);
       return;
@@ -121,10 +297,22 @@ export function ManageTools({
     setLookupLoading(true);
     try {
       const result = await lookupEnglishWord(w);
-      if (!result.definitions.length && !result.synonyms.length) {
+      if (
+        !result.definitions.length &&
+        !result.synonyms.length &&
+        !result.antonyms.length &&
+        !result.examples.length
+      ) {
         setLookupError(t.nothingFound);
       } else {
         setLookupData(result);
+        // Pre-populate empty phonetic / partOfSpeech right away for convenience
+        if (result.phonetic && !phonetic.trim()) {
+          setPhonetic(result.phonetic);
+        }
+        if (result.definitions[0]?.partOfSpeech && !partOfSpeech.trim()) {
+          setPartOfSpeech(result.definitions[0].partOfSpeech);
+        }
       }
     } catch (e: unknown) {
       if (e instanceof TypeError) {
@@ -134,6 +322,63 @@ export function ManageTools({
       }
     } finally {
       setLookupLoading(false);
+    }
+  };
+
+  const toggleDictSyn = (syn: string) => {
+    setAppliedDictNotice(null);
+    setSelectedDictSyns((prev) =>
+      prev.includes(syn) ? prev.filter((item) => item !== syn) : [...prev, syn]
+    );
+  };
+
+  const toggleDictAnt = (ant: string) => {
+    setAppliedDictNotice(null);
+    setSelectedDictAnts((prev) =>
+      prev.includes(ant) ? prev.filter((item) => item !== ant) : [...prev, ant]
+    );
+  };
+
+  const handleSelectTopSix = () => {
+    if (!lookupData) return;
+    setSelectedDictSyns(lookupData.synonyms.slice(0, 6));
+    setAppliedDictNotice(null);
+  };
+
+  const handleApplySelectedFromDict = () => {
+    if (!lookupData) return;
+    const count = selectedDictSyns.length + selectedDictAnts.length;
+    if (selectedDictSyns.length) {
+      setSynonyms((prev) => mergeUniqueWords(prev, selectedDictSyns, 16));
+    }
+    if (selectedDictAnts.length) {
+      setAntonyms((prev) => mergeUniqueWords(prev, selectedDictAnts, 12));
+    }
+    if (lookupData.phonetic && !phonetic.trim()) {
+      setPhonetic(lookupData.phonetic);
+    }
+    if (lookupData.definitions[0]?.partOfSpeech && !partOfSpeech.trim()) {
+      setPartOfSpeech(lookupData.definitions[0].partOfSpeech);
+    }
+    if (lookupData.examples[0] && !example.trim()) {
+      setExample(lookupData.examples[0]);
+    }
+    setShowMoreDetails(true);
+    setAppliedDictNotice(t.appliedToCardCount(count));
+  };
+
+  const handleQuickAddRelatedWord = async (relatedWord: string) => {
+    const cleanMeaning = quickAddMeaning.trim();
+    if (!cleanMeaning) return;
+    setQuickAdding(true);
+    try {
+      await onAddCard(relatedWord, cleanMeaning, targetCategoryForAdd, {
+        synonyms: word.trim() ? [word.trim()] : [],
+      });
+      setQuickAddTarget(null);
+      setQuickAddMeaning('');
+    } finally {
+      setQuickAdding(false);
     }
   };
 
@@ -185,23 +430,212 @@ export function ManageTools({
     }
   };
 
-  // Group active cards by category with optional search filtering
-  const groupedCards = useMemo(() => {
+  const openEditModal = (card: VocabCard) => {
+    setEditingCard(card);
+    setEditWord(card.word);
+    setEditMeaning(card.meaning);
+    setEditCategory(card.category || '');
+    setEditPhonetic(card.phonetic || '');
+    setEditPos(card.partOfSpeech || '');
+    setEditExample(card.example || '');
+    setEditSynonyms(Array.isArray(card.synonyms) ? [...card.synonyms] : []);
+    setEditSynInput('');
+    setEditAntonyms(Array.isArray(card.antonyms) ? [...card.antonyms] : []);
+    setEditAntInput('');
+    setEditNotes(card.notes || '');
+    setEditError(null);
+    setEditEnrichMsg(null);
+  };
+
+  const commitEditSyn = () => {
+    const clean = editSynInput.trim();
+    if (!clean) return;
+    setEditSynonyms((prev) => mergeUniqueWords(prev, [clean], 16));
+    setEditSynInput('');
+  };
+
+  const commitEditAnt = () => {
+    const clean = editAntInput.trim();
+    if (!clean) return;
+    setEditAntonyms((prev) => mergeUniqueWords(prev, [clean], 12));
+    setEditAntInput('');
+  };
+
+  const handleAutoEnrichInModal = async () => {
+    const targetWord = editWord.trim();
+    if (!targetWord || editEnriching) return;
+    setEditEnriching(true);
+    setEditEnrichMsg(null);
+    try {
+      const result = await lookupEnglishWord(targetWord);
+      let changed = false;
+      if (result.phonetic && !editPhonetic.trim()) {
+        setEditPhonetic(result.phonetic);
+        changed = true;
+      }
+      if (result.definitions[0]?.partOfSpeech && !editPos.trim()) {
+        setEditPos(result.definitions[0].partOfSpeech);
+        changed = true;
+      }
+      if (result.examples[0] && !editExample.trim()) {
+        setEditExample(result.examples[0]);
+        changed = true;
+      }
+      if (result.synonyms.length) {
+        setEditSynonyms((prev) => {
+          const merged = mergeUniqueWords(prev, result.synonyms.slice(0, 8), 12);
+          if (merged.length > prev.length) changed = true;
+          return merged;
+        });
+      }
+      if (result.antonyms.length) {
+        setEditAntonyms((prev) => {
+          const merged = mergeUniqueWords(prev, result.antonyms.slice(0, 6), 8);
+          if (merged.length > prev.length) changed = true;
+          return merged;
+        });
+      }
+      setEditEnrichMsg(changed ? t.autoEnrichedDone : t.autoEnrichFailed);
+    } catch {
+      setEditEnrichMsg(t.autoEnrichFailed);
+    } finally {
+      setEditEnriching(false);
+    }
+  };
+
+  const handleSaveEditModal = async () => {
+    if (!editingCard) return;
+    const w = editWord.trim();
+    const m = editMeaning.trim();
+    if (!w || !m) {
+      setEditError(t.errNeedBoth);
+      return;
+    }
+
+    const pendingSyn = editSynInput.trim();
+    const finalSyns = pendingSyn
+      ? mergeUniqueWords(editSynonyms, [pendingSyn], 16)
+      : editSynonyms;
+    const pendingAnt = editAntInput.trim();
+    const finalAnts = pendingAnt
+      ? mergeUniqueWords(editAntonyms, [pendingAnt], 12)
+      : editAntonyms;
+
+    setEditSaving(true);
+    setEditError(null);
+    try {
+      await onUpdateCard(editingCard.id, {
+        word: w,
+        meaning: m,
+        category: editCategory || null,
+        phonetic: editPhonetic.trim() || null,
+        partOfSpeech: editPos.trim() || null,
+        example: editExample.trim() || null,
+        synonyms: finalSyns,
+        antonyms: finalAnts,
+        notes: editNotes.trim() || null,
+      });
+      setEditingCard(null);
+    } catch {
+      setEditError(t.errNeedBoth);
+    } finally {
+      setEditSaving(false);
+    }
+  };
+
+  const handleQuickEnrichRow = async (card: VocabCard) => {
+    if (enrichingRowId) return;
+    setEnrichingRowId(card.id);
+    try {
+      const result = await lookupEnglishWord(card.word);
+      const patch: CardMutableFields = {};
+      if (!card.phonetic && result.phonetic) patch.phonetic = result.phonetic;
+      if (!card.partOfSpeech && result.definitions[0]?.partOfSpeech) {
+        patch.partOfSpeech = result.definitions[0].partOfSpeech;
+      }
+      if (!card.example && result.examples[0]) patch.example = result.examples[0];
+      if (result.synonyms.length) {
+        patch.synonyms = mergeUniqueWords(
+          card.synonyms || [],
+          result.synonyms.slice(0, 8),
+          12
+        );
+      }
+      if (result.antonyms.length) {
+        patch.antonyms = mergeUniqueWords(
+          card.antonyms || [],
+          result.antonyms.slice(0, 6),
+          8
+        );
+      }
+      if (Object.keys(patch).length > 0) {
+        await onUpdateCard(card.id, patch);
+      }
+    } catch {
+      // Silently ignore lookup errors on background row quick-enrich
+    } finally {
+      setEnrichingRowId(null);
+    }
+  };
+
+  const hasFiltersActive =
+    Boolean(searchQuery.trim()) ||
+    libCategoryFilter !== '__all__' ||
+    statusFilter !== 'all';
+
+  // Filtered + sorted + grouped library cards
+  const { filteredCount, groupedCards } = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const active = cards.filter((c) => {
-      if (c.mastered) return false;
+    const filtered = cards.filter((c) => {
+      if (libCategoryFilter === '__nocat__' && c.category) return false;
+      if (
+        libCategoryFilter !== '__all__' &&
+        libCategoryFilter !== '__nocat__' &&
+        c.category !== libCategoryFilter
+      ) {
+        return false;
+      }
+
+      if (statusFilter === 'due' && !isCardDueForReview(c)) return false;
+      if (statusFilter === 'learning' && c.mastered) return false;
+      if (statusFilter === 'mastered' && !c.mastered) return false;
+      if (statusFilter === 'hardest' && (c.lapseCount || 0) <= 0) return false;
+      if (
+        statusFilter === 'missing' &&
+        (c.synonyms?.length || 0) > 0 &&
+        Boolean(c.example)
+      ) {
+        return false;
+      }
+
       if (!q) return true;
       const localizedCat = c.category ? formatCategoryName(c.category, lang) : '';
       return (
         c.word.toLowerCase().includes(q) ||
         c.meaning.toLowerCase().includes(q) ||
         (c.category || '').toLowerCase().includes(q) ||
-        localizedCat.toLowerCase().includes(q)
+        localizedCat.toLowerCase().includes(q) ||
+        (c.example || '').toLowerCase().includes(q) ||
+        (c.notes || '').toLowerCase().includes(q)
       );
     });
 
+    const sorted = [...filtered].sort((a, b) => {
+      if (sortOption === 'az') {
+        return a.word.localeCompare(b.word);
+      }
+      if (sortOption === 'least_reviewed') {
+        return (a.reviewCount || 0) - (b.reviewCount || 0) || a.word.localeCompare(b.word);
+      }
+      if (sortOption === 'most_missed') {
+        return (b.lapseCount || 0) - (a.lapseCount || 0) || a.word.localeCompare(b.word);
+      }
+      // newest
+      return createdAtTimestamp(b) - createdAtTimestamp(a);
+    });
+
     const map: Record<string, VocabCard[]> = {};
-    active.forEach((c) => {
+    sorted.forEach((c) => {
       const key = c.category ? formatCategoryName(c.category, lang) : t.noCategory;
       if (!map[key]) map[key] = [];
       map[key].push(c);
@@ -213,51 +647,26 @@ export function ManageTools({
       return a.localeCompare(b);
     });
 
-    return orderedKeys.map((key) => ({ category: key, items: map[key] }));
-  }, [cards, searchQuery, t.noCategory, lang]);
-
-  const startEdit = (card: VocabCard) => {
-    setEditingId(card.id);
-    setEditWord(card.word);
-    setEditMeaning(card.meaning);
-    setEditCategory(card.category || '');
-    setEditError(null);
-  };
-
-  const saveEdit = async (cardId: string) => {
-    const w = editWord.trim();
-    const m = editMeaning.trim();
-    if (!w || !m) {
-      setEditError(t.errNeedBoth);
-      return;
-    }
-    try {
-      await onUpdateCard(cardId, {
-        word: w,
-        meaning: m,
-        category: editCategory || null,
-      });
-      setEditingId(null);
-      setEditError(null);
-    } catch {
-      setEditError(t.errNeedBoth);
-    }
-  };
+    return {
+      filteredCount: sorted.length,
+      groupedCards: orderedKeys.map((key) => ({ category: key, items: map[key] })),
+    };
+  }, [cards, searchQuery, libCategoryFilter, statusFilter, sortOption, lang, t.noCategory]);
 
   return (
     <section className="border-t border-white/[0.08] bg-black py-12 sm:py-16">
-      <div className="mx-auto grid max-w-6xl grid-cols-1 gap-10 px-5 sm:px-8 lg:grid-cols-12 lg:items-start lg:gap-12">
+      <div className="mx-auto grid max-w-6xl grid-cols-1 gap-10 px-4 sm:px-8 lg:grid-cols-12 lg:items-start lg:gap-12">
         {/* Left Column: Add & Organize Studio */}
         <div
           id="add-section"
-          className="liquid-glass rounded-3xl bg-white/[0.02] p-6 lg:col-span-5"
+          className="liquid-glass scroll-mt-24 rounded-3xl bg-white/[0.02] p-5 sm:p-6 lg:col-span-5"
         >
           <div className="mb-5 flex items-center justify-between gap-2">
             <h2 className="text-base font-semibold text-white">{t.addStudioTitle}</h2>
             <button
               type="button"
               onClick={onExportPdf}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-white/80 hover:bg-white/[0.09] hover:text-white transition-colors whitespace-nowrap cursor-pointer"
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-white/90 hover:bg-white/[0.1] hover:text-white transition-colors whitespace-nowrap cursor-pointer"
             >
               <FileDown className="h-3.5 w-3.5" aria-hidden="true" />
               <span>PDF</span>
@@ -267,11 +676,11 @@ export function ManageTools({
           {/* Word Input + Dictionary Search */}
           <label
             htmlFor="word-input"
-            className="mb-1.5 block text-xs font-medium text-white/60"
+            className="mb-1.5 block text-xs font-medium text-white/80"
           >
             {t.wordFieldLabel}
           </label>
-          <div className="mb-3 flex gap-2">
+          <div className="mb-2.5 flex gap-2">
             <input
               id="word-input"
               type="text"
@@ -282,76 +691,322 @@ export function ManageTools({
                 if (e.key === 'Enter') handleAddSingle();
               }}
               placeholder={t.wordPlaceholder}
-              className="w-full rounded-xl border border-white/12 bg-black/50 px-3.5 py-2.5 text-sm text-white placeholder:text-white/35 focus:border-[#facc15] focus:outline-none"
+              className="w-full rounded-xl border border-white/20 bg-black/55 px-3.5 py-2.5 text-sm text-white placeholder:text-white/50 focus:border-[#facc15] focus:outline-none"
             />
             <button
               type="button"
               onClick={handleDictionaryLookup}
               disabled={lookupLoading}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.05] px-3.5 py-2.5 text-xs font-medium text-white/85 hover:bg-white/[0.1] disabled:opacity-50 transition-colors whitespace-nowrap cursor-pointer"
+              className="inline-flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-xl border border-white/20 bg-white/[0.07] px-3.5 py-2.5 text-xs font-medium text-white hover:bg-white/[0.14] disabled:opacity-50 transition-colors whitespace-nowrap cursor-pointer"
             >
-              <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+              {lookupLoading ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
               <span>{lookupLoading ? '...' : t.dictionarySearch}</span>
             </button>
           </div>
 
-          {/* Dictionary Lookup Panel */}
+          {/* Non-blocking Duplicate Detection Badge */}
+          {duplicateCard && (
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/40 bg-amber-400/10 px-3 py-2 text-xs text-amber-200">
+              <span className="inline-flex items-center gap-1.5">
+                <AlertCircle className="h-3.5 w-3.5 shrink-0 text-amber-300" aria-hidden="true" />
+                <span>
+                  {t.duplicateFound(
+                    duplicateCard.category
+                      ? formatCategoryName(duplicateCard.category, lang)
+                      : t.noCategory
+                  )}
+                </span>
+              </span>
+              <button
+                type="button"
+                onClick={() => openEditModal(duplicateCard)}
+                className="font-semibold text-[#fef08a] underline decoration-[#fde047]/60 underline-offset-2 hover:text-white cursor-pointer whitespace-nowrap"
+              >
+                {t.viewEditDuplicate}
+              </button>
+            </div>
+          )}
+
+          {/* Upgraded Interactive Dictionary Lookup Panel */}
           {(lookupLoading || lookupError || lookupData) && (
-            <div className="mb-4 max-h-52 overflow-y-auto rounded-xl border border-[#facc15]/30 bg-black/60 p-3.5 text-xs leading-relaxed text-white/80">
-              {lookupLoading && <p className="text-white/55">{t.searching}</p>}
+            <div className="mb-4 max-h-80 overflow-y-auto rounded-xl border border-[#facc15]/35 bg-black/70 p-3.5 text-xs leading-relaxed text-white/90">
+              {lookupLoading && <p className="text-white/70">{t.searching}</p>}
               {lookupError && <p className="text-[#fca5a5]">{lookupError}</p>}
               {lookupData && (
-                <div className="space-y-2.5">
-                  {(lookupData.phonetic || lookupData.audioUrl) && (
-                    <div className="flex items-center justify-between border-b border-white/[0.08] pb-2">
+                <div className="space-y-3">
+                  {/* Phonetic + Audio */}
+                  {(lookupData.phonetic || lookupData.audioUrl || word.trim()) && (
+                    <div className="flex items-center justify-between border-b border-white/[0.1] pb-2">
                       <span dir="ltr" className="font-mono-nums text-[#fde047]">
-                        {lookupData.phonetic || word}
+                        {lookupData.phonetic || word.trim()}
                       </span>
                       <button
                         type="button"
-                        onClick={() => speakWord(word)}
+                        onClick={() =>
+                          speakWord(word, { preferredAudioUrl: lookupData.audioUrl })
+                        }
                         aria-label={t.pronounceAria}
-                        className="inline-flex items-center gap-1 text-white/70 hover:text-white cursor-pointer"
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-white/15 bg-white/[0.06] text-white/85 hover:bg-white/[0.15] hover:text-white cursor-pointer"
                       >
                         <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
                       </button>
                     </div>
                   )}
 
-                  <p className="text-[11px] text-white/45">{t.clickDefToFill}</p>
+                  {/* Definitions */}
+                  {lookupData.definitions.length > 0 && (
+                    <div className="space-y-1">
+                      <p className="text-[11px] text-white/60">{t.clickDefToFill}</p>
+                      {lookupData.definitions.map((d, idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => {
+                            setMeaning(d.definition);
+                            if (d.partOfSpeech && !partOfSpeech.trim()) {
+                              setPartOfSpeech(d.partOfSpeech);
+                            }
+                            if (d.example && !example.trim()) {
+                              setExample(d.example);
+                            }
+                          }}
+                          dir="ltr"
+                          className="block w-full rounded-lg p-1.5 text-left hover:bg-white/[0.08] transition-colors cursor-pointer"
+                        >
+                          <span className="font-semibold text-[#fde047]">
+                            {formatCategoryName(d.partOfSpeech, lang)}:
+                          </span>{' '}
+                          <span className="text-white/90">{d.definition}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
 
-                  {lookupData.definitions.map((d, idx) => (
-                    <button
-                      key={idx}
-                      type="button"
-                      onClick={() => setMeaning(d.definition)}
-                      dir="ltr"
-                      className="block w-full rounded-lg p-1.5 text-left hover:bg-white/[0.06] transition-colors cursor-pointer"
-                    >
-                      <span className="font-semibold text-[#fde047]">
-                        {formatCategoryName(d.partOfSpeech, lang)}:
-                      </span>{' '}
-                      <span className="text-white/80">{d.definition}</span>
-                    </button>
-                  ))}
+                  {/* Clickable Examples (up to 4) */}
+                  {lookupData.examples.length > 0 && (
+                    <div className="border-t border-white/[0.08] pt-2.5">
+                      <div className="mb-1.5 flex items-center justify-between gap-2">
+                        <span className="font-semibold text-white/85">
+                          {t.examplesHeader}
+                        </span>
+                        <span className="text-[10px] text-white/55">
+                          {t.clickExampleToFill}
+                        </span>
+                      </div>
+                      <div className="space-y-1.5">
+                        {lookupData.examples.slice(0, 4).map((ex, idx) => {
+                          const isChosen = example.trim() === ex;
+                          return (
+                            <button
+                              key={idx}
+                              type="button"
+                              dir="ltr"
+                              onClick={() => {
+                                setExample(ex);
+                                setShowMoreDetails(true);
+                              }}
+                              className={`block w-full rounded-lg border px-2.5 py-1.5 text-left text-[11px] italic transition-colors cursor-pointer ${
+                                isChosen
+                                  ? 'border-[#facc15]/60 bg-[#facc15]/15 text-[#fefce8]'
+                                  : 'border-white/10 bg-white/[0.03] text-white/80 hover:bg-white/[0.08]'
+                              }`}
+                            >
+                              “{ex}”
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
 
-                  {lookupData.synonyms.length > 0 && (
-                    <div className="pt-1">
-                      <span className="mb-1.5 block font-semibold text-white/70">
-                        {t.synonyms}:
-                      </span>
-                      <div className="flex flex-wrap gap-1.5">
-                        {lookupData.synonyms.map((syn) => (
+                  {/* Interactive Synonyms (up to 12) + Antonyms (up to 6) */}
+                  {(lookupData.synonyms.length > 0 ||
+                    lookupData.antonyms.length > 0) && (
+                    <div className="space-y-2.5 border-t border-white/[0.08] pt-2.5">
+                      <p className="text-[10px] text-white/60">
+                        {t.clickSynAntToToggle}
+                      </p>
+
+                      {lookupData.synonyms.length > 0 && (
+                        <div>
+                          <span className="mb-1.5 block font-semibold text-white/85">
+                            {t.synonyms}:
+                          </span>
+                          <div className="flex flex-wrap gap-1.5">
+                            {lookupData.synonyms.slice(0, 12).map((syn) => {
+                              const selected =
+                                selectedDictSyns.includes(syn) ||
+                                synonyms.some(
+                                  (existing) =>
+                                    existing.toLowerCase() === syn.toLowerCase()
+                                );
+                              return (
+                                <span
+                                  key={syn}
+                                  className="inline-flex items-center overflow-hidden rounded-md border border-[#facc15]/35 bg-[#facc15]/10"
+                                >
+                                  <button
+                                    type="button"
+                                    dir="ltr"
+                                    onClick={() => toggleDictSyn(syn)}
+                                    className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] transition-colors cursor-pointer ${
+                                      selected
+                                        ? 'bg-[#facc15] font-semibold text-black'
+                                        : 'text-[#fef08a] hover:bg-[#facc15]/20'
+                                    }`}
+                                  >
+                                    {selected && (
+                                      <Check className="h-3 w-3" aria-hidden="true" />
+                                    )}
+                                    <span>{syn}</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setQuickAddTarget(syn);
+                                      setQuickAddMeaning('');
+                                    }}
+                                    aria-label={t.quickAddWordAria(syn)}
+                                    title={t.quickAddWordAria(syn)}
+                                    className="border-s border-[#facc15]/25 px-1.5 py-1 text-[11px] text-[#fef08a]/85 hover:bg-[#facc15]/25 hover:text-white cursor-pointer"
+                                  >
+                                    <Plus className="h-3 w-3" aria-hidden="true" />
+                                  </button>
+                                </span>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      {lookupData.antonyms.length > 0 && (
+                        <div>
+                          <span className="mb-1.5 block font-semibold text-sky-200">
+                            {t.antonymsLabel}:
+                          </span>
+                          <div className="flex flex-wrap gap-1.5">
+                            {lookupData.antonyms.slice(0, 6).map((ant) => {
+                              const selected =
+                                selectedDictAnts.includes(ant) ||
+                                antonyms.some(
+                                  (existing) =>
+                                    existing.toLowerCase() === ant.toLowerCase()
+                                );
+                              return (
+                                <span
+                                  key={ant}
+                                  className="inline-flex items-center overflow-hidden rounded-md border border-sky-400/35 bg-sky-400/10"
+                                >
+                                  <button
+                                    type="button"
+                                    dir="ltr"
+                                    onClick={() => toggleDictAnt(ant)}
+                                    className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] transition-colors cursor-pointer ${
+                                      selected
+                                        ? 'bg-sky-300 font-semibold text-black'
+                                        : 'text-sky-200 hover:bg-sky-400/20'
+                                    }`}
+                                  >
+                                    {selected && (
+                                      <Check className="h-3 w-3" aria-hidden="true" />
+                                    )}
+                                    <span>{ant}</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setQuickAddTarget(ant);
+                                      setQuickAddMeaning('');
+                                    }}
+                                    aria-label={t.quickAddWordAria(ant)}
+                                    title={t.quickAddWordAria(ant)}
+                                    className="border-s border-sky-400/25 px-1.5 py-1 text-[11px] text-sky-200/85 hover:bg-sky-400/25 hover:text-white cursor-pointer"
+                                  >
+                                    <Plus className="h-3 w-3" aria-hidden="true" />
+                                  </button>
+                                </span>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Inline Quick-Add mini prompt when + is clicked on a synonym/antonym */}
+                      {quickAddTarget && (
+                        <div className="rounded-lg border border-white/15 bg-white/[0.05] p-2.5">
+                          <div className="mb-1.5 flex items-center justify-between text-[11px]">
+                            <span dir="ltr" className="font-semibold text-[#fef08a]">
+                              + {quickAddTarget}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setQuickAddTarget(null)}
+                              className="text-white/60 hover:text-white cursor-pointer"
+                              aria-label={t.cancel}
+                            >
+                              <X className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                          </div>
+                          <div className="flex gap-1.5">
+                            <input
+                              type="text"
+                              dir="auto"
+                              value={quickAddMeaning}
+                              onChange={(e) => setQuickAddMeaning(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  void handleQuickAddRelatedWord(quickAddTarget);
+                                }
+                              }}
+                              placeholder={t.quickAddMeaningPlaceholder}
+                              className="flex-1 rounded-md border border-white/20 bg-black/60 px-2.5 py-1.5 text-[11px] text-white placeholder:text-white/50 focus:border-[#facc15] focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              disabled={quickAdding || !quickAddMeaning.trim()}
+                              onClick={() =>
+                                void handleQuickAddRelatedWord(quickAddTarget)
+                              }
+                              className="rounded-md bg-[#facc15] px-3 py-1.5 text-[11px] font-semibold text-black hover:brightness-105 disabled:opacity-45 cursor-pointer"
+                            >
+                              {quickAdding ? '...' : t.quickAddSave}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Batch Apply Selected Actions */}
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        {lookupData.synonyms.length > 0 && (
                           <button
-                            key={syn}
                             type="button"
-                            dir="ltr"
-                            onClick={() => setWord(syn)}
-                            className="rounded-md border border-[#facc15]/35 bg-[#facc15]/12 px-2 py-0.5 text-[11px] text-[#fef08a] hover:bg-[#facc15]/25 transition-colors cursor-pointer"
+                            onClick={handleSelectTopSix}
+                            className="rounded-lg border border-white/20 bg-white/[0.06] px-2.5 py-1 text-[11px] font-medium text-white/90 hover:bg-white/[0.12] cursor-pointer"
                           >
-                            {syn}
+                            {t.selectTopSyns}
                           </button>
-                        ))}
+                        )}
+                        <button
+                          type="button"
+                          disabled={
+                            selectedDictSyns.length === 0 &&
+                            selectedDictAnts.length === 0
+                          }
+                          onClick={handleApplySelectedFromDict}
+                          className="rounded-lg bg-[#facc15] px-3 py-1 text-[11px] font-semibold text-black hover:brightness-105 disabled:opacity-40 cursor-pointer"
+                        >
+                          {t.applySelectedToCard}
+                        </button>
+                        {appliedDictNotice && (
+                          <span className="text-[11px] text-emerald-300">
+                            {appliedDictNotice}
+                          </span>
+                        )}
                       </div>
                     </div>
                   )}
@@ -363,33 +1018,262 @@ export function ManageTools({
           {/* Meaning Input */}
           <label
             htmlFor="meaning-input"
-            className="mb-1.5 block text-xs font-medium text-white/60"
+            className="mb-1.5 block text-xs font-medium text-white/80"
           >
             {t.meaningFieldLabel}
           </label>
           <input
             id="meaning-input"
             type="text"
+            dir="auto"
             value={meaning}
             onChange={(e) => setMeaning(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter') handleAddSingle();
             }}
             placeholder={t.meaningPlaceholder}
-            className="mb-2.5 w-full rounded-xl border border-white/12 bg-black/50 px-3.5 py-2.5 text-sm text-white placeholder:text-white/35 focus:border-[#facc15] focus:outline-none"
+            className="mb-3 w-full rounded-xl border border-white/20 bg-black/55 px-3.5 py-2.5 text-sm text-white placeholder:text-white/50 focus:border-[#facc15] focus:outline-none"
           />
 
-          <p className="mb-4 text-[11px] text-white/45">
-            {targetCategoryForAdd
-              ? t.addingToCategory(formatCategoryName(targetCategoryForAdd, lang))
-              : t.addingToAll}
-          </p>
+          {/* Explicit Category Selector inside Add & Organize */}
+          <div className="mb-3">
+            <label
+              htmlFor="add-category-select"
+              className="mb-1.5 block text-xs font-medium text-white/80"
+            >
+              {t.categorySelectLabel}
+            </label>
+            <select
+              id="add-category-select"
+              value={selectedAddCategory}
+              onChange={(e) => {
+                setCategoryTouched(true);
+                setSelectedAddCategory(e.target.value);
+              }}
+              className="w-full rounded-xl border border-white/20 bg-[#0b0d14] px-3.5 py-2.5 text-xs font-medium text-white focus:border-[#facc15] focus:outline-none"
+            >
+              <option value="">{t.noCategory}</option>
+              {categories.map((cat) => (
+                <option key={cat} value={cat}>
+                  {formatCategoryName(cat, lang)}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Collapsible Rich Fields (Phonetic, POS, Example, Synonyms, Antonyms, Notes) */}
+          <div className="mb-4">
+            <button
+              type="button"
+              onClick={() => setShowMoreDetails((s) => !s)}
+              className="flex w-full items-center justify-between rounded-xl border border-white/12 bg-white/[0.03] px-3.5 py-2 text-xs font-medium text-white/85 hover:bg-white/[0.07] transition-colors cursor-pointer"
+            >
+              <span>{showMoreDetails ? t.hideDetails : t.moreDetails}</span>
+              {showMoreDetails ? (
+                <ChevronUp className="h-4 w-4 text-white/70" aria-hidden="true" />
+              ) : (
+                <ChevronDown className="h-4 w-4 text-white/70" aria-hidden="true" />
+              )}
+            </button>
+
+            {showMoreDetails && (
+              <div className="mt-2.5 space-y-3 rounded-xl border border-white/12 bg-black/50 p-3.5 text-xs">
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div>
+                    <label
+                      htmlFor="add-phonetic"
+                      className="mb-1 block text-[11px] text-white/75"
+                    >
+                      {t.phoneticLabel}
+                    </label>
+                    <input
+                      id="add-phonetic"
+                      type="text"
+                      dir="ltr"
+                      value={phonetic}
+                      onChange={(e) => setPhonetic(e.target.value)}
+                      placeholder={t.phoneticPlaceholder}
+                      className="w-full rounded-lg border border-white/20 bg-black/60 px-3 py-2 text-xs text-white placeholder:text-white/45 focus:border-[#facc15] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="add-pos"
+                      className="mb-1 block text-[11px] text-white/75"
+                    >
+                      {t.partOfSpeechLabel}
+                    </label>
+                    <input
+                      id="add-pos"
+                      type="text"
+                      dir="ltr"
+                      value={partOfSpeech}
+                      onChange={(e) => setPartOfSpeech(e.target.value)}
+                      placeholder={t.partOfSpeechPlaceholder}
+                      className="w-full rounded-lg border border-white/20 bg-black/60 px-3 py-2 text-xs text-white placeholder:text-white/45 focus:border-[#facc15] focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="add-example"
+                    className="mb-1 block text-[11px] text-white/75"
+                  >
+                    {t.exampleLabel}
+                  </label>
+                  <input
+                    id="add-example"
+                    type="text"
+                    dir="auto"
+                    value={example}
+                    onChange={(e) => setExample(e.target.value)}
+                    placeholder={t.examplePlaceholder}
+                    className="w-full rounded-lg border border-white/20 bg-black/60 px-3 py-2 text-xs text-white placeholder:text-white/45 focus:border-[#facc15] focus:outline-none"
+                  />
+                </div>
+
+                {/* Synonyms chips */}
+                <div>
+                  <label
+                    htmlFor="add-syn-input"
+                    className="mb-1 block text-[11px] text-white/75"
+                  >
+                    {t.synonyms}
+                  </label>
+                  {synonyms.length > 0 && (
+                    <div className="mb-1.5 flex flex-wrap gap-1.5">
+                      {synonyms.map((syn) => (
+                        <span
+                          key={syn}
+                          dir="ltr"
+                          className="inline-flex items-center gap-1 rounded-md border border-[#facc15]/35 bg-[#facc15]/12 px-2 py-0.5 text-[11px] text-[#fef08a]"
+                        >
+                          <span>{syn}</span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSynonyms((prev) => prev.filter((x) => x !== syn))
+                            }
+                            aria-label={`${t.deleteAria} ${syn}`}
+                            className="text-[#fef08a]/75 hover:text-white cursor-pointer"
+                          >
+                            <X className="h-3 w-3" aria-hidden="true" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  <div className="flex gap-1.5">
+                    <input
+                      id="add-syn-input"
+                      type="text"
+                      dir="ltr"
+                      value={synInput}
+                      onChange={(e) => setSynInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          commitSynTag();
+                        }
+                      }}
+                      placeholder={t.synonymsInputPlaceholder}
+                      className="flex-1 rounded-lg border border-white/20 bg-black/60 px-3 py-1.5 text-xs text-white placeholder:text-white/45 focus:border-[#facc15] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={commitSynTag}
+                      className="rounded-lg border border-white/20 bg-white/[0.06] px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-white/[0.12] cursor-pointer"
+                    >
+                      {t.addTagBtn}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Antonyms chips */}
+                <div>
+                  <label
+                    htmlFor="add-ant-input"
+                    className="mb-1 block text-[11px] text-white/75"
+                  >
+                    {t.antonymsLabel}
+                  </label>
+                  {antonyms.length > 0 && (
+                    <div className="mb-1.5 flex flex-wrap gap-1.5">
+                      {antonyms.map((ant) => (
+                        <span
+                          key={ant}
+                          dir="ltr"
+                          className="inline-flex items-center gap-1 rounded-md border border-sky-400/35 bg-sky-400/12 px-2 py-0.5 text-[11px] text-sky-200"
+                        >
+                          <span>{ant}</span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setAntonyms((prev) => prev.filter((x) => x !== ant))
+                            }
+                            aria-label={`${t.deleteAria} ${ant}`}
+                            className="text-sky-200/75 hover:text-white cursor-pointer"
+                          >
+                            <X className="h-3 w-3" aria-hidden="true" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  <div className="flex gap-1.5">
+                    <input
+                      id="add-ant-input"
+                      type="text"
+                      dir="ltr"
+                      value={antInput}
+                      onChange={(e) => setAntInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          commitAntTag();
+                        }
+                      }}
+                      placeholder={t.antonymsInputPlaceholder}
+                      className="flex-1 rounded-lg border border-white/20 bg-black/60 px-3 py-1.5 text-xs text-white placeholder:text-white/45 focus:border-[#facc15] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={commitAntTag}
+                      className="rounded-lg border border-white/20 bg-white/[0.06] px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-white/[0.12] cursor-pointer"
+                    >
+                      {t.addTagBtn}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Personal notes */}
+                <div>
+                  <label
+                    htmlFor="add-notes"
+                    className="mb-1 block text-[11px] text-white/75"
+                  >
+                    {t.notesLabel}
+                  </label>
+                  <textarea
+                    id="add-notes"
+                    rows={2}
+                    dir="auto"
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    placeholder={t.notesPlaceholder}
+                    className="w-full resize-y rounded-lg border border-white/20 bg-black/60 px-3 py-2 text-xs text-white placeholder:text-white/45 focus:border-[#facc15] focus:outline-none"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
 
           <button
             type="button"
             disabled={adding}
             onClick={handleAddSingle}
-            className="w-full rounded-full bg-gradient-to-r from-[#fef08a] via-[#facc15] to-[#f59e0b] py-3 text-sm font-bold text-black hover:brightness-105 disabled:opacity-50 active:scale-[0.99] transition-all cursor-pointer"
+            className="min-h-[46px] w-full rounded-full bg-gradient-to-r from-[#fef08a] via-[#facc15] to-[#f59e0b] py-3 text-sm font-bold text-black hover:brightness-105 disabled:opacity-50 active:scale-[0.99] transition-all cursor-pointer"
           >
             {adding ? '...' : t.addCard}
           </button>
@@ -400,7 +1284,7 @@ export function ManageTools({
             </p>
           )}
 
-          {/* Utility Actions: Bulk Add + Auto Categorize + Full PDF */}
+          {/* Utility Actions: Bulk Add + Auto Categorize + PDF + JSON + CSV */}
           <div className="mt-5 space-y-2.5 border-t border-white/[0.08] pt-5">
             <button
               type="button"
@@ -408,30 +1292,31 @@ export function ManageTools({
                 setShowBulk((s) => !s);
                 setBulkMessage(null);
               }}
-              className="flex w-full items-center justify-center gap-2 rounded-full border border-dashed border-white/20 bg-white/[0.02] py-2.5 text-xs font-medium text-[#fef08a] hover:bg-white/[0.05] transition-colors cursor-pointer"
+              className="flex min-h-[40px] w-full items-center justify-center gap-2 rounded-full border border-dashed border-white/25 bg-white/[0.03] py-2.5 text-xs font-medium text-[#fef08a] hover:bg-white/[0.06] transition-colors cursor-pointer"
             >
               <Layers className="h-3.5 w-3.5" aria-hidden="true" />
               <span>{t.bulkToggle}</span>
             </button>
 
             {showBulk && (
-              <div className="rounded-xl border border-white/10 bg-black/45 p-3.5">
-                <p className="mb-2 text-[11px] leading-relaxed text-white/55">
+              <div className="rounded-xl border border-white/15 bg-black/55 p-3.5">
+                <p className="mb-2 text-[11px] leading-relaxed text-white/75">
                   {t.bulkFormatHint}
                 </p>
                 <textarea
                   rows={5}
+                  dir="auto"
                   value={bulkText}
                   onChange={(e) => setBulkText(e.target.value)}
                   placeholder="apple - سیب&#10;resilient - تاب‌آور"
-                  className="mb-2.5 w-full resize-y rounded-lg border border-white/10 bg-black/50 p-2.5 text-xs text-white placeholder:text-white/30 focus:border-[#facc15] focus:outline-none"
+                  className="mb-2.5 w-full resize-y rounded-lg border border-white/15 bg-black/60 p-2.5 text-xs text-white placeholder:text-white/40 focus:border-[#facc15] focus:outline-none"
                 />
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
                     disabled={bulkBusy}
                     onClick={handleBulkSubmit}
-                    className="rounded-full bg-white py-2 text-xs font-semibold text-black hover:bg-white/90 disabled:opacity-50 cursor-pointer"
+                    className="min-h-[38px] rounded-full bg-white py-2 text-xs font-semibold text-black hover:bg-white/90 disabled:opacity-50 cursor-pointer"
                   >
                     {bulkBusy ? '...' : t.bulkConfirm}
                   </button>
@@ -442,7 +1327,7 @@ export function ManageTools({
                       setBulkText('');
                       setBulkMessage(null);
                     }}
-                    className="rounded-full border border-white/10 bg-white/[0.04] py-2 text-xs text-white/75 hover:bg-white/[0.08] cursor-pointer"
+                    className="min-h-[38px] rounded-full border border-white/15 bg-white/[0.05] py-2 text-xs text-white/85 hover:bg-white/[0.1] cursor-pointer"
                   >
                     {t.cancel}
                   </button>
@@ -457,41 +1342,63 @@ export function ManageTools({
               type="button"
               disabled={autoBusy}
               onClick={handleAutoCategorizeClick}
-              className="flex w-full items-center justify-center gap-2 rounded-full border border-dashed border-white/20 bg-white/[0.02] py-2.5 text-xs font-medium text-[#fbbf24] hover:bg-white/[0.05] disabled:opacity-50 transition-colors cursor-pointer"
+              className="flex min-h-[40px] w-full items-center justify-center gap-2 rounded-full border border-dashed border-white/25 bg-white/[0.03] py-2.5 text-xs font-medium text-[#fbbf24] hover:bg-white/[0.06] disabled:opacity-50 transition-colors cursor-pointer"
             >
               <Tags className="h-3.5 w-3.5" aria-hidden="true" />
               <span>{t.autoCategorizeBtn}</span>
             </button>
 
             {autoMsg && (
-              <p className="text-center text-xs text-white/60">{autoMsg}</p>
+              <p className="text-center text-xs text-white/75">{autoMsg}</p>
             )}
 
             <button
               type="button"
               onClick={onExportPdf}
-              className="flex w-full items-center justify-center gap-2 rounded-full border border-white/10 bg-white/[0.03] py-2.5 text-xs font-medium text-white/75 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
+              className="flex min-h-[40px] w-full items-center justify-center gap-2 rounded-full border border-white/15 bg-white/[0.04] py-2.5 text-xs font-medium text-white/90 hover:bg-white/[0.1] hover:text-white transition-colors cursor-pointer"
             >
               <FileDown className="h-3.5 w-3.5" aria-hidden="true" />
               <span>{t.exportPdf}</span>
             </button>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={cards.length === 0}
+                onClick={() => exportCardsAsJson(cards)}
+                className="flex min-h-[38px] items-center justify-center gap-1.5 rounded-full border border-white/15 bg-white/[0.04] px-3 py-2 text-xs font-medium text-white/90 hover:bg-white/[0.1] hover:text-white disabled:opacity-40 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <DatabaseBackup className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{t.backupJson}</span>
+              </button>
+              <button
+                type="button"
+                disabled={cards.length === 0}
+                onClick={() => exportCardsAsCsv(cards)}
+                className="flex min-h-[38px] items-center justify-center gap-1.5 rounded-full border border-white/15 bg-white/[0.04] px-3 py-2 text-xs font-medium text-white/90 hover:bg-white/[0.1] hover:text-white disabled:opacity-40 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{t.exportCsv}</span>
+              </button>
+            </div>
           </div>
         </div>
 
-        {/* Right Column: Vocabulary Library */}
-        <div id="library-section" className="lg:col-span-7">
-          <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        {/* Right Column: High-Contrast Vocabulary Library + Power Filters */}
+        <div id="library-section" className="scroll-mt-24 lg:col-span-7">
+          <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <h2 className="text-base font-semibold text-white">{t.libraryTitle}</h2>
-              <p className="mt-0.5 text-xs text-white/45 font-mono-nums">
-                {t.cardsCount(cards.filter((c) => !c.mastered).length)}
+              <p className="mt-0.5 text-xs font-medium text-white/75 font-mono-nums">
+                {t.cardsCount(filteredCount)}
+                {filteredCount !== cards.length ? ` / ${cards.length}` : ''}
               </p>
             </div>
 
             {/* Instant Library Search */}
             <div className="relative w-full sm:w-64">
               <Search
-                className="pointer-events-none absolute top-1/2 inset-inline-start-3 h-3.5 w-3.5 -translate-y-1/2 text-white/40"
+                className="pointer-events-none absolute top-1/2 inset-inline-start-3 h-3.5 w-3.5 -translate-y-1/2 text-white/65"
                 aria-hidden="true"
               />
               <input
@@ -499,98 +1406,98 @@ export function ManageTools({
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder={t.searchPlaceholder}
-                className="w-full rounded-full border border-white/12 bg-white/[0.04] py-2 ps-9 pe-3 text-xs text-white placeholder:text-white/40 focus:border-[#facc15] focus:outline-none"
+                className="min-h-[40px] w-full rounded-full border border-white/20 bg-white/[0.06] py-2 ps-9 pe-3 text-xs text-white placeholder:text-white/60 focus:border-[#facc15] focus:outline-none"
               />
             </div>
           </div>
 
+          {/* Filter & Sort Bar */}
+          <div className="mb-5 grid grid-cols-1 gap-2 sm:grid-cols-3">
+            <select
+              aria-label={t.categoryFieldLabel}
+              value={libCategoryFilter}
+              onChange={(e) => setLibCategoryFilter(e.target.value)}
+              className="min-h-[38px] rounded-xl border border-white/20 bg-[#0c0e16] px-3 py-1.5 text-xs font-medium text-white focus:border-[#facc15] focus:outline-none"
+            >
+              <option value="__all__">{t.filterCategoryAll}</option>
+              {categories.map((cat) => (
+                <option key={cat} value={cat}>
+                  {formatCategoryName(cat, lang)}
+                </option>
+              ))}
+              <option value="__nocat__">{t.noCategory}</option>
+            </select>
+
+            <select
+              aria-label={t.statusAll}
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
+              className="min-h-[38px] rounded-xl border border-white/20 bg-[#0c0e16] px-3 py-1.5 text-xs font-medium text-white focus:border-[#facc15] focus:outline-none"
+            >
+              <option value="all">{t.statusAll}</option>
+              <option value="due">{t.statusDue}</option>
+              <option value="learning">{t.statusLearning}</option>
+              <option value="mastered">{t.statusMastered}</option>
+              <option value="hardest">{t.statusHardest}</option>
+              <option value="missing">{t.statusMissing}</option>
+            </select>
+
+            <select
+              aria-label={t.sortNewest}
+              value={sortOption}
+              onChange={(e) => setSortOption(e.target.value as SortOption)}
+              className="min-h-[38px] rounded-xl border border-white/20 bg-[#0c0e16] px-3 py-1.5 text-xs font-medium text-white focus:border-[#facc15] focus:outline-none"
+            >
+              <option value="newest">{t.sortNewest}</option>
+              <option value="az">{t.sortAZ}</option>
+              <option value="least_reviewed">{t.sortLeastReviewed}</option>
+              <option value="most_missed">{t.sortMostMissed}</option>
+            </select>
+          </div>
+
           {groupedCards.length === 0 ? (
-            <div className="rounded-2xl border border-white/[0.07] bg-white/[0.02] p-10 text-center text-sm text-white/45">
-              {searchQuery.trim() ? t.searchNoResults : t.hintNoCards}
+            <div className="rounded-2xl border border-white/12 bg-white/[0.03] p-10 text-center text-sm text-white/75">
+              {hasFiltersActive ? t.searchNoResults : t.hintNoCards}
             </div>
           ) : (
             <div className="space-y-6">
               {groupedCards.map((group) => (
                 <div key={group.category}>
-                  <div className="mb-2 flex items-center justify-between border-b border-white/[0.08] pb-2 text-xs">
-                    <span className="font-semibold text-[#fde047]">
+                  <div className="mb-2 flex items-center justify-between border-b border-white/15 pb-2 text-xs">
+                    <span className="font-semibold text-[#fef08a]">
                       {group.category}
                     </span>
-                    <span className="font-mono-nums text-white/40">
+                    <span className="font-mono-nums font-medium text-white/80">
                       {group.items.length}
                     </span>
                   </div>
 
-                  <div className="divide-y divide-white/[0.06]">
+                  <div className="divide-y divide-white/[0.08]">
                     {group.items.map((card) => {
-                      if (editingId === card.id) {
-                        return (
-                          <div key={card.id} className="space-y-2.5 py-3.5">
-                            <input
-                              type="text"
-                              dir="ltr"
-                              value={editWord}
-                              onChange={(e) => setEditWord(e.target.value)}
-                              placeholder={t.wordFieldLabel}
-                              className="w-full rounded-lg border border-white/15 bg-black/40 px-3 py-2 text-sm text-white focus:border-[#60a5fa] focus:outline-none"
-                            />
-                            <input
-                              type="text"
-                              value={editMeaning}
-                              onChange={(e) => setEditMeaning(e.target.value)}
-                              placeholder={t.meaningFieldLabel}
-                              className="w-full rounded-lg border border-white/15 bg-black/40 px-3 py-2 text-sm text-white focus:border-[#60a5fa] focus:outline-none"
-                            />
-                            <select
-                              value={editCategory}
-                              onChange={(e) => setEditCategory(e.target.value)}
-                              className="w-full rounded-lg border border-white/15 bg-[#090a15] px-3 py-2 text-xs text-white focus:border-[#60a5fa] focus:outline-none"
-                            >
-                              <option value="">{t.noCategory}</option>
-                              {categories.map((cat) => (
-                                <option key={cat} value={cat}>
-                                  {formatCategoryName(cat, lang)}
-                                </option>
-                              ))}
-                            </select>
-                            {editError && (
-                              <p className="text-xs text-[#fca5a5]">{editError}</p>
-                            )}
-                            <div className="flex gap-2">
-                              <button
-                                type="button"
-                                onClick={() => saveEdit(card.id)}
-                                className="flex-1 rounded-lg bg-white py-2 text-xs font-semibold text-[#070812] hover:bg-white/90 cursor-pointer"
-                              >
-                                {t.save}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setEditingId(null)}
-                                className="flex-1 rounded-lg border border-white/12 bg-white/[0.04] py-2 text-xs text-white/75 hover:bg-white/[0.08] cursor-pointer"
-                              >
-                                {t.cancel}
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      }
-
                       const rowStage = getYellowStageStyle(card.reviewCount);
+                      const isMastered = Boolean(card.mastered);
+                      const isDue = !isMastered && isCardDueForReview(card);
+                      const missingDetails =
+                        (card.synonyms?.length || 0) === 0 || !card.example;
+
                       return (
                         <div
                           key={card.id}
-                          className="group flex items-center justify-between gap-3 py-3"
+                          className="group flex items-center justify-between gap-2.5 py-3"
                         >
                           <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                               <span
                                 aria-hidden="true"
                                 style={{
-                                  backgroundColor: rowStage.mid,
-                                  boxShadow: `0 0 8px ${rowStage.glow}`,
+                                  backgroundColor: isMastered
+                                    ? '#7dd3fc'
+                                    : rowStage.mid,
+                                  boxShadow: isMastered
+                                    ? '0 0 8px rgba(56,189,248,0.85)'
+                                    : `0 0 8px ${rowStage.glow}`,
                                 }}
-                                className="h-2 w-2 shrink-0 rounded-full"
+                                className="h-2.5 w-2.5 shrink-0 rounded-full"
                               />
                               <span
                                 dir="ltr"
@@ -598,22 +1505,57 @@ export function ManageTools({
                               >
                                 {card.word}
                               </span>
-                              <span aria-hidden="true" className="text-white/25">
+                              {card.phonetic && (
+                                <span
+                                  dir="ltr"
+                                  className="font-mono-nums text-[11px] text-white/65"
+                                >
+                                  {card.phonetic}
+                                </span>
+                              )}
+                              <span aria-hidden="true" className="text-white/40">
                                 —
                               </span>
-                              <span className="text-sm text-white/60">
+                              <span dir="auto" className="text-sm text-white/85">
                                 {card.meaning}
                               </span>
-                              <span
-                                aria-hidden="true"
-                                className="text-white/20 text-xs"
-                              >
+                              <span aria-hidden="true" className="text-white/35 text-xs">
                                 ·
                               </span>
-                              <span className="font-mono-nums text-[11px] text-white/45">
-                                {card.reviewCount || 0}/{MASTERY_THRESHOLD}
+                              <span
+                                className={`font-mono-nums text-xs font-semibold ${
+                                  isMastered ? 'text-sky-300' : 'text-[#fde047]'
+                                }`}
+                              >
+                                {isMastered
+                                  ? `${MASTERY_THRESHOLD}/${MASTERY_THRESHOLD}`
+                                  : `${card.reviewCount || 0}/${MASTERY_THRESHOLD}`}
                               </span>
+                              {isMastered && (
+                                <span className="text-[11px] font-medium text-sky-300">
+                                  · {t.masteredBadge}
+                                </span>
+                              )}
+                              {isDue && (
+                                <span className="text-[11px] font-medium text-amber-300">
+                                  · {t.dueNowBadge}
+                                </span>
+                              )}
+                              {(card.lapseCount || 0) > 0 && (
+                                <span className="text-[11px] text-rose-300 font-mono-nums">
+                                  · {t.lapsesCount(card.lapseCount || 0)}
+                                </span>
+                              )}
                             </div>
+
+                            {card.example && (
+                              <p
+                                dir="auto"
+                                className="mt-1 truncate text-xs text-white/60 italic"
+                              >
+                                “{card.example}”
+                              </p>
+                            )}
                           </div>
 
                           <div className="flex shrink-0 items-center gap-0.5">
@@ -621,10 +1563,31 @@ export function ManageTools({
                               type="button"
                               onClick={() => speakWord(card.word)}
                               aria-label={t.pronounceAria}
-                              className="rounded-lg p-2 text-white/40 hover:bg-white/[0.06] hover:text-white transition-colors cursor-pointer"
+                              className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-white/75 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
                             >
-                              <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              <Volume2 className="h-4 w-4" aria-hidden="true" />
                             </button>
+
+                            {missingDetails && (
+                              <button
+                                type="button"
+                                disabled={enrichingRowId === card.id}
+                                onClick={() => void handleQuickEnrichRow(card)}
+                                aria-label={t.enrichRowAria}
+                                title={t.enrichRowAria}
+                                className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-[#fde047]/85 hover:bg-white/[0.08] hover:text-[#fef08a] disabled:opacity-50 transition-colors cursor-pointer"
+                              >
+                                {enrichingRowId === card.id ? (
+                                  <Loader2
+                                    className="h-4 w-4 animate-spin"
+                                    aria-hidden="true"
+                                  />
+                                ) : (
+                                  <Wand2 className="h-4 w-4" aria-hidden="true" />
+                                )}
+                              </button>
+                            )}
+
                             <button
                               type="button"
                               onClick={() => {
@@ -634,25 +1597,27 @@ export function ManageTools({
                                   ?.scrollIntoView({ behavior: 'smooth' });
                               }}
                               aria-label={t.focusAria}
-                              className="rounded-lg p-2 text-white/40 hover:bg-white/[0.06] hover:text-[#fde047] transition-colors cursor-pointer"
+                              className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-white/75 hover:bg-white/[0.08] hover:text-[#fde047] transition-colors cursor-pointer"
                             >
-                              <Orbit className="h-3.5 w-3.5" aria-hidden="true" />
+                              <Orbit className="h-4 w-4" aria-hidden="true" />
                             </button>
+
                             <button
                               type="button"
-                              onClick={() => startEdit(card)}
+                              onClick={() => openEditModal(card)}
                               aria-label={t.editAria}
-                              className="rounded-lg p-2 text-white/40 hover:bg-white/[0.06] hover:text-white transition-colors cursor-pointer"
+                              className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-white/75 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
                             >
-                              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                              <Pencil className="h-4 w-4" aria-hidden="true" />
                             </button>
+
                             <button
                               type="button"
-                              onClick={() => onDeleteCard(card.id)}
+                              onClick={() => void onDeleteCard(card.id)}
                               aria-label={t.deleteAria}
-                              className="rounded-lg p-2 text-white/40 hover:bg-[#eb6052]/15 hover:text-[#fca5a5] transition-colors cursor-pointer"
+                              className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-white/75 hover:bg-[#eb6052]/20 hover:text-[#fca5a5] transition-colors cursor-pointer"
                             >
-                              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              <Trash2 className="h-4 w-4" aria-hidden="true" />
                             </button>
                           </div>
                         </div>
@@ -665,6 +1630,329 @@ export function ManageTools({
           )}
         </div>
       </div>
+
+      {/* Rich Card Edit Modal */}
+      {editingCard && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={t.editCardTitle}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setEditingCard(null);
+            }
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 pt-[calc(1rem+env(safe-area-inset-top))] pb-[calc(1rem+env(safe-area-inset-bottom))] backdrop-blur-sm"
+        >
+          <div className="liquid-glass max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-3xl bg-[#090b12]/95 p-5 sm:p-6 shadow-[0_24px_80px_rgba(0,0,0,0.9)]">
+            <div className="mb-4 flex items-center justify-between gap-3">
+              <h3 className="text-base font-semibold text-white">
+                {t.editCardTitle}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditingCard(null)}
+                aria-label={t.closeCard}
+                className="inline-flex h-9 w-9 items-center justify-center rounded-full text-white/75 hover:bg-white/10 hover:text-white cursor-pointer"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            {/* Auto-enrich button inside modal */}
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#facc15]/25 bg-[#facc15]/10 px-3 py-2">
+              <button
+                type="button"
+                disabled={editEnriching || !editWord.trim()}
+                onClick={() => void handleAutoEnrichInModal()}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#fef08a] hover:text-white disabled:opacity-50 cursor-pointer"
+              >
+                {editEnriching ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Wand2 className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                <span>
+                  {editEnriching ? t.autoEnriching : t.autoEnrichBtn}
+                </span>
+              </button>
+              {editEnrichMsg && (
+                <span className="text-[11px] text-white/85">{editEnrichMsg}</span>
+              )}
+            </div>
+
+            <div className="space-y-3 text-xs">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label
+                    htmlFor="edit-word"
+                    className="mb-1 block text-white/80"
+                  >
+                    {t.wordFieldLabel}
+                  </label>
+                  <input
+                    id="edit-word"
+                    type="text"
+                    dir="ltr"
+                    value={editWord}
+                    onChange={(e) => setEditWord(e.target.value)}
+                    className="w-full rounded-xl border border-white/20 bg-black/55 px-3 py-2 text-sm text-white focus:border-[#facc15] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="edit-category"
+                    className="mb-1 block text-white/80"
+                  >
+                    {t.categoryFieldLabel}
+                  </label>
+                  <select
+                    id="edit-category"
+                    value={editCategory}
+                    onChange={(e) => setEditCategory(e.target.value)}
+                    className="w-full rounded-xl border border-white/20 bg-[#0b0d14] px-3 py-2.5 text-xs text-white focus:border-[#facc15] focus:outline-none"
+                  >
+                    <option value="">{t.noCategory}</option>
+                    {categories.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {formatCategoryName(cat, lang)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="edit-meaning"
+                  className="mb-1 block text-white/80"
+                >
+                  {t.meaningFieldLabel}
+                </label>
+                <input
+                  id="edit-meaning"
+                  type="text"
+                  dir="auto"
+                  value={editMeaning}
+                  onChange={(e) => setEditMeaning(e.target.value)}
+                  className="w-full rounded-xl border border-white/20 bg-black/55 px-3 py-2 text-sm text-white focus:border-[#facc15] focus:outline-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label
+                    htmlFor="edit-phonetic"
+                    className="mb-1 block text-white/80"
+                  >
+                    {t.phoneticLabel}
+                  </label>
+                  <input
+                    id="edit-phonetic"
+                    type="text"
+                    dir="ltr"
+                    value={editPhonetic}
+                    onChange={(e) => setEditPhonetic(e.target.value)}
+                    placeholder={t.phoneticPlaceholder}
+                    className="w-full rounded-xl border border-white/20 bg-black/55 px-3 py-2 text-xs text-white placeholder:text-white/45 focus:border-[#facc15] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="edit-pos"
+                    className="mb-1 block text-white/80"
+                  >
+                    {t.partOfSpeechLabel}
+                  </label>
+                  <input
+                    id="edit-pos"
+                    type="text"
+                    dir="ltr"
+                    value={editPos}
+                    onChange={(e) => setEditPos(e.target.value)}
+                    placeholder={t.partOfSpeechPlaceholder}
+                    className="w-full rounded-xl border border-white/20 bg-black/55 px-3 py-2 text-xs text-white placeholder:text-white/45 focus:border-[#facc15] focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="edit-example"
+                  className="mb-1 block text-white/80"
+                >
+                  {t.exampleLabel}
+                </label>
+                <input
+                  id="edit-example"
+                  type="text"
+                  dir="auto"
+                  value={editExample}
+                  onChange={(e) => setEditExample(e.target.value)}
+                  placeholder={t.examplePlaceholder}
+                  className="w-full rounded-xl border border-white/20 bg-black/55 px-3 py-2 text-xs text-white placeholder:text-white/45 focus:border-[#facc15] focus:outline-none"
+                />
+              </div>
+
+              {/* Edit Synonyms */}
+              <div>
+                <label
+                  htmlFor="edit-syn-input"
+                  className="mb-1 block text-white/80"
+                >
+                  {t.synonyms}
+                </label>
+                {editSynonyms.length > 0 && (
+                  <div className="mb-1.5 flex flex-wrap gap-1.5">
+                    {editSynonyms.map((syn) => (
+                      <span
+                        key={syn}
+                        dir="ltr"
+                        className="inline-flex items-center gap-1 rounded-md border border-[#facc15]/35 bg-[#facc15]/12 px-2 py-0.5 text-[11px] text-[#fef08a]"
+                      >
+                        <span>{syn}</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditSynonyms((prev) => prev.filter((x) => x !== syn))
+                          }
+                          aria-label={`${t.deleteAria} ${syn}`}
+                          className="text-[#fef08a]/75 hover:text-white cursor-pointer"
+                        >
+                          <X className="h-3 w-3" aria-hidden="true" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+                <div className="flex gap-1.5">
+                  <input
+                    id="edit-syn-input"
+                    type="text"
+                    dir="ltr"
+                    value={editSynInput}
+                    onChange={(e) => setEditSynInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        commitEditSyn();
+                      }
+                    }}
+                    placeholder={t.synonymsInputPlaceholder}
+                    className="flex-1 rounded-lg border border-white/20 bg-black/55 px-3 py-1.5 text-xs text-white placeholder:text-white/45 focus:border-[#facc15] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={commitEditSyn}
+                    className="rounded-lg border border-white/20 bg-white/[0.06] px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-white/[0.12] cursor-pointer"
+                  >
+                    {t.addTagBtn}
+                  </button>
+                </div>
+              </div>
+
+              {/* Edit Antonyms */}
+              <div>
+                <label
+                  htmlFor="edit-ant-input"
+                  className="mb-1 block text-white/80"
+                >
+                  {t.antonymsLabel}
+                </label>
+                {editAntonyms.length > 0 && (
+                  <div className="mb-1.5 flex flex-wrap gap-1.5">
+                    {editAntonyms.map((ant) => (
+                      <span
+                        key={ant}
+                        dir="ltr"
+                        className="inline-flex items-center gap-1 rounded-md border border-sky-400/35 bg-sky-400/12 px-2 py-0.5 text-[11px] text-sky-200"
+                      >
+                        <span>{ant}</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditAntonyms((prev) => prev.filter((x) => x !== ant))
+                          }
+                          aria-label={`${t.deleteAria} ${ant}`}
+                          className="text-sky-200/75 hover:text-white cursor-pointer"
+                        >
+                          <X className="h-3 w-3" aria-hidden="true" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+                <div className="flex gap-1.5">
+                  <input
+                    id="edit-ant-input"
+                    type="text"
+                    dir="ltr"
+                    value={editAntInput}
+                    onChange={(e) => setEditAntInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        commitEditAnt();
+                      }
+                    }}
+                    placeholder={t.antonymsInputPlaceholder}
+                    className="flex-1 rounded-lg border border-white/20 bg-black/55 px-3 py-1.5 text-xs text-white placeholder:text-white/45 focus:border-[#facc15] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={commitEditAnt}
+                    className="rounded-lg border border-white/20 bg-white/[0.06] px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-white/[0.12] cursor-pointer"
+                  >
+                    {t.addTagBtn}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="edit-notes"
+                  className="mb-1 block text-white/80"
+                >
+                  {t.notesLabel}
+                </label>
+                <textarea
+                  id="edit-notes"
+                  rows={2}
+                  dir="auto"
+                  value={editNotes}
+                  onChange={(e) => setEditNotes(e.target.value)}
+                  placeholder={t.notesPlaceholder}
+                  className="w-full resize-y rounded-xl border border-white/20 bg-black/55 px-3 py-2 text-xs text-white placeholder:text-white/45 focus:border-[#facc15] focus:outline-none"
+                />
+              </div>
+
+              {editError && (
+                <p role="alert" className="text-xs text-[#fca5a5]">
+                  {editError}
+                </p>
+              )}
+
+              <div className="flex gap-2.5 pt-2">
+                <button
+                  type="button"
+                  disabled={editSaving}
+                  onClick={() => void handleSaveEditModal()}
+                  className="min-h-[42px] flex-1 rounded-full bg-gradient-to-r from-[#fef08a] via-[#facc15] to-[#f59e0b] py-2 text-xs font-bold text-black hover:brightness-105 disabled:opacity-50 cursor-pointer"
+                >
+                  {editSaving ? '...' : t.save}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditingCard(null)}
+                  className="min-h-[42px] flex-1 rounded-full border border-white/20 bg-white/[0.05] py-2 text-xs font-medium text-white hover:bg-white/[0.1] cursor-pointer"
+                >
+                  {t.cancel}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

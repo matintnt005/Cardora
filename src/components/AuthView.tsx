@@ -369,7 +369,7 @@ export function AuthView({
   const textDropY = totalSag * 0.42;
 
   return (
-    <main className="relative min-h-screen overflow-hidden bg-black pt-24 pb-10 sm:pt-28 sm:pb-14">
+    <main className="relative min-h-screen overflow-hidden bg-black pt-[calc(6rem+env(safe-area-inset-top))] pb-[calc(2.5rem+env(safe-area-inset-bottom))] sm:pt-[calc(7rem+env(safe-area-inset-top))] sm:pb-[calc(3.5rem+env(safe-area-inset-bottom))]">
       {/* Celestial golden-yellow & deep starry-blue atmospheric glow */}
       <div
         aria-hidden="true"
@@ -507,8 +507,19 @@ export function AuthView({
               </div>
             )}
 
-            {/* 3D Flipping Auth Card */}
-            <div className="perspective-1400 relative mt-5 h-[242px]">
+            {/* 3D Flipping Auth Form (semantic <form> for Safari Keychain & browser autofill) */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!flipped) {
+                  handleToPassword();
+                } else if (!submitting) {
+                  void handleSubmit();
+                }
+              }}
+              noValidate
+              className="perspective-1400 relative mt-5 h-[242px]"
+            >
               <div
                 className={`preserve-3d relative h-full w-full transition-transform duration-500 ${
                   flipped ? 'rotate-y-180' : ''
@@ -524,28 +535,33 @@ export function AuthView({
                       : 'pointer-events-auto visible opacity-100 delay-[180ms]'
                   }`}
                 >
-                  <span className="absolute top-3.5 inset-inline-end-4 text-[11px] text-white/40">
+                  <label
+                    htmlFor="auth-username-input"
+                    className="absolute top-3.5 inset-inline-end-4 text-[11px] text-white/55"
+                  >
                     {t.usernameLabel}
-                  </span>
+                  </label>
 
                   {/* Weighted centered input + sagging elastic SVG line underneath */}
                   <div className="relative flex w-full max-w-[290px] flex-col items-center pt-1">
                     <input
+                      id="auth-username-input"
+                      name="username"
                       type="text"
                       dir="ltr"
                       autoComplete="username"
-                      disabled={flipped}
+                      autoCapitalize="off"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      readOnly={flipped}
                       tabIndex={flipped ? -1 : 0}
                       value={username}
                       onChange={(e) => handleUsernameChange(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') handleToPassword();
-                      }}
                       placeholder={t.usernameLabel}
                       style={{
                         transform: `translateY(${textDropY.toFixed(1)}px)`,
                       }}
-                      className="relative z-10 w-full bg-transparent text-center text-lg font-medium tracking-wide text-white placeholder:text-white/35 focus:outline-none transition-transform duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)]"
+                      className="relative z-10 w-full bg-transparent text-center text-lg font-medium tracking-wide text-white placeholder:text-white/40 focus:outline-none transition-transform duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)]"
                     />
 
                     <svg
@@ -598,10 +614,9 @@ export function AuthView({
                   </div>
 
                   <button
-                    type="button"
+                    type={flipped ? 'button' : 'submit'}
                     disabled={flipped}
                     tabIndex={flipped ? -1 : 0}
-                    onClick={handleToPassword}
                     className="mt-2 inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-[#fef08a] via-[#facc15] to-[#f59e0b] px-6 py-2.5 text-sm font-bold text-black hover:brightness-105 active:scale-[0.98] transition-all cursor-pointer"
                   >
                     <span>{t.continueBtn}</span>
@@ -623,9 +638,12 @@ export function AuthView({
                       : 'pointer-events-none invisible opacity-0 delay-[180ms]'
                   }`}
                 >
-                  <span className="absolute top-3.5 inset-inline-end-4 text-[11px] text-white/45">
+                  <label
+                    htmlFor="auth-password-input"
+                    className="absolute top-3.5 inset-inline-end-4 text-[11px] text-white/55"
+                  >
                     {t.passwordLabel}
-                  </span>
+                  </label>
 
                   <div
                     ref={passwordFieldWrapRef}
@@ -679,10 +697,12 @@ export function AuthView({
 
                       {/* Real interactive input stacked directly over visual chars */}
                       <input
+                        id="auth-password-input"
+                        name="password"
                         ref={passwordRef}
                         type="text"
                         dir="ltr"
-                        disabled={!flipped}
+                        readOnly={!flipped}
                         tabIndex={flipped ? 0 : -1}
                         spellCheck={false}
                         autoCapitalize="off"
@@ -701,9 +721,6 @@ export function AuthView({
                           }
                         }}
                         onChange={(e) => handlePasswordChange(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') handleSubmit();
-                        }}
                         className="absolute inset-0 w-full bg-transparent font-mono-nums text-[15px] tracking-[0.14em] text-transparent caret-[#fde047] selection:bg-[#38bdf8]/30 focus:outline-none"
                       />
                     </div>
@@ -751,10 +768,9 @@ export function AuthView({
                   </div>
 
                   <button
-                    type="button"
+                    type={flipped ? 'submit' : 'button'}
                     disabled={!flipped || submitting}
                     tabIndex={flipped ? 0 : -1}
-                    onClick={handleSubmit}
                     className="mt-4 inline-flex items-center justify-center rounded-full bg-gradient-to-r from-[#fef08a] via-[#facc15] to-[#f59e0b] px-6 py-2.5 text-sm font-bold text-black hover:brightness-105 disabled:opacity-50 active:scale-[0.98] transition-all cursor-pointer"
                   >
                     {submitting
@@ -778,7 +794,7 @@ export function AuthView({
                       setPasswordFocused(false);
                       setError(null);
                     }}
-                    className="mt-3 text-xs text-white/55 underline underline-offset-4 hover:text-white cursor-pointer"
+                    className="mt-3 text-xs text-white/60 underline underline-offset-4 hover:text-white cursor-pointer"
                   >
                     {t.editUsername}
                   </button>
@@ -793,7 +809,7 @@ export function AuthView({
                   </div>
                 </div>
               )}
-            </div>
+            </form>
 
             <p className="mt-5 text-center text-[11px] font-medium tracking-[0.14em] text-white/55">
               LearN MorE

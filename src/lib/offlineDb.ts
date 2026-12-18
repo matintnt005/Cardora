@@ -7,11 +7,58 @@ const STORE_WORKSPACES = 'workspaces';
 const STORE_META = 'meta';
 const STORE_SYNC_QUEUE = 'syncQueue';
 
+export type CardMutableFields = Partial<
+  Pick<
+    VocabCard,
+    | 'word'
+    | 'meaning'
+    | 'category'
+    | 'reviewCount'
+    | 'mastered'
+    | 'nextReviewAt'
+    | 'lastReviewedAt'
+    | 'intervalDays'
+    | 'lapseCount'
+    | 'example'
+    | 'phonetic'
+    | 'partOfSpeech'
+    | 'synonyms'
+    | 'antonyms'
+    | 'notes'
+    | 'updatedAt'
+  >
+>;
+
+export type QueuedAddCardItem = {
+  tempId: string;
+  word: string;
+  meaning: string;
+  category: string | null;
+} & Partial<
+  Pick<
+    VocabCard,
+    | 'reviewCount'
+    | 'mastered'
+    | 'nextReviewAt'
+    | 'lastReviewedAt'
+    | 'intervalDays'
+    | 'lapseCount'
+    | 'example'
+    | 'phonetic'
+    | 'partOfSpeech'
+    | 'synonyms'
+    | 'antonyms'
+    | 'notes'
+    | 'updatedAt'
+  >
+>;
+
 export type SyncOperation =
   | {
       id: string;
       uid: string;
       createdAt: number;
+      retryCount?: number;
       type: 'UPDATE_GENDER';
       payload: { gender: Gender };
     }
@@ -19,6 +66,7 @@ export type SyncOperation =
       id: string;
       uid: string;
       createdAt: number;
+      retryCount?: number;
       type: 'ADD_CATEGORIES';
       payload: { names: string[] };
     }
@@ -26,6 +74,7 @@ export type SyncOperation =
       id: string;
       uid: string;
       createdAt: number;
+      retryCount?: number;
       type: 'REMOVE_CATEGORY';
       payload: { name: string };
     }
@@ -33,44 +82,36 @@ export type SyncOperation =
       id: string;
       uid: string;
       createdAt: number;
+      retryCount?: number;
       type: 'ADD_CARD';
-      payload: {
-        tempId: string;
-        word: string;
-        meaning: string;
-        category: string | null;
-      };
+      payload: QueuedAddCardItem;
     }
   | {
       id: string;
       uid: string;
       createdAt: number;
+      retryCount?: number;
       type: 'BULK_ADD_CARDS';
       payload: {
-        items: Array<{
-          tempId: string;
-          word: string;
-          meaning: string;
-          category: string | null;
-        }>;
+        items: QueuedAddCardItem[];
       };
     }
   | {
       id: string;
       uid: string;
       createdAt: number;
+      retryCount?: number;
       type: 'UPDATE_CARD';
       payload: {
         cardId: string;
-        patch: Partial<
-          Pick<VocabCard, 'word' | 'meaning' | 'category' | 'reviewCount' | 'mastered'>
-        >;
+        patch: CardMutableFields;
       };
     }
   | {
       id: string;
       uid: string;
       createdAt: number;
+      retryCount?: number;
       type: 'DELETE_CARD';
       payload: { cardId: string };
     };
@@ -82,23 +123,13 @@ export type NewSyncOperation =
   | {
       uid: string;
       type: 'ADD_CARD';
-      payload: {
-        tempId: string;
-        word: string;
-        meaning: string;
-        category: string | null;
-      };
+      payload: QueuedAddCardItem;
     }
   | {
       uid: string;
       type: 'BULK_ADD_CARDS';
       payload: {
-        items: Array<{
-          tempId: string;
-          word: string;
-          meaning: string;
-          category: string | null;
-        }>;
+        items: QueuedAddCardItem[];
       };
     }
   | {
@@ -106,9 +137,7 @@ export type NewSyncOperation =
       type: 'UPDATE_CARD';
       payload: {
         cardId: string;
-        patch: Partial<
-          Pick<VocabCard, 'word' | 'meaning' | 'category' | 'reviewCount' | 'mastered'>
-        >;
+        patch: CardMutableFields;
       };
     }
   | { uid: string; type: 'DELETE_CARD'; payload: { cardId: string } };
@@ -146,8 +175,12 @@ function openOfflineDb(): Promise<IDBDatabase | null> {
       };
 
       req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(null);
+      req.onerror = () => {
+        dbPromise = null;
+        resolve(null);
+      };
     } catch {
+      dbPromise = null;
       resolve(null);
     }
   });
@@ -225,6 +258,7 @@ export async function enqueueSyncOperation(op: NewSyncOperation): Promise<SyncOp
         ? crypto.randomUUID()
         : `sync_${Date.now()}_${++queueSeq}`,
     createdAt: Date.now() * 1000 + (++queueSeq % 1000),
+    retryCount: 0,
   } as SyncOperation;
 
   if (!db) return fullOp;
@@ -257,6 +291,22 @@ export async function removeSyncOperation(id: string): Promise<void> {
   const tx = db.transaction(STORE_SYNC_QUEUE, 'readwrite');
   tx.objectStore(STORE_SYNC_QUEUE).delete(id);
   await waitTx(tx);
+}
+
+export async function incrementSyncOperationRetry(id: string): Promise<number> {
+  const db = await openOfflineDb();
+  if (!db) return 0;
+  const tx = db.transaction(STORE_SYNC_QUEUE, 'readwrite');
+  const store = tx.objectStore(STORE_SYNC_QUEUE);
+  const existing = (await runIdbRequest(store.get(id))) as SyncOperation | undefined;
+  if (!existing) {
+    await waitTx(tx);
+    return 0;
+  }
+  const nextRetry = (existing.retryCount || 0) + 1;
+  store.put({ ...existing, retryCount: nextRetry });
+  await waitTx(tx);
+  return nextRetry;
 }
 
 export async function rewriteTempCardIdInQueue(

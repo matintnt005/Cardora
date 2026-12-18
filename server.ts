@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { Pool, type PoolConfig } from 'pg';
@@ -15,7 +16,40 @@ interface StoredCard {
   reviewCount: number;
   mastered: boolean;
   createdAt: number;
+  nextReviewAt: number | null;
+  lastReviewedAt: number | null;
+  intervalDays: number;
+  lapseCount: number;
+  example: string | null;
+  phonetic: string | null;
+  partOfSpeech: string | null;
+  synonyms: string[];
+  antonyms: string[];
+  notes: string | null;
+  updatedAt: number;
 }
+
+type CardPatch = Partial<
+  Pick<
+    StoredCard,
+    | 'word'
+    | 'meaning'
+    | 'category'
+    | 'reviewCount'
+    | 'mastered'
+    | 'nextReviewAt'
+    | 'lastReviewedAt'
+    | 'intervalDays'
+    | 'lapseCount'
+    | 'example'
+    | 'phonetic'
+    | 'partOfSpeech'
+    | 'synonyms'
+    | 'antonyms'
+    | 'notes'
+    | 'updatedAt'
+  >
+>;
 
 interface StoredUser {
   uid: string;
@@ -90,7 +124,7 @@ interface StorageBackend {
   updateCard(
     uid: string,
     cardId: string,
-    patch: Partial<Pick<StoredCard, 'word' | 'meaning' | 'category' | 'reviewCount' | 'mastered'>>
+    patch: CardPatch
   ): Promise<{ card: StoredCard; cards: StoredCard[] } | null>;
   deleteCard(uid: string, cardId: string): Promise<StoredCard[] | null>;
 }
@@ -114,7 +148,95 @@ function createPgPool(connectionString: string, useSsl: boolean): Pool {
   return new Pool(config);
 }
 
-function mapCardRow(row: {
+function parseStringArray(val: unknown, maxItems = 24, maxLen = 80): string[] {
+  let rawList: unknown[] = [];
+  if (Array.isArray(val)) {
+    rawList = val;
+  } else if (typeof val === 'string') {
+    const trimmed = val.trim();
+    if (trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) rawList = parsed;
+      } catch {
+        rawList = [];
+      }
+    }
+  }
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of rawList) {
+    if (typeof item !== 'string') continue;
+    const clean = item.trim().slice(0, maxLen);
+    if (!clean) continue;
+    const lower = clean.toLowerCase();
+    if (seen.has(lower)) continue;
+    seen.add(lower);
+    out.push(clean);
+    if (out.length >= maxItems) break;
+  }
+  return out;
+}
+
+function parseOptionalNullableTimestamp(val: unknown): number | null | undefined {
+  if (val === undefined) return undefined;
+  if (val === null) return null;
+  if (typeof val === 'number' && Number.isFinite(val) && val >= 0) {
+    return Math.min(8640000000000000, Math.floor(val));
+  }
+  return undefined;
+}
+
+function parseOptionalStringField(val: unknown, maxLen: number): string | null | undefined {
+  if (val === undefined) return undefined;
+  if (val === null) return null;
+  if (typeof val === 'string') {
+    const trimmed = val.trim().slice(0, maxLen);
+    return trimmed ? trimmed : null;
+  }
+  return undefined;
+}
+
+function normalizeCardDefaults(card: Partial<StoredCard> & Pick<StoredCard, 'id' | 'word' | 'meaning'>): StoredCard {
+  return {
+    id: card.id,
+    word: card.word,
+    meaning: card.meaning,
+    category: card.category ?? null,
+    reviewCount: typeof card.reviewCount === 'number' && Number.isFinite(card.reviewCount) ? card.reviewCount : 0,
+    mastered: Boolean(card.mastered),
+    createdAt: typeof card.createdAt === 'number' && Number.isFinite(card.createdAt) ? card.createdAt : Date.now(),
+    nextReviewAt:
+      card.nextReviewAt != null && Number.isFinite(Number(card.nextReviewAt))
+        ? Number(card.nextReviewAt)
+        : null,
+    lastReviewedAt:
+      card.lastReviewedAt != null && Number.isFinite(Number(card.lastReviewedAt))
+        ? Number(card.lastReviewedAt)
+        : null,
+    intervalDays:
+      typeof card.intervalDays === 'number' && Number.isFinite(card.intervalDays)
+        ? Math.max(0, Math.floor(card.intervalDays))
+        : 0,
+    lapseCount:
+      typeof card.lapseCount === 'number' && Number.isFinite(card.lapseCount)
+        ? Math.max(0, Math.floor(card.lapseCount))
+        : 0,
+    example: typeof card.example === 'string' && card.example ? card.example : null,
+    phonetic: typeof card.phonetic === 'string' && card.phonetic ? card.phonetic : null,
+    partOfSpeech:
+      typeof card.partOfSpeech === 'string' && card.partOfSpeech ? card.partOfSpeech : null,
+    synonyms: parseStringArray(card.synonyms, 24),
+    antonyms: parseStringArray(card.antonyms, 16),
+    notes: typeof card.notes === 'string' && card.notes ? card.notes : null,
+    updatedAt:
+      typeof card.updatedAt === 'number' && Number.isFinite(card.updatedAt)
+        ? Math.max(0, Math.floor(card.updatedAt))
+        : 0,
+  };
+}
+
+interface CardDbRow {
   id: string;
   word: string;
   meaning: string;
@@ -122,7 +244,20 @@ function mapCardRow(row: {
   review_count: number;
   mastered: boolean;
   created_at: string | number;
-}): StoredCard {
+  next_review_at?: string | number | null;
+  last_reviewed_at?: string | number | null;
+  interval_days?: number | null;
+  lapse_count?: number | null;
+  example?: string | null;
+  phonetic?: string | null;
+  part_of_speech?: string | null;
+  synonyms?: unknown;
+  antonyms?: unknown;
+  notes?: string | null;
+  updated_at?: string | number | null;
+}
+
+function mapCardRow(row: CardDbRow): StoredCard {
   return {
     id: row.id,
     word: row.word,
@@ -131,15 +266,31 @@ function mapCardRow(row: {
     reviewCount: Number(row.review_count || 0),
     mastered: Boolean(row.mastered),
     createdAt: Number(row.created_at || Date.now()),
+    nextReviewAt: row.next_review_at != null ? Number(row.next_review_at) : null,
+    lastReviewedAt: row.last_reviewed_at != null ? Number(row.last_reviewed_at) : null,
+    intervalDays: row.interval_days != null ? Number(row.interval_days) : 0,
+    lapseCount: row.lapse_count != null ? Number(row.lapse_count) : 0,
+    example: typeof row.example === 'string' && row.example ? row.example : null,
+    phonetic: typeof row.phonetic === 'string' && row.phonetic ? row.phonetic : null,
+    partOfSpeech:
+      typeof row.part_of_speech === 'string' && row.part_of_speech ? row.part_of_speech : null,
+    synonyms: parseStringArray(row.synonyms, 24),
+    antonyms: parseStringArray(row.antonyms, 16),
+    notes: typeof row.notes === 'string' && row.notes ? row.notes : null,
+    updatedAt: row.updated_at != null ? Number(row.updated_at) : 0,
   };
 }
+
+const CARD_SELECT_COLUMNS = `id, word, meaning, category, review_count, mastered, created_at,
+  next_review_at, last_reviewed_at, interval_days, lapse_count,
+  example, phonetic, part_of_speech, synonyms, antonyms, notes, updated_at`;
 
 function createPostgresStorage(connectionString: string): StorageBackend {
   let pool = createPgPool(connectionString, shouldPreferSsl(connectionString));
 
   async function fetchCardsForUser(uid: string): Promise<StoredCard[]> {
     const res = await pool.query(
-      `SELECT id, word, meaning, category, review_count, mastered, created_at
+      `SELECT ${CARD_SELECT_COLUMNS}
        FROM cards
        WHERE user_uid = $1
        ORDER BY created_at ASC`,
@@ -218,7 +369,20 @@ function createPostgresStorage(connectionString: string): StorageBackend {
           created_at BIGINT NOT NULL
         );
 
+        ALTER TABLE cards ADD COLUMN IF NOT EXISTS next_review_at BIGINT DEFAULT NULL;
+        ALTER TABLE cards ADD COLUMN IF NOT EXISTS last_reviewed_at BIGINT DEFAULT NULL;
+        ALTER TABLE cards ADD COLUMN IF NOT EXISTS interval_days INTEGER DEFAULT 0;
+        ALTER TABLE cards ADD COLUMN IF NOT EXISTS lapse_count INTEGER DEFAULT 0;
+        ALTER TABLE cards ADD COLUMN IF NOT EXISTS example TEXT DEFAULT NULL;
+        ALTER TABLE cards ADD COLUMN IF NOT EXISTS phonetic TEXT DEFAULT NULL;
+        ALTER TABLE cards ADD COLUMN IF NOT EXISTS part_of_speech TEXT DEFAULT NULL;
+        ALTER TABLE cards ADD COLUMN IF NOT EXISTS synonyms JSONB DEFAULT '[]'::jsonb;
+        ALTER TABLE cards ADD COLUMN IF NOT EXISTS antonyms JSONB DEFAULT '[]'::jsonb;
+        ALTER TABLE cards ADD COLUMN IF NOT EXISTS notes TEXT DEFAULT NULL;
+        ALTER TABLE cards ADD COLUMN IF NOT EXISTS updated_at BIGINT DEFAULT 0;
+
         CREATE INDEX IF NOT EXISTS idx_cards_user_created ON cards(user_uid, created_at ASC);
+        CREATE INDEX IF NOT EXISTS idx_cards_user_next_review ON cards(user_uid, next_review_at);
 
         CREATE TABLE IF NOT EXISTS sessions (
           session_id TEXT PRIMARY KEY,
@@ -378,8 +542,12 @@ function createPostgresStorage(connectionString: string): StorageBackend {
 
     async addCard(uid: string, card: StoredCard): Promise<StoredCard[]> {
       await pool.query(
-        `INSERT INTO cards (id, user_uid, word, meaning, category, review_count, mastered, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        `INSERT INTO cards (
+           id, user_uid, word, meaning, category, review_count, mastered, created_at,
+           next_review_at, last_reviewed_at, interval_days, lapse_count,
+           example, phonetic, part_of_speech, synonyms, antonyms, notes, updated_at
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::jsonb, $17::jsonb, $18, $19)`,
         [
           card.id,
           uid,
@@ -389,6 +557,17 @@ function createPostgresStorage(connectionString: string): StorageBackend {
           card.reviewCount,
           card.mastered,
           card.createdAt,
+          card.nextReviewAt,
+          card.lastReviewedAt,
+          card.intervalDays,
+          card.lapseCount,
+          card.example,
+          card.phonetic,
+          card.partOfSpeech,
+          JSON.stringify(card.synonyms),
+          JSON.stringify(card.antonyms),
+          card.notes,
+          card.updatedAt,
         ]
       );
       return fetchCardsForUser(uid);
@@ -400,8 +579,12 @@ function createPostgresStorage(connectionString: string): StorageBackend {
         await client.query('BEGIN');
         for (const card of cards) {
           await client.query(
-            `INSERT INTO cards (id, user_uid, word, meaning, category, review_count, mastered, created_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+            `INSERT INTO cards (
+               id, user_uid, word, meaning, category, review_count, mastered, created_at,
+               next_review_at, last_reviewed_at, interval_days, lapse_count,
+               example, phonetic, part_of_speech, synonyms, antonyms, notes, updated_at
+             )
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::jsonb, $17::jsonb, $18, $19)`,
             [
               card.id,
               uid,
@@ -411,6 +594,17 @@ function createPostgresStorage(connectionString: string): StorageBackend {
               card.reviewCount,
               card.mastered,
               card.createdAt,
+              card.nextReviewAt,
+              card.lastReviewedAt,
+              card.intervalDays,
+              card.lapseCount,
+              card.example,
+              card.phonetic,
+              card.partOfSpeech,
+              JSON.stringify(card.synonyms),
+              JSON.stringify(card.antonyms),
+              card.notes,
+              card.updatedAt,
             ]
           );
         }
@@ -427,10 +621,10 @@ function createPostgresStorage(connectionString: string): StorageBackend {
     async updateCard(
       uid: string,
       cardId: string,
-      patch: Partial<Pick<StoredCard, 'word' | 'meaning' | 'category' | 'reviewCount' | 'mastered'>>
+      patch: CardPatch
     ): Promise<{ card: StoredCard; cards: StoredCard[] } | null> {
       const existingRes = await pool.query(
-        `SELECT id, word, meaning, category, review_count, mastered, created_at
+        `SELECT ${CARD_SELECT_COLUMNS}
          FROM cards
          WHERE id = $1 AND user_uid = $2
          LIMIT 1`,
@@ -439,6 +633,16 @@ function createPostgresStorage(connectionString: string): StorageBackend {
       if (existingRes.rows.length === 0) return null;
 
       const current = mapCardRow(existingRes.rows[0]);
+      if (
+        typeof patch.updatedAt === 'number' &&
+        patch.updatedAt > 0 &&
+        current.updatedAt > 0 &&
+        patch.updatedAt < current.updatedAt
+      ) {
+        const cards = await fetchCardsForUser(uid);
+        return { card: current, cards };
+      }
+
       const next: StoredCard = {
         ...current,
         word: patch.word !== undefined ? patch.word : current.word,
@@ -447,18 +651,65 @@ function createPostgresStorage(connectionString: string): StorageBackend {
         reviewCount:
           patch.reviewCount !== undefined ? patch.reviewCount : current.reviewCount,
         mastered: patch.mastered !== undefined ? patch.mastered : current.mastered,
+        nextReviewAt:
+          patch.nextReviewAt !== undefined ? patch.nextReviewAt : current.nextReviewAt,
+        lastReviewedAt:
+          patch.lastReviewedAt !== undefined
+            ? patch.lastReviewedAt
+            : current.lastReviewedAt,
+        intervalDays:
+          patch.intervalDays !== undefined ? patch.intervalDays : current.intervalDays,
+        lapseCount:
+          patch.lapseCount !== undefined ? patch.lapseCount : current.lapseCount,
+        example: patch.example !== undefined ? patch.example : current.example,
+        phonetic: patch.phonetic !== undefined ? patch.phonetic : current.phonetic,
+        partOfSpeech:
+          patch.partOfSpeech !== undefined ? patch.partOfSpeech : current.partOfSpeech,
+        synonyms: patch.synonyms !== undefined ? patch.synonyms : current.synonyms,
+        antonyms: patch.antonyms !== undefined ? patch.antonyms : current.antonyms,
+        notes: patch.notes !== undefined ? patch.notes : current.notes,
+        updatedAt:
+          typeof patch.updatedAt === 'number' && patch.updatedAt > 0
+            ? patch.updatedAt
+            : Date.now(),
       };
 
       await pool.query(
         `UPDATE cards
-         SET word = $1, meaning = $2, category = $3, review_count = $4, mastered = $5
-         WHERE id = $6 AND user_uid = $7`,
+         SET word = $1,
+             meaning = $2,
+             category = $3,
+             review_count = $4,
+             mastered = $5,
+             next_review_at = $6,
+             last_reviewed_at = $7,
+             interval_days = $8,
+             lapse_count = $9,
+             example = $10,
+             phonetic = $11,
+             part_of_speech = $12,
+             synonyms = $13::jsonb,
+             antonyms = $14::jsonb,
+             notes = $15,
+             updated_at = $16
+         WHERE id = $17 AND user_uid = $18`,
         [
           next.word,
           next.meaning,
           next.category,
           next.reviewCount,
           next.mastered,
+          next.nextReviewAt,
+          next.lastReviewedAt,
+          next.intervalDays,
+          next.lapseCount,
+          next.example,
+          next.phonetic,
+          next.partOfSpeech,
+          JSON.stringify(next.synonyms),
+          JSON.stringify(next.antonyms),
+          next.notes,
+          next.updatedAt,
           cardId,
           uid,
         ]
@@ -521,13 +772,18 @@ function createLocalJsonStorage(): StorageBackend {
     },
 
     async findUserByUsernameLower(usernameLower: string): Promise<StoredUser | null> {
-      return (
-        Object.values(store.users).find((u) => u.usernameLower === usernameLower) || null
-      );
+      const user =
+        Object.values(store.users).find((u) => u.usernameLower === usernameLower) || null;
+      if (!user) return null;
+      user.cards = (user.cards || []).map((c) => normalizeCardDefaults(c));
+      return user;
     },
 
     async findUserByUid(uid: string): Promise<StoredUser | null> {
-      return store.users[uid] || null;
+      const user = store.users[uid] || null;
+      if (!user) return null;
+      user.cards = (user.cards || []).map((c) => normalizeCardDefaults(c));
+      return user;
     },
 
     async createUser(user: Omit<StoredUser, 'cards'>): Promise<StoredUser> {
@@ -596,7 +852,7 @@ function createLocalJsonStorage(): StorageBackend {
     async addCard(uid: string, card: StoredCard): Promise<StoredCard[]> {
       const user = store.users[uid];
       if (!user) return [];
-      user.cards.push(card);
+      user.cards.push(normalizeCardDefaults(card));
       saveStore();
       return user.cards;
     },
@@ -604,7 +860,7 @@ function createLocalJsonStorage(): StorageBackend {
     async bulkAddCards(uid: string, cards: StoredCard[]): Promise<StoredCard[]> {
       const user = store.users[uid];
       if (!user) return [];
-      user.cards.push(...cards);
+      user.cards.push(...cards.map((c) => normalizeCardDefaults(c)));
       saveStore();
       return user.cards;
     },
@@ -612,17 +868,42 @@ function createLocalJsonStorage(): StorageBackend {
     async updateCard(
       uid: string,
       cardId: string,
-      patch: Partial<Pick<StoredCard, 'word' | 'meaning' | 'category' | 'reviewCount' | 'mastered'>>
+      patch: CardPatch
     ): Promise<{ card: StoredCard; cards: StoredCard[] } | null> {
       const user = store.users[uid];
       if (!user) return null;
-      const card = user.cards.find((c) => c.id === cardId);
-      if (!card) return null;
+      const idx = user.cards.findIndex((c) => c.id === cardId);
+      if (idx === -1) return null;
+      const card = normalizeCardDefaults(user.cards[idx]);
+      if (
+        typeof patch.updatedAt === 'number' &&
+        patch.updatedAt > 0 &&
+        card.updatedAt > 0 &&
+        patch.updatedAt < card.updatedAt
+      ) {
+        user.cards[idx] = card;
+        return { card, cards: user.cards };
+      }
       if (patch.word !== undefined) card.word = patch.word;
       if (patch.meaning !== undefined) card.meaning = patch.meaning;
       if (patch.category !== undefined) card.category = patch.category;
       if (patch.reviewCount !== undefined) card.reviewCount = patch.reviewCount;
       if (patch.mastered !== undefined) card.mastered = patch.mastered;
+      if (patch.nextReviewAt !== undefined) card.nextReviewAt = patch.nextReviewAt;
+      if (patch.lastReviewedAt !== undefined) card.lastReviewedAt = patch.lastReviewedAt;
+      if (patch.intervalDays !== undefined) card.intervalDays = patch.intervalDays;
+      if (patch.lapseCount !== undefined) card.lapseCount = patch.lapseCount;
+      if (patch.example !== undefined) card.example = patch.example;
+      if (patch.phonetic !== undefined) card.phonetic = patch.phonetic;
+      if (patch.partOfSpeech !== undefined) card.partOfSpeech = patch.partOfSpeech;
+      if (patch.synonyms !== undefined) card.synonyms = patch.synonyms;
+      if (patch.antonyms !== undefined) card.antonyms = patch.antonyms;
+      if (patch.notes !== undefined) card.notes = patch.notes;
+      card.updatedAt =
+        typeof patch.updatedAt === 'number' && patch.updatedAt > 0
+          ? patch.updatedAt
+          : Date.now();
+      user.cards[idx] = card;
       saveStore();
       return { card, cards: user.cards };
     },
@@ -1002,17 +1283,58 @@ async function startServer(): Promise<void> {
     }
   );
 
+  function extractOptionalCardMetadata(raw: Record<string, unknown>, defaultUpdatedAt = 0) {
+    const nextReviewAt = parseOptionalNullableTimestamp(raw.nextReviewAt);
+    const lastReviewedAt = parseOptionalNullableTimestamp(raw.lastReviewedAt);
+    const intervalDays =
+      typeof raw.intervalDays === 'number' && Number.isFinite(raw.intervalDays)
+        ? Math.max(0, Math.min(36500, Math.floor(raw.intervalDays)))
+        : undefined;
+    const lapseCount =
+      typeof raw.lapseCount === 'number' && Number.isFinite(raw.lapseCount)
+        ? Math.max(0, Math.min(10000, Math.floor(raw.lapseCount)))
+        : undefined;
+    const example = parseOptionalStringField(raw.example, 500);
+    const phonetic = parseOptionalStringField(raw.phonetic, 120);
+    const partOfSpeech = parseOptionalStringField(raw.partOfSpeech, 60);
+    const synonyms = raw.synonyms !== undefined ? parseStringArray(raw.synonyms, 24) : undefined;
+    const antonyms = raw.antonyms !== undefined ? parseStringArray(raw.antonyms, 16) : undefined;
+    const notes = parseOptionalStringField(raw.notes, 1000);
+    const updatedAt =
+      typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt) && raw.updatedAt >= 0
+        ? Math.min(8640000000000000, Math.floor(raw.updatedAt))
+        : defaultUpdatedAt;
+
+    return {
+      nextReviewAt,
+      lastReviewedAt,
+      intervalDays,
+      lapseCount,
+      example,
+      phonetic,
+      partOfSpeech,
+      synonyms,
+      antonyms,
+      notes,
+      updatedAt,
+    };
+  }
+
   app.post(
     '/api/cards',
     requireCsrfHeader,
     requireAuth,
     async (req: AuthedRequest, res: Response, next: NextFunction) => {
       try {
-        const word = typeof req.body?.word === 'string' ? req.body.word.trim() : '';
-        const meaning = typeof req.body?.meaning === 'string' ? req.body.meaning.trim() : '';
+        const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<
+          string,
+          unknown
+        >;
+        const word = typeof body.word === 'string' ? body.word.trim() : '';
+        const meaning = typeof body.meaning === 'string' ? body.meaning.trim() : '';
         const rawCategory =
-          typeof req.body?.category === 'string' && req.body.category.trim()
-            ? req.body.category.trim().slice(0, 60)
+          typeof body.category === 'string' && body.category.trim()
+            ? body.category.trim().slice(0, 60)
             : null;
 
         if (!word || !meaning || word.length > 140 || meaning.length > 300) {
@@ -1020,14 +1342,33 @@ async function startServer(): Promise<void> {
           return;
         }
 
+        const now = Date.now();
+        const meta = extractOptionalCardMetadata(body, now);
+        const reviewCount =
+          typeof body.reviewCount === 'number' && Number.isFinite(body.reviewCount)
+            ? Math.max(0, Math.min(1000, Math.floor(body.reviewCount)))
+            : 0;
+        const mastered = typeof body.mastered === 'boolean' ? body.mastered : false;
+
         const card: StoredCard = {
           id: crypto.randomUUID(),
           word,
           meaning,
           category: rawCategory,
-          reviewCount: 0,
-          mastered: false,
-          createdAt: Date.now(),
+          reviewCount,
+          mastered,
+          createdAt: now,
+          nextReviewAt: meta.nextReviewAt ?? null,
+          lastReviewedAt: meta.lastReviewedAt ?? null,
+          intervalDays: meta.intervalDays ?? 0,
+          lapseCount: meta.lapseCount ?? 0,
+          example: meta.example ?? null,
+          phonetic: meta.phonetic ?? null,
+          partOfSpeech: meta.partOfSpeech ?? null,
+          synonyms: meta.synonyms ?? [],
+          antonyms: meta.antonyms ?? [],
+          notes: meta.notes ?? null,
+          updatedAt: meta.updatedAt || now,
         };
         const cards = await db.addCard(req.authUid!, card);
         res.status(201).json({ card, cards });
@@ -1053,7 +1394,7 @@ async function startServer(): Promise<void> {
         const added: StoredCard[] = [];
         items.forEach((raw: unknown, idx: number) => {
           if (!raw || typeof raw !== 'object') return;
-          const r = raw as { word?: unknown; meaning?: unknown; category?: unknown };
+          const r = raw as Record<string, unknown>;
           const word = typeof r.word === 'string' ? r.word.trim() : '';
           const meaning = typeof r.meaning === 'string' ? r.meaning.trim() : '';
           const category =
@@ -1062,14 +1403,32 @@ async function startServer(): Promise<void> {
               : null;
           if (!word || !meaning || word.length > 140 || meaning.length > 300) return;
 
+          const meta = extractOptionalCardMetadata(r, now + idx);
+          const reviewCount =
+            typeof r.reviewCount === 'number' && Number.isFinite(r.reviewCount)
+              ? Math.max(0, Math.min(1000, Math.floor(r.reviewCount)))
+              : 0;
+          const mastered = typeof r.mastered === 'boolean' ? r.mastered : false;
+
           added.push({
             id: crypto.randomUUID(),
             word,
             meaning,
             category,
-            reviewCount: 0,
-            mastered: false,
+            reviewCount,
+            mastered,
             createdAt: now + idx,
+            nextReviewAt: meta.nextReviewAt ?? null,
+            lastReviewedAt: meta.lastReviewedAt ?? null,
+            intervalDays: meta.intervalDays ?? 0,
+            lapseCount: meta.lapseCount ?? 0,
+            example: meta.example ?? null,
+            phonetic: meta.phonetic ?? null,
+            partOfSpeech: meta.partOfSpeech ?? null,
+            synonyms: meta.synonyms ?? [],
+            antonyms: meta.antonyms ?? [],
+            notes: meta.notes ?? null,
+            updatedAt: meta.updatedAt || now + idx,
           });
         });
 
@@ -1085,56 +1444,71 @@ async function startServer(): Promise<void> {
     }
   );
 
-  app.patch(
-    '/api/cards/:cardId',
-    requireCsrfHeader,
-    requireAuth,
-    async (req: AuthedRequest, res: Response, next: NextFunction) => {
-      try {
-        const patch: Partial<
-          Pick<StoredCard, 'word' | 'meaning' | 'category' | 'reviewCount' | 'mastered'>
-        > = {};
+  const handleUpdateCard = async (req: AuthedRequest, res: Response, next: NextFunction) => {
+    try {
+      const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<
+        string,
+        unknown
+      >;
+      const patch: CardPatch = {};
 
-        if (typeof req.body?.word === 'string') {
-          const w = req.body.word.trim();
-          if (!w || w.length > 140) {
-            res.status(400).json({ error: 'Invalid word.' });
-            return;
-          }
-          patch.word = w;
-        }
-        if (typeof req.body?.meaning === 'string') {
-          const m = req.body.meaning.trim();
-          if (!m || m.length > 300) {
-            res.status(400).json({ error: 'Invalid meaning.' });
-            return;
-          }
-          patch.meaning = m;
-        }
-        if (req.body?.category !== undefined) {
-          patch.category =
-            typeof req.body.category === 'string' && req.body.category.trim()
-              ? req.body.category.trim().slice(0, 60)
-              : null;
-        }
-        if (typeof req.body?.reviewCount === 'number' && Number.isFinite(req.body.reviewCount)) {
-          patch.reviewCount = Math.max(0, Math.min(1000, Math.floor(req.body.reviewCount)));
-        }
-        if (typeof req.body?.mastered === 'boolean') {
-          patch.mastered = req.body.mastered;
-        }
-
-        const result = await db.updateCard(req.authUid!, String(req.params.cardId), patch);
-        if (!result) {
-          res.status(404).json({ error: 'Card not found.' });
+      if (typeof body.word === 'string') {
+        const w = body.word.trim();
+        if (!w || w.length > 140) {
+          res.status(400).json({ error: 'Invalid word.' });
           return;
         }
-        res.json(result);
-      } catch (err) {
-        next(err);
+        patch.word = w;
       }
+      if (typeof body.meaning === 'string') {
+        const m = body.meaning.trim();
+        if (!m || m.length > 300) {
+          res.status(400).json({ error: 'Invalid meaning.' });
+          return;
+        }
+        patch.meaning = m;
+      }
+      if (body.category !== undefined) {
+        patch.category =
+          typeof body.category === 'string' && body.category.trim()
+            ? body.category.trim().slice(0, 60)
+            : null;
+      }
+      if (typeof body.reviewCount === 'number' && Number.isFinite(body.reviewCount)) {
+        patch.reviewCount = Math.max(0, Math.min(1000, Math.floor(body.reviewCount)));
+      }
+      if (typeof body.mastered === 'boolean') {
+        patch.mastered = body.mastered;
+      }
+
+      const meta = extractOptionalCardMetadata(body, 0);
+      if (meta.nextReviewAt !== undefined) patch.nextReviewAt = meta.nextReviewAt;
+      if (meta.lastReviewedAt !== undefined) patch.lastReviewedAt = meta.lastReviewedAt;
+      if (meta.intervalDays !== undefined) patch.intervalDays = meta.intervalDays;
+      if (meta.lapseCount !== undefined) patch.lapseCount = meta.lapseCount;
+      if (meta.example !== undefined) patch.example = meta.example;
+      if (meta.phonetic !== undefined) patch.phonetic = meta.phonetic;
+      if (meta.partOfSpeech !== undefined) patch.partOfSpeech = meta.partOfSpeech;
+      if (meta.synonyms !== undefined) patch.synonyms = meta.synonyms;
+      if (meta.antonyms !== undefined) patch.antonyms = meta.antonyms;
+      if (meta.notes !== undefined) patch.notes = meta.notes;
+      if (typeof body.updatedAt === 'number' && Number.isFinite(body.updatedAt) && body.updatedAt > 0) {
+        patch.updatedAt = meta.updatedAt;
+      }
+
+      const result = await db.updateCard(req.authUid!, String(req.params.cardId), patch);
+      if (!result) {
+        res.status(404).json({ error: 'Card not found.' });
+        return;
+      }
+      res.json(result);
+    } catch (err) {
+      next(err);
     }
-  );
+  };
+
+  app.patch('/api/cards/:cardId', requireCsrfHeader, requireAuth, handleUpdateCard);
+  app.put('/api/cards/:cardId', requireCsrfHeader, requireAuth, handleUpdateCard);
 
   app.delete(
     '/api/cards/:cardId',
@@ -1270,12 +1644,51 @@ async function startServer(): Promise<void> {
     }
   });
 
+  const httpServer = http.createServer(app);
+
   // ---------- Frontend Serving (Vite Dev Middleware or Built Dist) ----------
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
+    const disableHmr = process.env.DISABLE_HMR === 'true';
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      plugins: disableHmr
+        ? [
+            {
+              name: 'disable-vite-client-ws',
+              transform(code: string, id: string) {
+                if (id.replace(/\\/g, '/').endsWith('vite/dist/client/client.mjs')) {
+                  return {
+                    code: code.replace(
+                      'transport.connect(createHMRHandler(handleMessage));',
+                      '/* HMR WebSocket disabled via DISABLE_HMR */'
+                    ),
+                    map: null,
+                  };
+                }
+                return null;
+              },
+            },
+          ]
+        : [],
+      server: {
+        middlewareMode: true,
+        hmr: !disableHmr,
+        ws: disableHmr ? false : { server: httpServer },
+        watch: disableHmr ? null : {},
+      },
       appType: 'spa',
+    });
+    app.get('/@vite-plugin-pwa/pwa-entry-point-loaded', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-store');
+      res.type('application/javascript').send('export default function registerDevSW() {}\n');
+    });
+    app.get('/dev-sw.js', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-store');
+      res
+        .type('application/javascript')
+        .send(
+          "self.addEventListener('install', () => self.skipWaiting());\nself.addEventListener('activate', () => { self.registration.unregister().catch(() => {}); });\n"
+        );
     });
     app.use(vite.middlewares);
   } else {
@@ -1286,7 +1699,7 @@ async function startServer(): Promise<void> {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`Cardio Vocab server listening on http://0.0.0.0:${PORT}`);
   });
 }

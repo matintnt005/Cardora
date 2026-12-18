@@ -237,7 +237,7 @@ export function OfflineSyncIndicator({
       dir={isFa ? 'rtl' : 'ltr'}
       role="status"
       aria-live="polite"
-      className="fixed bottom-4 left-4 z-40 max-w-[calc(100vw-2rem)]"
+      className="fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] left-4 z-40 max-w-[calc(100vw-2rem)]"
     >
       {!isOnline ? (
         <div className="liquid-glass inline-flex items-center gap-2 rounded-full bg-black/80 px-3.5 py-2 text-[11px] font-medium text-[#fef08a] shadow-xl">

@@ -1,4 +1,7 @@
-import type { DictionaryResult } from '../types/vocab';
+import { MASTERY_THRESHOLD, type DictionaryResult, type VocabCard } from '../types/vocab';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+export const SRS_STAGE_INTERVAL_DAYS = [1, 3, 7, 14, 30] as const;
 
 export function categoryHue(name: string): number {
   let hash = 0;
@@ -27,7 +30,17 @@ let sharedAudio: HTMLAudioElement | null = null;
 let activeUtterance: SpeechSynthesisUtterance | null = null;
 let fallbackSpeechTimer: number | null = null;
 
-function fallbackWebSpeech(clean: string): void {
+export interface SpeakWordOptions {
+  accent?: 'US' | 'UK';
+  rate?: number;
+  preferredAudioUrl?: string;
+}
+
+function fallbackWebSpeech(
+  clean: string,
+  accent: 'US' | 'UK' = 'US',
+  rate = 0.95
+): void {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
   try {
     const synth = window.speechSynthesis;
@@ -42,11 +55,12 @@ function fallbackWebSpeech(clean: string): void {
     const runSpeak = () => {
       try {
         const utter = new SpeechSynthesisUtterance(clean);
-        utter.lang = 'en-US';
-        utter.rate = 0.92;
+        utter.lang = accent === 'UK' ? 'en-GB' : 'en-US';
+        utter.rate = Math.max(0.5, Math.min(1.5, rate));
         const voices = synth.getVoices?.() || [];
+        const preferredPattern = accent === 'UK' ? /^en[-_]GB/i : /^en[-_]US/i;
         const enVoice =
-          voices.find((v) => /^en[-_]US/i.test(v.lang)) ||
+          voices.find((v) => preferredPattern.test(v.lang)) ||
           voices.find((v) => /^en/i.test(v.lang));
         if (enVoice) {
           utter.voice = enVoice;
@@ -81,10 +95,34 @@ function fallbackWebSpeech(clean: string): void {
   }
 }
 
-export function speakWord(word: string): void {
+export function speakWord(word: string, options?: SpeakWordOptions): void {
   if (typeof window === 'undefined') return;
   const clean = word.trim();
   if (!clean) return;
+
+  const accent: 'US' | 'UK' = options?.accent === 'UK' ? 'UK' : 'US';
+  const rate =
+    typeof options?.rate === 'number' && Number.isFinite(options.rate)
+      ? Math.max(0.5, Math.min(1.5, options.rate))
+      : 0.95;
+
+  // Offline fast-path: go straight to Web Speech API
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    fallbackWebSpeech(clean, accent, rate);
+    return;
+  }
+
+  // If UK accent is selected and we don't have an explicit UK dictionary audio file,
+  // check if browser Web Speech has an en-GB voice so the accent difference is authentic.
+  const preferredUrl = options?.preferredAudioUrl?.trim();
+  const hasUkPreferred = Boolean(preferredUrl && /[-_]uk|uk\./i.test(preferredUrl));
+  if (accent === 'UK' && !hasUkPreferred && 'speechSynthesis' in window) {
+    const voices = window.speechSynthesis.getVoices?.() || [];
+    if (voices.some((v) => /^en[-_]GB/i.test(v.lang))) {
+      fallbackWebSpeech(clean, 'UK', rate);
+      return;
+    }
+  }
 
   try {
     if (!sharedAudio) {
@@ -97,71 +135,536 @@ export function speakWord(word: string): void {
     const triggerFallback = () => {
       if (fellBack) return;
       fellBack = true;
-      fallbackWebSpeech(clean);
+      fallbackWebSpeech(clean, accent, rate);
     };
 
     audio.pause();
     audio.onended = null;
+    audio.onloadedmetadata = () => {
+      try {
+        audio.playbackRate = rate;
+      } catch {
+        // Ignore playbackRate errors on unsupported engines
+      }
+    };
     audio.onerror = triggerFallback;
-    audio.src = `/api/tts?word=${encodeURIComponent(clean)}`;
+    audio.defaultPlaybackRate = rate;
+    audio.playbackRate = rate;
+    audio.src =
+      preferredUrl && (accent === 'US' || hasUkPreferred)
+        ? preferredUrl
+        : `/api/tts?word=${encodeURIComponent(clean)}`;
 
     // Call .play() synchronously inside the user tap/click handler so iOS Safari allows playback
     const playPromise = audio.play();
     if (playPromise && typeof playPromise.catch === 'function') {
       playPromise.catch(() => {
+        if (preferredUrl) {
+          // Retry server TTS before Web Speech fallback if external audio URL failed
+          try {
+            audio.onerror = triggerFallback;
+            audio.defaultPlaybackRate = rate;
+            audio.playbackRate = rate;
+            audio.src = `/api/tts?word=${encodeURIComponent(clean)}`;
+            const retry = audio.play();
+            if (retry && typeof retry.catch === 'function') {
+              retry.catch(() => triggerFallback());
+            }
+            return;
+          } catch {
+            // Fall through to triggerFallback
+          }
+        }
         triggerFallback();
       });
     }
   } catch {
-    fallbackWebSpeech(clean);
+    fallbackWebSpeech(clean, accent, rate);
   }
 }
 
-export async function lookupEnglishWord(word: string): Promise<DictionaryResult> {
-  const res = await fetch(
-    'https://api.dictionaryapi.dev/api/v2/entries/en/' + encodeURIComponent(word.trim())
+export function highlightWordInExample(
+  example: string,
+  word: string
+): Array<{ text: string; match: boolean }> {
+  const cleanWord = word.trim();
+  if (!cleanWord || !example) {
+    return [{ text: example, match: false }];
+  }
+  const escaped = cleanWord.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const hasWordBoundary = /^[a-z0-9]/i.test(cleanWord) && /[a-z0-9]$/i.test(cleanWord);
+  const regex = new RegExp(
+    hasWordBoundary ? `(\\b${escaped}\\b)` : `(${escaped})`,
+    'gi'
   );
-  if (!res.ok) {
+  const parts = example.split(regex);
+  if (parts.length <= 1) {
+    return [{ text: example, match: false }];
+  }
+  return parts
+    .filter((p) => p.length > 0)
+    .map((part) => ({
+      text: part,
+      match: part.toLowerCase() === cleanWord.toLowerCase(),
+    }));
+}
+
+export interface UserStudyStats {
+  date: string;
+  completedToday: number;
+  streak: number;
+  lastActiveDate: string | null;
+}
+
+function toLocalDateKey(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function loadStudyStats(uid: string | null): UserStudyStats {
+  const now = new Date();
+  const today = toLocalDateKey(now);
+  const yesterdayDate = new Date(now);
+  yesterdayDate.setDate(yesterdayDate.getDate() - 1);
+  const yesterday = toLocalDateKey(yesterdayDate);
+
+  const empty: UserStudyStats = {
+    date: today,
+    completedToday: 0,
+    streak: 0,
+    lastActiveDate: null,
+  };
+  if (!uid || typeof window === 'undefined') return empty;
+
+  try {
+    const raw = localStorage.getItem(`cardio_study_stats_${uid}`);
+    if (!raw) return empty;
+    const parsed = JSON.parse(raw) as Partial<UserStudyStats>;
+    const lastActive =
+      typeof parsed.lastActiveDate === 'string' ? parsed.lastActiveDate : null;
+    const storedStreak =
+      typeof parsed.streak === 'number' && Number.isFinite(parsed.streak)
+        ? Math.max(0, Math.floor(parsed.streak))
+        : 0;
+
+    if (parsed.date === today) {
+      return {
+        date: today,
+        completedToday:
+          typeof parsed.completedToday === 'number'
+            ? Math.max(0, Math.floor(parsed.completedToday))
+            : 0,
+        streak: storedStreak,
+        lastActiveDate: lastActive,
+      };
+    }
+
+    const streakAlive = lastActive === today || lastActive === yesterday;
+    return {
+      date: today,
+      completedToday: 0,
+      streak: streakAlive ? storedStreak : 0,
+      lastActiveDate: lastActive,
+    };
+  } catch {
+    return empty;
+  }
+}
+
+export function recordCompletedReview(uid: string | null): UserStudyStats {
+  const current = loadStudyStats(uid);
+  const today = current.date;
+  const nextStreak =
+    current.lastActiveDate === today
+      ? Math.max(1, current.streak)
+      : current.streak + 1;
+  const next: UserStudyStats = {
+    date: today,
+    completedToday: current.completedToday + 1,
+    streak: nextStreak,
+    lastActiveDate: today,
+  };
+  if (uid && typeof window !== 'undefined') {
+    try {
+      localStorage.setItem(`cardio_study_stats_${uid}`, JSON.stringify(next));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+  return next;
+}
+
+async function fetchJsonWithTimeout<T>(url: string, timeoutMs = 4500): Promise<T | null> {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer =
+    controller && typeof setTimeout === 'function'
+      ? setTimeout(() => controller.abort(), timeoutMs)
+      : null;
+
+  try {
+    const res = await fetch(url, controller ? { signal: controller.signal } : undefined);
+    if (!res.ok) return null;
+    return (await res.json()) as T;
+  } catch {
+    return null;
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+  }
+}
+
+interface DictApiPhonetic {
+  text?: string;
+  audio?: string;
+}
+
+interface DictApiDefinition {
+  definition?: string;
+  example?: string;
+  synonyms?: string[];
+  antonyms?: string[];
+}
+
+interface DictApiMeaning {
+  partOfSpeech?: string;
+  synonyms?: string[];
+  antonyms?: string[];
+  definitions?: DictApiDefinition[];
+}
+
+interface DictApiEntry {
+  phonetic?: string;
+  phonetics?: DictApiPhonetic[];
+  meanings?: DictApiMeaning[];
+}
+
+interface DatamuseWord {
+  word?: string;
+  score?: number;
+}
+
+function appendUniqueWord(
+  target: string[],
+  seenLower: Set<string>,
+  raw: unknown,
+  excludedLower: string,
+  limit: number
+): void {
+  if (target.length >= limit || typeof raw !== 'string') return;
+  const clean = raw.replace(/\s+/g, ' ').trim();
+  if (!clean) return;
+  const lower = clean.toLowerCase();
+  if (lower === excludedLower || seenLower.has(lower)) return;
+  seenLower.add(lower);
+  target.push(clean);
+}
+
+export async function lookupEnglishWord(word: string): Promise<DictionaryResult> {
+  const query = word.replace(/\s+/g, ' ').trim();
+  if (!query) {
     throw new Error('NOT_FOUND');
   }
-  const data = await res.json();
-  const entry = data?.[0];
-  const definitions: Array<{ partOfSpeech: string; definition: string }> = [];
+
+  const encoded = encodeURIComponent(query);
+  const lowerQuery = query.toLowerCase();
+  const isPhrase = query.includes(' ');
+
+  const [dictSettled, synSettled, antSettled] = await Promise.allSettled([
+    fetchJsonWithTimeout<DictApiEntry[]>(
+      `https://api.dictionaryapi.dev/api/v2/entries/en/${encoded}`,
+      4500
+    ),
+    fetchJsonWithTimeout<DatamuseWord[]>(
+      `https://api.datamuse.com/words?rel_syn=${encoded}&max=14`,
+      4500
+    ),
+    fetchJsonWithTimeout<DatamuseWord[]>(
+      `https://api.datamuse.com/words?rel_ant=${encoded}&max=8`,
+      4500
+    ),
+  ]);
+
+  const dictData = dictSettled.status === 'fulfilled' ? dictSettled.value : null;
+  const synData = synSettled.status === 'fulfilled' ? synSettled.value : null;
+  const antData = antSettled.status === 'fulfilled' ? antSettled.value : null;
+
+  const definitions: DictionaryResult['definitions'] = [];
   const seenDefs = new Set<string>();
-  const synonyms = new Set<string>();
+  const examples: string[] = [];
+  const seenExamples = new Set<string>();
+  const synonyms: string[] = [];
+  const seenSyns = new Set<string>();
+  const antonyms: string[] = [];
+  const seenAnts = new Set<string>();
 
-  const phonetics = Array.isArray(entry?.phonetics) ? entry.phonetics : [];
-  const phoneticText =
-    entry?.phonetic ||
-    phonetics.find((p: { text?: string }) => p?.text)?.text ||
-    undefined;
-  const audioUrl =
-    phonetics.find((p: { audio?: string }) => p?.audio)?.audio || undefined;
+  let phoneticText: string | undefined;
+  let audioUrl: string | undefined;
 
-  (entry?.meanings || []).forEach(
-    (m: {
-      partOfSpeech?: string;
-      synonyms?: string[];
-      definitions?: Array<{ definition?: string; synonyms?: string[] }>;
-    }) => {
-      (m.synonyms || []).forEach((s) => synonyms.add(s));
-      (m.definitions || []).slice(0, 2).forEach((d) => {
-        if (!d.definition) return;
-        const pos = m.partOfSpeech || 'word';
-        const key = pos + ':' + d.definition;
-        if (!seenDefs.has(key)) {
-          seenDefs.add(key);
-          definitions.push({ partOfSpeech: pos, definition: d.definition });
+  if (Array.isArray(dictData) && dictData.length > 0) {
+    const firstEntry = dictData[0];
+    const phonetics = Array.isArray(firstEntry?.phonetics) ? firstEntry.phonetics : [];
+    phoneticText =
+      firstEntry?.phonetic ||
+      phonetics.find((p) => Boolean(p?.text))?.text ||
+      undefined;
+    const rawAudio = phonetics.find((p) => Boolean(p?.audio))?.audio;
+    audioUrl = rawAudio
+      ? rawAudio.startsWith('//')
+        ? `https:${rawAudio}`
+        : rawAudio
+      : undefined;
+
+    for (const entry of dictData) {
+      for (const meaning of entry?.meanings || []) {
+        const pos = meaning?.partOfSpeech || 'word';
+        for (const s of meaning?.synonyms || []) {
+          appendUniqueWord(synonyms, seenSyns, s, lowerQuery, 12);
         }
-        (d.synonyms || []).forEach((s) => synonyms.add(s));
-      });
+        for (const a of meaning?.antonyms || []) {
+          appendUniqueWord(antonyms, seenAnts, a, lowerQuery, 6);
+        }
+
+        const defs = Array.isArray(meaning?.definitions) ? meaning.definitions : [];
+        defs.forEach((def, index) => {
+          const exampleClean =
+            typeof def?.example === 'string'
+              ? def.example.replace(/\s+/g, ' ').trim()
+              : '';
+          if (exampleClean && examples.length < 4) {
+            const exKey = exampleClean.toLowerCase();
+            if (!seenExamples.has(exKey)) {
+              seenExamples.add(exKey);
+              examples.push(exampleClean);
+            }
+          }
+
+          for (const s of def?.synonyms || []) {
+            appendUniqueWord(synonyms, seenSyns, s, lowerQuery, 12);
+          }
+          for (const a of def?.antonyms || []) {
+            appendUniqueWord(antonyms, seenAnts, a, lowerQuery, 6);
+          }
+
+          if (index < 2 && def?.definition && definitions.length < 8) {
+            const defClean = def.definition.replace(/\s+/g, ' ').trim();
+            const key = `${pos}:${defClean.toLowerCase()}`;
+            if (defClean && !seenDefs.has(key)) {
+              seenDefs.add(key);
+              definitions.push({
+                partOfSpeech: pos,
+                definition: defClean,
+                ...(exampleClean ? { example: exampleClean } : {}),
+              });
+            }
+          }
+        });
+      }
     }
-  );
+  }
+
+  if (Array.isArray(synData)) {
+    for (const item of synData) {
+      appendUniqueWord(synonyms, seenSyns, item?.word, lowerQuery, 12);
+    }
+  }
+
+  if (Array.isArray(antData)) {
+    for (const item of antData) {
+      appendUniqueWord(antonyms, seenAnts, item?.word, lowerQuery, 6);
+    }
+  }
+
+  // Enrich multi-word phrases or sparse synonym results with Datamuse "means like"
+  if (isPhrase || synonyms.length < 5) {
+    const mlData = await fetchJsonWithTimeout<DatamuseWord[]>(
+      `https://api.datamuse.com/words?ml=${encoded}&max=10`,
+      4000
+    );
+    if (Array.isArray(mlData)) {
+      for (const item of mlData) {
+        appendUniqueWord(synonyms, seenSyns, item?.word, lowerQuery, 12);
+      }
+    }
+  }
+
+  if (!definitions.length && !synonyms.length && !antonyms.length && !examples.length) {
+    throw new Error('NOT_FOUND');
+  }
 
   return {
     phonetic: phoneticText,
     audioUrl,
     definitions,
-    synonyms: Array.from(synonyms).slice(0, 12),
+    examples,
+    synonyms,
+    antonyms,
   };
+}
+
+export function getIntervalDaysForStage(stage: number): number {
+  const clamped = Math.max(1, Math.min(SRS_STAGE_INTERVAL_DAYS.length, Math.floor(stage)));
+  return SRS_STAGE_INTERVAL_DAYS[clamped - 1];
+}
+
+export function calculateSrsReviewUpdate(
+  card: Pick<VocabCard, 'reviewCount' | 'mastered' | 'lapseCount'>,
+  outcome: 'pass' | 'again' = 'pass',
+  now = Date.now()
+): {
+  reviewCount: number;
+  mastered: boolean;
+  intervalDays: number;
+  lapseCount: number;
+  lastReviewedAt: number;
+  nextReviewAt: number;
+  updatedAt: number;
+} {
+  const currentCount = Math.max(0, Math.floor(card.reviewCount || 0));
+  const currentLapses = Math.max(0, Math.floor(card.lapseCount || 0));
+
+  if (outcome === 'again') {
+    const nextCount = Math.max(0, Math.min(MASTERY_THRESHOLD - 1, currentCount - 1));
+    return {
+      reviewCount: nextCount,
+      mastered: false,
+      intervalDays: 0,
+      lapseCount: currentLapses + 1,
+      lastReviewedAt: now,
+      nextReviewAt: now,
+      updatedAt: now,
+    };
+  }
+
+  const nextCount = Math.min(MASTERY_THRESHOLD, currentCount + 1);
+  const intervalDays = getIntervalDaysForStage(nextCount);
+  const mastered = nextCount >= MASTERY_THRESHOLD;
+  return {
+    reviewCount: nextCount,
+    mastered,
+    intervalDays,
+    lapseCount: currentLapses,
+    lastReviewedAt: now,
+    nextReviewAt: now + intervalDays * DAY_MS,
+    updatedAt: now,
+  };
+}
+
+export function isCardDueForReview(
+  card: Pick<VocabCard, 'mastered' | 'nextReviewAt'>,
+  now = Date.now()
+): boolean {
+  if (card.nextReviewAt == null) {
+    return !card.mastered;
+  }
+  return card.nextReviewAt <= now;
+}
+
+function escapeCsvCell(value: unknown): string {
+  const raw =
+    value == null
+      ? ''
+      : Array.isArray(value)
+      ? value.join('; ')
+      : String(value);
+  const formulaSafe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  if (/[",\n\r]/.test(formulaSafe)) {
+    return `"${formulaSafe.replace(/"/g, '""')}"`;
+  }
+  return formulaSafe;
+}
+
+export function buildCardsJsonExport(cards: VocabCard[]): string {
+  return JSON.stringify(
+    {
+      exportedAt: new Date().toISOString(),
+      totalCards: cards.length,
+      cards,
+    },
+    null,
+    2
+  );
+}
+
+export function buildCardsCsvExport(cards: VocabCard[]): string {
+  const headers = [
+    'id',
+    'word',
+    'meaning',
+    'category',
+    'reviewCount',
+    'mastered',
+    'partOfSpeech',
+    'phonetic',
+    'example',
+    'synonyms',
+    'antonyms',
+    'notes',
+    'intervalDays',
+    'lapseCount',
+    'lastReviewedAt',
+    'nextReviewAt',
+    'createdAt',
+    'updatedAt',
+  ];
+
+  const rows = cards.map((c) =>
+    [
+      c.id,
+      c.word,
+      c.meaning,
+      c.category ?? '',
+      c.reviewCount,
+      c.mastered,
+      c.partOfSpeech ?? '',
+      c.phonetic ?? '',
+      c.example ?? '',
+      Array.isArray(c.synonyms) ? c.synonyms : [],
+      Array.isArray(c.antonyms) ? c.antonyms : [],
+      c.notes ?? '',
+      c.intervalDays ?? 0,
+      c.lapseCount ?? 0,
+      c.lastReviewedAt ?? '',
+      c.nextReviewAt ?? '',
+      c.createdAt ?? '',
+      c.updatedAt ?? '',
+    ]
+      .map(escapeCsvCell)
+      .join(',')
+  );
+
+  // Prefix UTF-8 BOM so Excel preserves Persian / Unicode characters reliably
+  return `\uFEFF${headers.join(',')}\r\n${rows.join('\r\n')}`;
+}
+
+function triggerFileDownload(content: string, mimeType: string, filename: string): void {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function exportCardsAsJson(cards: VocabCard[], filenamePrefix = 'cardio-vocab'): void {
+  const dateStamp = new Date().toISOString().slice(0, 10);
+  triggerFileDownload(
+    buildCardsJsonExport(cards),
+    'application/json;charset=utf-8',
+    `${filenamePrefix}-${dateStamp}.json`
+  );
+}
+
+export function exportCardsAsCsv(cards: VocabCard[], filenamePrefix = 'cardio-vocab'): void {
+  const dateStamp = new Date().toISOString().slice(0, 10);
+  triggerFileDownload(
+    buildCardsCsvExport(cards),
+    'text/csv;charset=utf-8',
+    `${filenamePrefix}-${dateStamp}.csv`
+  );
 }

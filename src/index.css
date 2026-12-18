@@ -13,6 +13,7 @@
     background-color: #000000;
     color: #f5f4f0;
     scroll-behavior: smooth;
+    scroll-padding-top: calc(5.5rem + env(safe-area-inset-top));
   }
 
   html[lang="fa"] body {

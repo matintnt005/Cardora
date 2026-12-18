@@ -190,14 +190,14 @@ export function TopBar({ lang, onToggleLang, currentUser, onLogout }: TopBarProp
   return (
     <header
       dir="ltr"
-      className="fixed inset-x-0 top-0 z-50 px-3 py-3 sm:px-6 sm:py-4 pointer-events-none"
+      className="fixed inset-x-0 top-0 z-50 pointer-events-none bg-gradient-to-b from-black/90 via-black/45 to-transparent px-3 pt-[calc(0.75rem+env(safe-area-inset-top))] pb-3 sm:px-6 sm:pt-[calc(1rem+env(safe-area-inset-top))] sm:pb-4"
     >
       <div
         onMouseEnter={() => setBarHovered(true)}
         onMouseLeave={() => setBarHovered(false)}
-        className={`liquid-glass pointer-events-auto relative mx-auto flex w-full max-w-5xl items-center justify-between gap-2 sm:gap-6 rounded-full bg-black/50 px-3.5 py-2 sm:px-6 sm:py-2.5 transition-[box-shadow,background-color] duration-500 ${
+        className={`liquid-glass pointer-events-auto relative mx-auto flex w-full max-w-5xl items-center justify-between gap-2 sm:gap-6 rounded-full bg-[#05070c]/88 backdrop-blur-xl px-3.5 py-2 sm:px-6 sm:py-2.5 shadow-[0_8px_28px_rgba(0,0,0,0.8)] transition-[box-shadow,background-color] duration-500 ${
           barHovered
-            ? 'bg-black/65 shadow-[0_0_28px_rgba(250,204,21,0.28),0_0_64px_rgba(245,158,11,0.14),inset_0_1px_1.5px_rgba(254,240,138,0.45)]'
+            ? 'bg-[#080b12]/95 shadow-[0_0_28px_rgba(250,204,21,0.28),0_0_64px_rgba(245,158,11,0.14),inset_0_1px_1.5px_rgba(254,240,138,0.45)]'
             : ''
         }`}
       >

@@ -125,6 +125,92 @@ export interface Translations {
   catIdiom: string;
   catMisc: string;
   deckCompleted: string;
+  startTodaysReview: TranslationFn1;
+  reviewDeckBtn: string;
+  allCaughtUp: string;
+  categorySelectLabel: string;
+  moreDetails: string;
+  hideDetails: string;
+  phoneticLabel: string;
+  phoneticPlaceholder: string;
+  partOfSpeechLabel: string;
+  partOfSpeechPlaceholder: string;
+  exampleLabel: string;
+  examplePlaceholder: string;
+  synonymsInputPlaceholder: string;
+  antonymsLabel: string;
+  antonymsInputPlaceholder: string;
+  notesLabel: string;
+  notesPlaceholder: string;
+  addTagBtn: string;
+  duplicateFound: TranslationFn1Str;
+  viewEditDuplicate: string;
+  examplesHeader: string;
+  clickExampleToFill: string;
+  clickSynAntToToggle: string;
+  selectTopSyns: string;
+  applySelectedToCard: string;
+  appliedToCardCount: TranslationFn1;
+  quickAddMeaningPlaceholder: string;
+  quickAddSave: string;
+  quickAddWordAria: TranslationFn1Str;
+  autoEnrichBtn: string;
+  autoEnriching: string;
+  autoEnrichedDone: string;
+  autoEnrichFailed: string;
+  enrichRowAria: string;
+  editCardTitle: string;
+  filterCategoryAll: string;
+  statusAll: string;
+  statusDue: string;
+  statusLearning: string;
+  statusMastered: string;
+  statusHardest: string;
+  statusMissing: string;
+  sortNewest: string;
+  sortAZ: string;
+  sortLeastReviewed: string;
+  sortMostMissed: string;
+  backupJson: string;
+  exportCsv: string;
+  masteredBadge: string;
+  dueNowBadge: string;
+  lapsesCount: TranslationFn1;
+  queueDueToday: string;
+  queueHardest: string;
+  queueBrowseAll: string;
+  dailyGoalLabel: string;
+  sessionProgressLabel: TranslationFn2;
+  continueStudying: string;
+  dueCompleteTitle: string;
+  dueCompleteSub: string;
+  statDueToday: string;
+  statCompletedToday: string;
+  statStreak: string;
+  statHardest: string;
+  streakDays: TranslationFn1;
+  modeFlashcard: string;
+  modeReverse: string;
+  modeQuiz: string;
+  subModeTyping: string;
+  subModeChoices: string;
+  againBtn: string;
+  gotItLabel: TranslationFn2;
+  hintBtn: string;
+  checkBtn: string;
+  typeWordPlaceholder: string;
+  correctFeedback: string;
+  incorrectFeedback: TranslationFn1Str;
+  chooseMeaningPrompt: string;
+  accentUS: string;
+  accentUK: string;
+  speedNormal: string;
+  speedSlow: string;
+  autoPronounce: string;
+  swipeGotItHint: string;
+  swipeAgainHint: string;
+  reviewShortcutsHint: string;
+  swipeMobileHint: string;
 }
 
 export const translations: Record<Lang, Translations> = {
@@ -249,6 +335,92 @@ export const translations: Record<Lang, Translations> = {
     catIdiom: 'اصطلاح و عبارت',
     catMisc: 'متفرقه',
     deckCompleted: 'یک دور کامل مرور شد!',
+    startTodaysReview: (n) => `شروع مرور امروز (${n} کلمه)`,
+    reviewDeckBtn: 'مرور واژگان',
+    allCaughtUp: 'همه‌ی مرورهای امروز انجام شد!',
+    categorySelectLabel: 'دسته‌بندی کارت',
+    moreDetails: 'جزئیات بیشتر (تلفظ، مثال، هم‌معنی، یادداشت)',
+    hideDetails: 'بستن جزئیات بیشتر',
+    phoneticLabel: 'تلفظ (فونتیک)',
+    phoneticPlaceholder: 'مثلاً /ɪˈfɛm.ər.əl/',
+    partOfSpeechLabel: 'نقش دستوری',
+    partOfSpeechPlaceholder: 'مثلاً noun, verb, adjective',
+    exampleLabel: 'جمله مثال',
+    examplePlaceholder: 'مثلاً Beauty is ephemeral in this shifting light.',
+    synonymsInputPlaceholder: 'هم‌معنی بنویس و Enter بزن...',
+    antonymsLabel: 'متضادها',
+    antonymsInputPlaceholder: 'متضاد بنویس و Enter بزن...',
+    notesLabel: 'یادداشت شخصی',
+    notesPlaceholder: 'نکته، ریشه یا تصویر ذهنی...',
+    addTagBtn: 'افزودن',
+    duplicateFound: (cat) => `این واژه از قبل در «${cat}» وجود دارد`,
+    viewEditDuplicate: 'مشاهده / ویرایش',
+    examplesHeader: 'جملات مثال',
+    clickExampleToFill: 'روی هر مثال بزن تا به کارت اضافه شود',
+    clickSynAntToToggle: 'روی کلمه‌ها بزن تا انتخاب شوند، یا با + سریع کارت بساز',
+    selectTopSyns: 'انتخاب ۶ مورد اول',
+    applySelectedToCard: 'اعمال انتخاب‌ها روی کارت',
+    appliedToCardCount: (n) => `${n} مورد به کارت اضافه شد`,
+    quickAddMeaningPlaceholder: 'معنی کوتاه برای کارت جدید...',
+    quickAddSave: 'ثبت',
+    quickAddWordAria: (w) => `افزودن «${w}» به عنوان کارت جدید`,
+    autoEnrichBtn: 'تکمیل خودکار با دیکشنری',
+    autoEnriching: 'در حال دریافت...',
+    autoEnrichedDone: 'جزئیات کارت از دیکشنری تکمیل شد.',
+    autoEnrichFailed: 'اطلاعات بیشتری در دیکشنری پیدا نشد.',
+    enrichRowAria: 'تکمیل جزئیات با دیکشنری',
+    editCardTitle: 'ویرایش کارت',
+    filterCategoryAll: 'همه دسته‌ها',
+    statusAll: 'همه وضعیت‌ها',
+    statusDue: 'نیازمند مرور',
+    statusLearning: 'در حال یادگیری',
+    statusMastered: 'یادگرفته‌شده',
+    statusHardest: 'دشوارترین‌ها',
+    statusMissing: 'ناقص (بدون مثال/هم‌معنی)',
+    sortNewest: 'جدیدترین',
+    sortAZ: 'الفبایی (A–Z)',
+    sortLeastReviewed: 'کمترین مرور',
+    sortMostMissed: 'بیشترین فراموشی',
+    backupJson: 'پشتیبان JSON',
+    exportCsv: 'خروجی CSV',
+    masteredBadge: 'تسلط کامل',
+    dueNowBadge: 'نوبت مرور',
+    lapsesCount: (n) => `${n} فراموشی`,
+    queueDueToday: 'مرور امروز',
+    queueHardest: 'کلمات دشوار',
+    queueBrowseAll: 'همه کارت‌ها',
+    dailyGoalLabel: 'هدف جلسه',
+    sessionProgressLabel: (done, goal) => `${done} / ${goal}`,
+    continueStudying: 'ادامه مرور',
+    dueCompleteTitle: 'آفرین! مرور این جلسه کامل شد',
+    dueCompleteSub: 'می‌تونی کارت‌های باقی‌مانده رو ادامه بدی یا به حالت «همه کارت‌ها» بری.',
+    statDueToday: 'نوبت امروز',
+    statCompletedToday: 'مرور امروز',
+    statStreak: 'زنجیره',
+    statHardest: 'دشوار',
+    streakDays: (n) => `${n} روز`,
+    modeFlashcard: 'فلش‌کارت (EN → FA)',
+    modeReverse: 'معکوس (FA → EN)',
+    modeQuiz: 'تایپ و آزمون',
+    subModeTyping: 'تایپ کلمه',
+    subModeChoices: 'آزمون ۴ گزینه‌ای',
+    againBtn: 'دوباره / فراموش کردم',
+    gotItLabel: (n, total) => `بلدمش (${n}/${total})`,
+    hintBtn: 'راهنمایی',
+    checkBtn: 'بررسی',
+    typeWordPlaceholder: 'کلمه انگلیسی را تایپ کن...',
+    correctFeedback: 'آفرین! دقیق بود',
+    incorrectFeedback: (w) => `پاسخ درست: ${w}`,
+    chooseMeaningPrompt: 'معنی درست این واژه را انتخاب کن:',
+    accentUS: 'US',
+    accentUK: 'UK',
+    speedNormal: '1.0x',
+    speedSlow: '0.75x',
+    autoPronounce: 'تلفظ خودکار',
+    swipeGotItHint: 'بلدمش ✓',
+    swipeAgainHint: 'دوباره ↺',
+    reviewShortcutsHint: 'Space: برگرداندن · ۱: دوباره · ۲ / Enter: بلدمش · ←/→: جابجایی · P: تلفظ',
+    swipeMobileHint: 'بزن تا برگردد · بکش به راست: بلدمش · بکش به چپ: دوباره',
   },
   en: {
     brandName: 'Cardio Vocab',
@@ -371,6 +543,92 @@ export const translations: Record<Lang, Translations> = {
     catIdiom: 'Idioms & Phrases',
     catMisc: 'Misc',
     deckCompleted: 'Full deck reviewed!',
+    startTodaysReview: (n) => `Start Today's Review (${n} due)`,
+    reviewDeckBtn: 'Review Deck',
+    allCaughtUp: 'All caught up for today',
+    categorySelectLabel: 'Category',
+    moreDetails: 'More details (phonetic, example, synonyms, notes)',
+    hideDetails: 'Hide extra details',
+    phoneticLabel: 'Phonetic',
+    phoneticPlaceholder: 'e.g. /ɪˈfɛm.ər.əl/',
+    partOfSpeechLabel: 'Part of speech',
+    partOfSpeechPlaceholder: 'e.g. noun, verb, adjective',
+    exampleLabel: 'Example sentence',
+    examplePlaceholder: 'e.g. Beauty is ephemeral in this shifting light.',
+    synonymsInputPlaceholder: 'Type synonym & press Enter...',
+    antonymsLabel: 'Antonyms',
+    antonymsInputPlaceholder: 'Type antonym & press Enter...',
+    notesLabel: 'Personal notes',
+    notesPlaceholder: 'Memory hook, root, or personal note...',
+    addTagBtn: 'Add',
+    duplicateFound: (cat) => `Already in ${cat}`,
+    viewEditDuplicate: 'View / Edit',
+    examplesHeader: 'Examples',
+    clickExampleToFill: 'Click any example to fill the example field',
+    clickSynAntToToggle: 'Click chips to select for this card, or + to quick-add',
+    selectTopSyns: 'Select Top 6',
+    applySelectedToCard: 'Apply Selected',
+    appliedToCardCount: (n) => `Applied ${n} items to card`,
+    quickAddMeaningPlaceholder: 'Short meaning for new card...',
+    quickAddSave: 'Add',
+    quickAddWordAria: (w) => `Quick-add "${w}" as a new card`,
+    autoEnrichBtn: 'Auto-enrich with Dictionary',
+    autoEnriching: 'Enriching...',
+    autoEnrichedDone: 'Card enriched from Dictionary.',
+    autoEnrichFailed: 'No extra dictionary details found.',
+    enrichRowAria: 'Auto-enrich with Dictionary',
+    editCardTitle: 'Edit Card',
+    filterCategoryAll: 'All categories',
+    statusAll: 'All statuses',
+    statusDue: 'Due',
+    statusLearning: 'Learning',
+    statusMastered: 'Mastered',
+    statusHardest: 'Hardest',
+    statusMissing: 'Missing Details',
+    sortNewest: 'Newest',
+    sortAZ: 'A–Z',
+    sortLeastReviewed: 'Least Reviewed',
+    sortMostMissed: 'Most Missed',
+    backupJson: 'Backup JSON',
+    exportCsv: 'Export CSV',
+    masteredBadge: 'Mastered',
+    dueNowBadge: 'Due',
+    lapsesCount: (n) => `${n} missed`,
+    queueDueToday: 'Due Today',
+    queueHardest: 'Hardest Words',
+    queueBrowseAll: 'Browse All',
+    dailyGoalLabel: 'Session goal',
+    sessionProgressLabel: (done, goal) => `${done} / ${goal}`,
+    continueStudying: 'Continue Studying',
+    dueCompleteTitle: 'Session goal complete!',
+    dueCompleteSub: 'Continue with more cards or switch to Browse All anytime.',
+    statDueToday: 'Due Today',
+    statCompletedToday: 'Done Today',
+    statStreak: 'Streak',
+    statHardest: 'Hardest',
+    streakDays: (n) => `${n}d`,
+    modeFlashcard: 'Flashcard (EN → FA)',
+    modeReverse: 'Reverse (FA → EN)',
+    modeQuiz: 'Typing / Quiz',
+    subModeTyping: 'Type Word',
+    subModeChoices: 'Quick Quiz',
+    againBtn: 'Again / Forgot',
+    gotItLabel: (n, total) => `Got it (${n}/${total})`,
+    hintBtn: 'Hint',
+    checkBtn: 'Check',
+    typeWordPlaceholder: 'Type the English word...',
+    correctFeedback: 'Spot on!',
+    incorrectFeedback: (w) => `Correct answer: ${w}`,
+    chooseMeaningPrompt: 'Choose the matching meaning:',
+    accentUS: 'US',
+    accentUK: 'UK',
+    speedNormal: '1.0x',
+    speedSlow: '0.75x',
+    autoPronounce: 'Auto-speak',
+    swipeGotItHint: 'Got it ✓',
+    swipeAgainHint: 'Again ↺',
+    reviewShortcutsHint: 'Space: Flip · 1: Again · 2 / Enter: Got it · ←/→: Navigate · P: Pronounce',
+    swipeMobileHint: 'Tap to flip · Swipe right: Got it · Swipe left: Again',
   },
 };
 

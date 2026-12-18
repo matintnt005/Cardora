@@ -16,7 +16,7 @@ import {
   type VocabCard,
 } from '../types/vocab';
 import { formatCategoryName, translations } from '../lib/i18n';
-import { speakWord } from '../lib/speechAndUtils';
+import { highlightWordInExample, speakWord } from '../lib/speechAndUtils';
 
 // Faithful 8K photographic remaster of the user's original hero artwork (zero extra objects added)
 const HERO_ARTWORK_SRC = '/src/assets/images/hero_mind_remaster_hd_1797351350653.jpg';
@@ -310,11 +310,13 @@ interface OrbitalStageProps {
   activeCards: VocabCard[];
   masteredCards: VocabCard[];
   masteredCount: number;
+  dueCount: number;
   selectedCardId: string | null;
   onSelectCard: (cardId: string) => void;
   onMarkReviewed: (card: VocabCard) => Promise<void>;
   onUnmaster: (cardId: string) => Promise<void>;
   onOpenMastered: () => void;
+  onStartDueReview: () => void;
   onAddStarterPack: () => Promise<void>;
   addingStarter: boolean;
 }
@@ -329,11 +331,13 @@ export function OrbitalStage({
   activeCards,
   masteredCards,
   masteredCount,
+  dueCount,
   selectedCardId,
   onSelectCard,
   onMarkReviewed,
   onUnmaster,
   onOpenMastered,
+  onStartDueReview,
   onAddStarterPack,
   addingStarter,
 }: OrbitalStageProps) {
@@ -972,27 +976,45 @@ export function OrbitalStage({
         </div>
 
         {/* Understated Editorial Inscription tucked softly at the top so the vista breathes */}
-        <div className="pointer-events-none relative z-10 flex flex-col items-center px-5 pt-[76px] text-center sm:pt-[88px]">
+        <div className="pointer-events-none relative z-20 flex flex-col items-center px-5 pt-[calc(5.1rem+env(safe-area-inset-top))] text-center sm:pt-[calc(5.85rem+env(safe-area-inset-top))]">
           <h1
             dir="ltr"
-            className="font-instrument text-balance text-[1.45rem] leading-tight tracking-[0.015em] text-white/75 sm:text-3xl md:text-[2.2rem] drop-shadow-[0_2px_18px_rgba(0,0,0,0.85)]"
+            className="font-instrument text-balance text-[1.45rem] leading-tight tracking-[0.015em] text-white/80 sm:text-3xl md:text-[2.2rem] drop-shadow-[0_2px_18px_rgba(0,0,0,0.85)]"
           >
             Keep WORDS in here and in your{' '}
-            <em className="italic text-[#fef08a]/90">mind</em>
+            <em className="italic text-[#fef08a]/95">mind</em>
           </h1>
+
+          {/* Quick-Start Study Access: jump straight into today's review on mobile/tablet */}
+          {(activeCards.length > 0 || masteredCards.length > 0) && (
+            <div className="pointer-events-auto mt-3.5 flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={onStartDueReview}
+                className="inline-flex min-h-[42px] items-center gap-2 rounded-full bg-gradient-to-r from-[#fef08a] via-[#facc15] to-[#f59e0b] px-5 py-2 text-xs font-bold text-black shadow-[0_8px_28px_rgba(250,204,21,0.35)] hover:brightness-105 active:scale-[0.98] transition-all cursor-pointer sm:text-[13px]"
+              >
+                <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                <span>
+                  {dueCount > 0
+                    ? t.startTodaysReview(dueCount)
+                    : t.reviewDeckBtn}
+                </span>
+              </button>
+            </div>
+          )}
 
           {/* Compact Empty State CTA kept high above the head when user has 0 active & 0 mastered cards */}
           {activeCards.length === 0 && masteredCards.length === 0 && (
-            <div className="liquid-glass pointer-events-auto mt-5 w-full max-w-sm rounded-2xl bg-black/55 px-4 py-3.5 text-center">
+            <div className="liquid-glass pointer-events-auto mt-4 w-full max-w-sm rounded-2xl bg-black/60 px-4 py-3.5 text-center">
               <p className="text-xs font-semibold text-white">{t.orbitEmptyTitle}</p>
-              <p className="mt-1 text-[11px] leading-relaxed text-white/65">
+              <p className="mt-1 text-[11px] leading-relaxed text-white/70">
                 {t.orbitEmptySub}
               </p>
               <button
                 type="button"
                 disabled={addingStarter}
                 onClick={onAddStarterPack}
-                className="mt-3 inline-flex items-center gap-2 rounded-full bg-white px-4 py-2 text-xs font-semibold text-black hover:bg-white/90 disabled:opacity-50 transition-all cursor-pointer"
+                className="mt-3 inline-flex min-h-[40px] items-center gap-2 rounded-full bg-white px-4 py-2 text-xs font-semibold text-black hover:bg-white/90 disabled:opacity-50 transition-all cursor-pointer"
               >
                 <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{addingStarter ? t.addingStarterPack : t.addStarterPack}</span>
@@ -1003,7 +1025,7 @@ export function OrbitalStage({
       </div>
 
       {/* PART B: Workspace & 5-Stage Yellow Legend Docked Cleanly BELOW the Hero Vista */}
-      <div className="relative z-30 w-full border-t border-white/[0.08] bg-black px-3 py-4 sm:px-6 sm:py-5">
+      <div className="relative z-10 w-full border-t border-white/[0.08] bg-black px-3 py-4 sm:px-6 sm:py-5">
         <div className="mx-auto w-full max-w-5xl">
           <div className="liquid-glass flex flex-col gap-3 rounded-2xl bg-white/[0.02] px-4 py-3 text-xs sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:rounded-full sm:px-5">
             {/* Account & Deck Unboxed Metadata */}
@@ -1216,7 +1238,7 @@ export function OrbitalStage({
                 </div>
 
                 {/* Clickable Stationary 3D Flip Surface */}
-                <div className="perspective-1400 relative h-[188px]">
+                <div className="perspective-1400 relative h-[228px]">
                   <div
                     role="button"
                     tabIndex={0}
@@ -1250,8 +1272,8 @@ export function OrbitalStage({
                           : 'bg-[radial-gradient(110%_90%_at_50%_0%,rgba(250,204,21,0.16),transparent_65%),rgba(8,10,16,0.92)]'
                       }`}
                     >
-                      <span className="absolute top-3 inset-inline-end-4 text-[10px] text-white/45">
-                        {t.wordLabel}
+                      <span className="absolute top-3 inset-inline-end-4 text-[10px] text-white/55">
+                        {expandedCard.partOfSpeech || t.wordLabel}
                       </span>
                       <span
                         dir="ltr"
@@ -1259,28 +1281,85 @@ export function OrbitalStage({
                       >
                         {expandedCard.word}
                       </span>
-                      <span className="mt-3 inline-flex items-center gap-1.5 text-[11px] text-white/50">
+                      {expandedCard.phonetic && (
+                        <span
+                          dir="ltr"
+                          className="mt-1 font-mono-nums text-xs text-[#fde047]/85"
+                        >
+                          {expandedCard.phonetic}
+                        </span>
+                      )}
+                      <span className="mt-3 inline-flex items-center gap-1.5 text-[11px] text-white/55">
                         <RotateCw className="h-3 w-3" aria-hidden="true" />
                         <span>{t.tapToFlipCard}</span>
                       </span>
                     </div>
 
-                    {/* Back: Meaning */}
+                    {/* Back: Rich Meaning + Example + Synonyms + Antonyms + Notes */}
                     <div
                       aria-hidden={!expandedFlipped}
                       style={{ transform: 'rotateY(180deg) translateZ(2px)' }}
-                      className={`backface-hidden absolute inset-0 flex flex-col items-center justify-center rounded-2xl border border-[#f59e0b]/45 bg-[radial-gradient(110%_90%_at_50%_100%,rgba(245,158,11,0.22),transparent_65%),rgba(12,10,8,0.95)] p-5 text-center transition-[opacity,visibility] duration-75 ${
+                      className={`backface-hidden absolute inset-0 flex flex-col justify-center overflow-y-auto rounded-2xl border border-[#f59e0b]/45 bg-[radial-gradient(110%_90%_at_50%_100%,rgba(245,158,11,0.22),transparent_65%),rgba(12,10,8,0.95)] p-5 text-center transition-[opacity,visibility] duration-75 ${
                         expandedFlipped
                           ? 'pointer-events-auto visible opacity-100 delay-[180ms]'
                           : 'pointer-events-none invisible opacity-0 delay-[180ms]'
                       }`}
                     >
-                      <span className="absolute top-3 inset-inline-end-4 text-[10px] text-white/45">
-                        {t.meaningLabel}
+                      <span className="mb-1 text-[10px] uppercase tracking-wider text-white/50">
+                        {expandedCard.partOfSpeech
+                          ? `${t.meaningLabel} · ${expandedCard.partOfSpeech}`
+                          : t.meaningLabel}
                       </span>
-                      <span className="max-w-full break-words text-2xl font-semibold leading-relaxed text-[#fefce8]">
+                      <span
+                        dir="auto"
+                        className="max-w-full break-words text-xl font-semibold leading-relaxed text-[#fefce8] sm:text-2xl"
+                      >
                         {expandedCard.meaning}
                       </span>
+                      {expandedCard.example && (
+                        <p
+                          dir="auto"
+                          className="mt-2.5 text-xs leading-relaxed text-white/80 italic"
+                        >
+                          “
+                          {highlightWordInExample(
+                            expandedCard.example,
+                            expandedCard.word
+                          ).map((chunk, i) =>
+                            chunk.match ? (
+                              <span
+                                key={i}
+                                className="font-semibold not-italic text-[#fef08a] underline decoration-[#facc15]/60 underline-offset-2"
+                              >
+                                {chunk.text}
+                              </span>
+                            ) : (
+                              <span key={i}>{chunk.text}</span>
+                            )
+                          )}
+                          ”
+                        </p>
+                      )}
+                      {expandedCard.synonyms && expandedCard.synonyms.length > 0 && (
+                        <p dir="ltr" className="mt-2 text-[11px] text-[#fde047]/85">
+                          <span className="text-white/50">{t.synonyms}: </span>
+                          {expandedCard.synonyms.slice(0, 6).join(', ')}
+                        </p>
+                      )}
+                      {expandedCard.antonyms && expandedCard.antonyms.length > 0 && (
+                        <p dir="ltr" className="mt-1 text-[11px] text-sky-300/85">
+                          <span className="text-white/50">{t.antonymsLabel}: </span>
+                          {expandedCard.antonyms.slice(0, 4).join(', ')}
+                        </p>
+                      )}
+                      {expandedCard.notes && (
+                        <p
+                          dir="auto"
+                          className="mt-2 rounded-lg bg-white/[0.04] px-2.5 py-1.5 text-[11px] text-white/75"
+                        >
+                          {expandedCard.notes}
+                        </p>
+                      )}
                     </div>
                   </div>
                 </div>

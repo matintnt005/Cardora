@@ -9,12 +9,15 @@ import {
   getActiveOfflineUid,
   getSyncQueue,
   getSyncQueueCount,
+  incrementSyncOperationRetry,
   loadWorkspaceOffline,
   removeSyncOperation,
   rewriteTempCardIdInQueue,
   saveWorkspaceOffline,
   setActiveOfflineUid,
+  type CardMutableFields,
   type NewSyncOperation,
+  type QueuedAddCardItem,
 } from './offlineDb';
 
 export type { WorkspaceUser, WorkspaceSnapshot };
@@ -74,12 +77,23 @@ function isNetworkFailure(err: unknown): boolean {
   if (err instanceof ApiAuthError) {
     return (
       err.code === 'auth/network-request-failed' ||
+      err.code === 'http/408' ||
+      err.code === 'http/429' ||
       err.code === 'http/502' ||
       err.code === 'http/503' ||
       err.code === 'http/504'
     );
   }
   return err instanceof TypeError;
+}
+
+function isPermanentClientError(err: unknown): boolean {
+  if (!(err instanceof ApiAuthError)) return false;
+  if (err.code.startsWith('auth/')) return false;
+  if (err.code === 'http/401' || err.code === 'http/403' || err.code === 'http/408' || err.code === 'http/429') {
+    return false;
+  }
+  return err.code.startsWith('http/4');
 }
 
 function makeTempCardId(): string {
@@ -207,19 +221,16 @@ export async function flushSyncQueue(targetUid?: string): Promise<WorkspaceSnaps
               { method: 'DELETE' }
             );
           } else if (op.type === 'ADD_CARD') {
+            const { tempId, ...cardPayload } = op.payload;
             const res = await apiRequest<{ card: VocabCard; cards: VocabCard[] }>(
               '/api/cards',
               {
                 method: 'POST',
-                body: {
-                  word: op.payload.word,
-                  meaning: op.payload.meaning,
-                  category: op.payload.category,
-                },
+                body: cardPayload,
               }
             );
             if (res.card?.id) {
-              await rewriteTempCardIdInQueue(uid, op.payload.tempId, res.card.id);
+              await rewriteTempCardIdInQueue(uid, tempId, res.card.id);
             }
           } else if (op.type === 'BULK_ADD_CARDS') {
             const res = await apiRequest<{ addedCount: number; cards: VocabCard[] }>(
@@ -227,11 +238,7 @@ export async function flushSyncQueue(targetUid?: string): Promise<WorkspaceSnaps
               {
                 method: 'POST',
                 body: {
-                  items: op.payload.items.map(({ word, meaning, category }) => ({
-                    word,
-                    meaning,
-                    category,
-                  })),
+                  items: op.payload.items.map(({ tempId: _tempId, ...rest }) => rest),
                 },
               }
             );
@@ -279,18 +286,15 @@ export async function flushSyncQueue(targetUid?: string): Promise<WorkspaceSnaps
           syncStatus = { ...syncStatus, pendingCount: leftCount };
           notifySyncListeners();
         } catch (err) {
-          if (isNetworkFailure(err)) {
-            break;
-          }
-          // Non-network validation/4xx error on an individual queued item:
+          // Non-network permanent 4xx error on an individual queued item:
           // drop bad entry so subsequent operations keep syncing cleanly.
-          if (
-            err instanceof ApiAuthError &&
-            !err.code.startsWith('auth/') &&
-            err.code.startsWith('http/4')
-          ) {
+          if (isPermanentClientError(err)) {
             await removeSyncOperation(op.id);
             continue;
+          }
+          await incrementSyncOperationRetry(op.id).catch(() => 0);
+          if (isNetworkFailure(err)) {
+            break;
           }
           break;
         }
@@ -553,12 +557,25 @@ export async function removeUserCategory(name: string): Promise<WorkspaceSnapsho
   }
 }
 
+export type CardExtrasInput = Partial<
+  Omit<VocabCard, 'id' | 'word' | 'meaning' | 'category' | 'createdAt'>
+>;
+
 export async function addVocabCard(
   word: string,
   meaning: string,
-  category: string | null
+  category: string | null,
+  extras?: CardExtrasInput
 ): Promise<VocabCard[]> {
   const uid = activeUid || (await getActiveOfflineUid());
+  const now = Date.now();
+  const payloadBody = {
+    word,
+    meaning,
+    category,
+    ...(extras || {}),
+    updatedAt: extras?.updatedAt ?? now,
+  };
 
   const applyOffline = async () => {
     const tempId = makeTempCardId();
@@ -567,16 +584,30 @@ export async function addVocabCard(
       word,
       meaning,
       category,
-      reviewCount: 0,
-      mastered: false,
-      createdAt: Date.now(),
+      reviewCount: extras?.reviewCount ?? 0,
+      mastered: extras?.mastered ?? false,
+      createdAt: now,
+      nextReviewAt: extras?.nextReviewAt ?? null,
+      lastReviewedAt: extras?.lastReviewedAt ?? null,
+      intervalDays: extras?.intervalDays ?? 0,
+      lapseCount: extras?.lapseCount ?? 0,
+      example: extras?.example ?? null,
+      phonetic: extras?.phonetic ?? null,
+      partOfSpeech: extras?.partOfSpeech ?? null,
+      synonyms: extras?.synonyms ?? [],
+      antonyms: extras?.antonyms ?? [],
+      notes: extras?.notes ?? null,
+      updatedAt: payloadBody.updatedAt,
     };
     const next = await queueOfflineMutation(
       (ws) => ({ ...ws, cards: [...ws.cards, newCard] }),
       (u) => ({
         uid: u,
         type: 'ADD_CARD',
-        payload: { tempId, word, meaning, category },
+        payload: {
+          tempId,
+          ...payloadBody,
+        },
       })
     );
     return next.cards;
@@ -589,7 +620,7 @@ export async function addVocabCard(
   try {
     const res = await apiRequest<{ cards: VocabCard[] }>('/api/cards', {
       method: 'POST',
-      body: { word, meaning, category },
+      body: payloadBody,
     });
     if (uid) {
       const ws = await loadWorkspaceOffline(uid);
@@ -607,26 +638,39 @@ export async function addVocabCard(
 }
 
 export async function bulkAddVocabCards(
-  items: Array<{ word: string; meaning: string; category: string | null }>
+  items: Array<{ word: string; meaning: string; category: string | null } & CardExtrasInput>
 ): Promise<VocabCard[]> {
   const uid = activeUid || (await getActiveOfflineUid());
+  const now = Date.now();
+  const normalizedItems = items.map((it, idx) => ({
+    ...it,
+    updatedAt: it.updatedAt ?? now + idx,
+  }));
 
   const applyOffline = async () => {
-    const now = Date.now();
-    const queuedItems = items.map((it) => ({
+    const queuedItems: QueuedAddCardItem[] = normalizedItems.map((it) => ({
+      ...it,
       tempId: makeTempCardId(),
-      word: it.word,
-      meaning: it.meaning,
-      category: it.category,
     }));
     const newCards: VocabCard[] = queuedItems.map((it, idx) => ({
       id: it.tempId,
       word: it.word,
       meaning: it.meaning,
       category: it.category,
-      reviewCount: 0,
-      mastered: false,
+      reviewCount: it.reviewCount ?? 0,
+      mastered: it.mastered ?? false,
       createdAt: now + idx,
+      nextReviewAt: it.nextReviewAt ?? null,
+      lastReviewedAt: it.lastReviewedAt ?? null,
+      intervalDays: it.intervalDays ?? 0,
+      lapseCount: it.lapseCount ?? 0,
+      example: it.example ?? null,
+      phonetic: it.phonetic ?? null,
+      partOfSpeech: it.partOfSpeech ?? null,
+      synonyms: it.synonyms ?? [],
+      antonyms: it.antonyms ?? [],
+      notes: it.notes ?? null,
+      updatedAt: it.updatedAt ?? now + idx,
     }));
     const next = await queueOfflineMutation(
       (ws) => ({ ...ws, cards: [...ws.cards, ...newCards] }),
@@ -646,7 +690,7 @@ export async function bulkAddVocabCards(
   try {
     const res = await apiRequest<{ cards: VocabCard[] }>('/api/cards/bulk', {
       method: 'POST',
-      body: { items },
+      body: { items: normalizedItems },
     });
     if (uid) {
       const ws = await loadWorkspaceOffline(uid);
@@ -665,22 +709,24 @@ export async function bulkAddVocabCards(
 
 export async function updateVocabCard(
   cardId: string,
-  patch: Partial<
-    Pick<VocabCard, 'word' | 'meaning' | 'category' | 'reviewCount' | 'mastered'>
-  >
+  patch: CardMutableFields
 ): Promise<VocabCard[]> {
   const uid = activeUid || (await getActiveOfflineUid());
+  const stampedPatch: CardMutableFields = {
+    ...patch,
+    updatedAt: patch.updatedAt ?? Date.now(),
+  };
 
   const applyOffline = async () => {
     const next = await queueOfflineMutation(
       (ws) => ({
         ...ws,
-        cards: ws.cards.map((c) => (c.id === cardId ? { ...c, ...patch } : c)),
+        cards: ws.cards.map((c) => (c.id === cardId ? { ...c, ...stampedPatch } : c)),
       }),
       (u) => ({
         uid: u,
         type: 'UPDATE_CARD',
-        payload: { cardId, patch },
+        payload: { cardId, patch: stampedPatch },
       })
     );
     return next.cards;
@@ -695,7 +741,7 @@ export async function updateVocabCard(
       `/api/cards/${encodeURIComponent(cardId)}`,
       {
         method: 'PATCH',
-        body: patch,
+        body: stampedPatch,
       }
     );
     if (uid) {

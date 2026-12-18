@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  MASTERY_THRESHOLD,
   type Gender,
   type Lang,
   type VocabCard,
@@ -18,8 +17,17 @@ import {
   removeUserCategory,
   updateUserGender,
   updateVocabCard,
+  type CardExtrasInput,
   type WorkspaceSnapshot,
 } from './lib/api';
+import type { CardMutableFields } from './lib/offlineDb';
+import {
+  calculateSrsReviewUpdate,
+  isCardDueForReview,
+  loadStudyStats,
+  recordCompletedReview,
+  type UserStudyStats,
+} from './lib/speechAndUtils';
 import { TopBar } from './components/TopBar';
 import { AuthView } from './components/AuthView';
 import { OrbitalStage } from './components/OrbitalStage';
@@ -57,9 +65,12 @@ export default function App() {
   const [cards, setCards] = useState<VocabCard[]>([]);
   const [categories, setCategories] = useState<string[]>([]);
   const [activeCategory, setActiveCategory] = useState<string>('__all__');
-  const [shuffledIds, setShuffledIds] = useState<string[] | null>(null);
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
-  const [flipped, setFlipped] = useState(false);
+  const [studyStats, setStudyStats] = useState<UserStudyStats>(() =>
+    loadStudyStats(null)
+  );
+  const [dueQueueRequestTick, setDueQueueRequestTick] = useState(0);
+  const [focusDeckTick, setFocusDeckTick] = useState(0);
 
   const [masteredOpen, setMasteredOpen] = useState(false);
   const [celebrating, setCelebrating] = useState(false);
@@ -72,9 +83,8 @@ export default function App() {
     setCategories(ws.user.categories);
     setCards(ws.cards);
     setActiveCategory('__all__');
-    setShuffledIds(null);
     setSelectedCardId(null);
-    setFlipped(false);
+    setStudyStats(loadStudyStats(ws.user.uid));
   }, []);
 
   // Sync HTML lang and dir attributes
@@ -144,11 +154,10 @@ export default function App() {
       !categories.includes(activeCategory)
     ) {
       setActiveCategory('__all__');
-      setShuffledIds(null);
     }
   }, [categories, activeCategory]);
 
-  // Active cards filtered by activeCategory
+  // Active cards filtered by activeCategory (for OrbitalStage particles)
   const filteredActiveCards = useMemo(() => {
     return cards.filter((c) => {
       if (c.mastered) return false;
@@ -158,38 +167,15 @@ export default function App() {
     });
   }, [cards, activeCategory]);
 
-  // Ordered deck (respects user shuffle while cleanly keeping additions/removals)
-  const orderedCards = useMemo(() => {
-    if (!shuffledIds) return filteredActiveCards;
-    const byId = new Map(filteredActiveCards.map((c) => [c.id, c]));
-    const kept: VocabCard[] = [];
-    const seen = new Set<string>();
-    shuffledIds.forEach((id) => {
-      const card = byId.get(id);
-      if (card) {
-        kept.push(card);
-        seen.add(id);
-      }
-    });
-    filteredActiveCards.forEach((c) => {
-      if (!seen.has(c.id)) kept.push(c);
-    });
-    return kept;
-  }, [filteredActiveCards, shuffledIds]);
-
-  const currentIndex = useMemo(() => {
-    if (!orderedCards.length) return 0;
-    if (!selectedCardId) return 0;
-    const idx = orderedCards.findIndex((c) => c.id === selectedCardId);
-    return idx >= 0 ? idx : 0;
-  }, [orderedCards, selectedCardId]);
-
-  const effectiveSelectedId = orderedCards[currentIndex]?.id ?? null;
   const masteredCards = useMemo(
     () => cards.filter((c) => c.mastered),
     [cards]
   );
   const masteredCount = masteredCards.length;
+  const dueCount = useMemo(
+    () => cards.filter((c) => !c.mastered && isCardDueForReview(c)).length,
+    [cards]
+  );
 
   const handleToggleLang = useCallback(() => {
     setLang((prev) => (prev === 'fa' ? 'en' : 'fa'));
@@ -202,10 +188,9 @@ export default function App() {
     setCards([]);
     setCategories([]);
     setSelectedCardId(null);
-    setShuffledIds(null);
     setActiveCategory('__all__');
     setMasteredOpen(false);
-    setFlipped(false);
+    setStudyStats(loadStudyStats(null));
   }, []);
 
   const handleChangeGender = useCallback(
@@ -222,74 +207,52 @@ export default function App() {
 
   const handleSelectCategory = useCallback((cat: string) => {
     setActiveCategory(cat);
-    setShuffledIds(null);
     setSelectedCardId(null);
-    setFlipped(false);
   }, []);
 
-  const handleSelectCard = useCallback(
+  const handleFocusCardInDeck = useCallback(
     (cardId: string) => {
-      const inCurrent = orderedCards.some((c) => c.id === cardId);
-      if (!inCurrent) {
+      const target = cards.find((c) => c.id === cardId);
+      if (
+        target &&
+        activeCategory !== '__all__' &&
+        ((activeCategory === '__nocat__' && target.category) ||
+          (activeCategory !== '__nocat__' && target.category !== activeCategory))
+      ) {
         setActiveCategory('__all__');
-        setShuffledIds(null);
       }
-      if (effectiveSelectedId === cardId) {
-        setFlipped((f) => !f);
-      } else {
-        setSelectedCardId(cardId);
-        setFlipped(false);
-      }
+      setSelectedCardId(cardId);
+      setFocusDeckTick((n) => n + 1);
     },
-    [orderedCards, effectiveSelectedId]
+    [cards, activeCategory]
   );
 
-  const handlePrev = useCallback(() => {
-    if (!orderedCards.length) return;
-    const nextIdx =
-      (currentIndex - 1 + orderedCards.length) % orderedCards.length;
-    setSelectedCardId(orderedCards[nextIdx].id);
-    setFlipped(false);
-  }, [orderedCards, currentIndex]);
+  const handleStartDueReview = useCallback(() => {
+    setDueQueueRequestTick((n) => n + 1);
+    document.getElementById('study-section')?.scrollIntoView({ behavior: 'smooth' });
+  }, []);
 
-  const handleNext = useCallback(() => {
-    if (!orderedCards.length) return;
-    const wasLast = currentIndex === orderedCards.length - 1;
-    const nextIdx = (currentIndex + 1) % orderedCards.length;
-    setSelectedCardId(orderedCards[nextIdx].id);
-    setFlipped(false);
-    if (wasLast && orderedCards.length > 1) {
-      setCelebrating(true);
-    }
-  }, [orderedCards, currentIndex]);
-
-  const handleShuffle = useCallback(() => {
-    const ids = filteredActiveCards.map((c) => c.id);
-    for (let i = ids.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [ids[i], ids[j]] = [ids[j], ids[i]];
-    }
-    setShuffledIds(ids);
-    setSelectedCardId(ids[0] ?? null);
-    setFlipped(false);
-  }, [filteredActiveCards]);
-
-  const handleMarkReviewed = useCallback(
-    async (card: VocabCard) => {
+  const handleSrsReview = useCallback(
+    async (card: VocabCard, outcome: 'pass' | 'again') => {
       if (!uid) return;
-      const newCount = (card.reviewCount || 0) + 1;
-      const willMaster = newCount >= MASTERY_THRESHOLD;
-      setFlipped(false);
-      const nextCards = await updateVocabCard(card.id, {
-        reviewCount: newCount,
-        mastered: willMaster,
-      });
+      const patch = calculateSrsReviewUpdate(card, outcome);
+      const nextCards = await updateVocabCard(card.id, patch);
       setCards(nextCards);
-      if (!willMaster) {
-        handleNext();
+      if (outcome === 'pass') {
+        setStudyStats(recordCompletedReview(uid));
+        if (patch.mastered && nextCards.filter((c) => !c.mastered).length === 0) {
+          setCelebrating(true);
+        }
       }
     },
-    [uid, handleNext]
+    [uid]
+  );
+
+  const handleOrbitMarkReviewed = useCallback(
+    async (card: VocabCard) => {
+      await handleSrsReview(card, 'pass');
+    },
+    [handleSrsReview]
   );
 
   const handleAddCategory = useCallback(
@@ -298,9 +261,7 @@ export default function App() {
       const nextCats = await addUserCategory(name);
       setCategories(nextCats);
       setActiveCategory(name);
-      setShuffledIds(null);
       setSelectedCardId(null);
-      setFlipped(false);
     },
     [uid]
   );
@@ -310,7 +271,6 @@ export default function App() {
       if (!uid) return;
       if (activeCategory === name) {
         setActiveCategory('__all__');
-        setShuffledIds(null);
       }
       const ws = await removeUserCategory(name);
       setCategories(ws.user.categories);
@@ -320,9 +280,14 @@ export default function App() {
   );
 
   const handleAddCard = useCallback(
-    async (word: string, meaning: string, category: string | null) => {
+    async (
+      word: string,
+      meaning: string,
+      category: string | null,
+      extras?: CardExtrasInput
+    ) => {
       if (!uid) return;
-      const nextCards = await addVocabCard(word, meaning, category);
+      const nextCards = await addVocabCard(word, meaning, category, extras);
       setCards(nextCards);
     },
     [uid]
@@ -355,10 +320,7 @@ export default function App() {
   }, [uid, lang]);
 
   const handleUpdateCard = useCallback(
-    async (
-      cardId: string,
-      patch: { word: string; meaning: string; category: string | null }
-    ) => {
+    async (cardId: string, patch: CardMutableFields) => {
       if (!uid) return;
       const nextCards = await updateVocabCard(cardId, patch);
       setCards(nextCards);
@@ -381,6 +343,8 @@ export default function App() {
       const nextCards = await updateVocabCard(cardId, {
         mastered: false,
         reviewCount: 0,
+        intervalDays: 0,
+        nextReviewAt: null,
       });
       setCards(nextCards);
     },
@@ -489,19 +453,21 @@ export default function App() {
           onAuthenticated={applyWorkspace}
         />
       ) : (
-        <main>
+        <main className="pb-[env(safe-area-inset-bottom)]">
           <OrbitalStage
             lang={lang}
             onToggleLang={handleToggleLang}
             username={username || ''}
-            activeCards={orderedCards}
+            activeCards={filteredActiveCards}
             masteredCards={masteredCards}
             masteredCount={masteredCount}
-            selectedCardId={effectiveSelectedId}
-            onSelectCard={handleSelectCard}
-            onMarkReviewed={handleMarkReviewed}
+            dueCount={dueCount}
+            selectedCardId={selectedCardId}
+            onSelectCard={handleFocusCardInDeck}
+            onMarkReviewed={handleOrbitMarkReviewed}
             onUnmaster={handleUnmaster}
             onOpenMastered={() => setMasteredOpen(true)}
+            onStartDueReview={handleStartDueReview}
             onAddStarterPack={handleAddStarterPack}
             addingStarter={addingStarter}
           />
@@ -514,14 +480,12 @@ export default function App() {
             onSelectCategory={handleSelectCategory}
             onAddCategory={handleAddCategory}
             onRemoveCategory={handleRemoveCategory}
-            orderedCards={orderedCards}
-            currentIndex={currentIndex}
-            flipped={flipped}
-            onToggleFlip={() => setFlipped((f) => !f)}
-            onPrev={handlePrev}
-            onNext={handleNext}
-            onShuffle={handleShuffle}
-            onMarkReviewed={handleMarkReviewed}
+            selectedCardId={selectedCardId}
+            onSelectCardId={setSelectedCardId}
+            onSrsReview={handleSrsReview}
+            studyStats={studyStats}
+            dueQueueRequestTick={dueQueueRequestTick}
+            focusDeckTick={focusDeckTick}
           />
 
           <ManageTools
@@ -535,7 +499,7 @@ export default function App() {
             onDeleteCard={handleDeleteCard}
             onAutoCategorize={handleAutoCategorize}
             onExportPdf={handleExportPdf}
-            onFocusCard={handleSelectCard}
+            onFocusCard={handleFocusCardInDeck}
           />
 
           <MasteredModal
