@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   type Gender,
   type Lang,
@@ -8,15 +8,16 @@ import { STARTER_WORDS, formatCategoryName, translations } from './lib/i18n';
 import {
   addUserCategories,
   addUserCategory,
-  addVocabCard,
+  addVocabCardSingle,
   bulkAddVocabCards,
-  deleteVocabCard,
+  bulkEnrichVocabCards,
+  deleteVocabCardSingle,
   fetchCurrentWorkspace,
   flushSyncQueue,
   logOutUser,
   removeUserCategory,
   updateUserGender,
-  updateVocabCard,
+  updateVocabCardSingle,
   type CardExtrasInput,
   type WorkspaceSnapshot,
 } from './lib/api';
@@ -70,7 +71,12 @@ export default function App() {
     loadStudyStats(null)
   );
   const [dueQueueRequestTick, setDueQueueRequestTick] = useState(0);
-  const [focusDeckTick, setFocusDeckTick] = useState(0);
+  const [focusRequest, setFocusRequest] = useState<{
+    cardId: string;
+    tick: number;
+  } | null>(null);
+  const cardsRef = useRef<VocabCard[]>(cards);
+  cardsRef.current = cards;
 
   const [masteredOpen, setMasteredOpen] = useState(false);
   const [celebrating, setCelebrating] = useState(false);
@@ -212,7 +218,7 @@ export default function App() {
 
   const handleFocusCardInDeck = useCallback(
     (cardId: string) => {
-      const target = cards.find((c) => c.id === cardId);
+      const target = cardsRef.current.find((c) => c.id === cardId);
       if (
         target &&
         activeCategory !== '__all__' &&
@@ -222,9 +228,12 @@ export default function App() {
         setActiveCategory('__all__');
       }
       setSelectedCardId(cardId);
-      setFocusDeckTick((n) => n + 1);
+      setFocusRequest((prev) => ({
+        cardId,
+        tick: (prev?.tick ?? 0) + 1,
+      }));
     },
-    [cards, activeCategory]
+    [activeCategory]
   );
 
   const handleStartDueReview = useCallback(() => {
@@ -232,12 +241,24 @@ export default function App() {
     document.getElementById('study-section')?.scrollIntoView({ behavior: 'smooth' });
   }, []);
 
+  const handleOpenMastered = useCallback(() => setMasteredOpen(true), []);
+  const handleCloseMastered = useCallback(() => setMasteredOpen(false), []);
+  const handleCloseCelebrating = useCallback(() => setCelebrating(false), []);
+  const handleRetrySync = useCallback(() => {
+    void handleSyncNow();
+  }, [handleSyncNow]);
+
   const handleSrsReview = useCallback(
     async (card: VocabCard, outcome: 'pass' | 'again') => {
       if (!uid) return;
       const patch = calculateSrsReviewUpdate(card, outcome);
-      const nextCards = await updateVocabCard(card.id, patch);
-      setCards(nextCards);
+      const updated = await updateVocabCardSingle(card.id, patch);
+      const nextCards = cardsRef.current.map((c) =>
+        c.id === updated.id ? updated : c
+      );
+      setCards((prev) =>
+        prev.map((c) => (c.id === updated.id ? updated : c))
+      );
       if (outcome === 'pass') {
         setStudyStats(recordCompletedReview(uid));
         if (patch.mastered && nextCards.filter((c) => !c.mastered).length === 0) {
@@ -287,8 +308,10 @@ export default function App() {
       extras?: CardExtrasInput
     ) => {
       if (!uid) return;
-      const nextCards = await addVocabCard(word, meaning, category, extras);
-      setCards(nextCards);
+      const created = await addVocabCardSingle(word, meaning, category, extras);
+      setCards((prev) =>
+        prev.some((c) => c.id === created.id) ? prev : [...prev, created]
+      );
     },
     [uid]
   );
@@ -322,8 +345,21 @@ export default function App() {
   const handleUpdateCard = useCallback(
     async (cardId: string, patch: CardMutableFields) => {
       if (!uid) return;
-      const nextCards = await updateVocabCard(cardId, patch);
-      setCards(nextCards);
+      const updated = await updateVocabCardSingle(cardId, patch);
+      setCards((prev) =>
+        prev.map((c) => (c.id === updated.id ? updated : c))
+      );
+    },
+    [uid]
+  );
+
+  const handleBulkEnrich = useCallback(
+    async (items: Array<{ cardId: string; patch: CardMutableFields }>) => {
+      if (!uid || !items.length) return;
+      const updatedList = await bulkEnrichVocabCards(items);
+      if (!updatedList.length) return;
+      const byId = new Map(updatedList.map((c) => [c.id, c]));
+      setCards((prev) => prev.map((c) => byId.get(c.id) || c));
     },
     [uid]
   );
@@ -331,8 +367,8 @@ export default function App() {
   const handleDeleteCard = useCallback(
     async (cardId: string) => {
       if (!uid) return;
-      const nextCards = await deleteVocabCard(cardId);
-      setCards(nextCards);
+      const deletedId = await deleteVocabCardSingle(cardId);
+      setCards((prev) => prev.filter((c) => c.id !== deletedId));
     },
     [uid]
   );
@@ -340,13 +376,15 @@ export default function App() {
   const handleUnmaster = useCallback(
     async (cardId: string) => {
       if (!uid) return;
-      const nextCards = await updateVocabCard(cardId, {
+      const updated = await updateVocabCardSingle(cardId, {
         mastered: false,
         reviewCount: 0,
         intervalDays: 0,
         nextReviewAt: null,
       });
-      setCards(nextCards);
+      setCards((prev) =>
+        prev.map((c) => (c.id === updated.id ? updated : c))
+      );
     },
     [uid]
   );
@@ -400,14 +438,16 @@ export default function App() {
         const catName = existingMatch || preferred;
         newCatNames.add(catName);
         try {
-          const nextCards = await updateVocabCard(c.id, { category: catName });
-          setCards(nextCards);
+          const updated = await updateVocabCardSingle(c.id, { category: catName });
+          setCards((prev) =>
+            prev.map((card) => (card.id === updated.id ? updated : card))
+          );
         } catch {
           // Continue with remaining cards
         }
         done++;
         onProgress(done, targets.length);
-        await new Promise((r) => setTimeout(r, 120));
+        await new Promise((r) => setTimeout(r, 300));
       }
 
       if (newCatNames.size) {
@@ -466,7 +506,7 @@ export default function App() {
             onSelectCard={handleFocusCardInDeck}
             onMarkReviewed={handleOrbitMarkReviewed}
             onUnmaster={handleUnmaster}
-            onOpenMastered={() => setMasteredOpen(true)}
+            onOpenMastered={handleOpenMastered}
             onStartDueReview={handleStartDueReview}
             onAddStarterPack={handleAddStarterPack}
             addingStarter={addingStarter}
@@ -485,10 +525,11 @@ export default function App() {
             onSrsReview={handleSrsReview}
             studyStats={studyStats}
             dueQueueRequestTick={dueQueueRequestTick}
-            focusDeckTick={focusDeckTick}
+            focusRequest={focusRequest}
           />
 
           <ManageTools
+            uid={uid}
             lang={lang}
             cards={cards}
             categories={categories}
@@ -496,6 +537,7 @@ export default function App() {
             onAddCard={handleAddCard}
             onBulkAdd={handleBulkAdd}
             onUpdateCard={handleUpdateCard}
+            onBulkEnrich={handleBulkEnrich}
             onDeleteCard={handleDeleteCard}
             onAutoCategorize={handleAutoCategorize}
             onExportPdf={handleExportPdf}
@@ -505,21 +547,21 @@ export default function App() {
           <MasteredModal
             open={masteredOpen}
             lang={lang}
-            cards={cards}
-            onClose={() => setMasteredOpen(false)}
+            masteredCards={masteredCards}
+            onClose={handleCloseMastered}
             onUnmaster={handleUnmaster}
           />
 
           <CelebrationOverlay
             visible={celebrating}
             lang={lang}
-            onDone={() => setCelebrating(false)}
+            onDone={handleCloseCelebrating}
           />
         </main>
       )}
 
       <PrintArea lang={lang} username={username} cards={cards} />
-      <OfflineSyncIndicator lang={lang} onRetrySync={() => void handleSyncNow()} />
+      <OfflineSyncIndicator lang={lang} onRetrySync={handleRetrySync} />
     </div>
   );
 }

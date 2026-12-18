@@ -34,6 +34,8 @@ export interface SpeakWordOptions {
   accent?: 'US' | 'UK';
   rate?: number;
   preferredAudioUrl?: string;
+  usAudioUrl?: string;
+  ukAudioUrl?: string;
 }
 
 function fallbackWebSpeech(
@@ -112,10 +114,18 @@ export function speakWord(word: string, options?: SpeakWordOptions): void {
     return;
   }
 
-  // If UK accent is selected and we don't have an explicit UK dictionary audio file,
-  // check if browser Web Speech has an en-GB voice so the accent difference is authentic.
-  const preferredUrl = options?.preferredAudioUrl?.trim();
-  const hasUkPreferred = Boolean(preferredUrl && /[-_]uk|uk\./i.test(preferredUrl));
+  // Pick the best accent-specific URL when provided
+  const rawPreferred =
+    accent === 'UK'
+      ? options?.ukAudioUrl || options?.preferredAudioUrl
+      : options?.usAudioUrl || options?.preferredAudioUrl;
+  const preferredUrl = rawPreferred?.trim();
+  const hasUkPreferred = Boolean(
+    options?.ukAudioUrl?.trim() || (preferredUrl && /[-_]uk(\.|\b|-)/i.test(preferredUrl))
+  );
+  const hasUsPreferred = Boolean(
+    options?.usAudioUrl?.trim() || (preferredUrl && !/[-_]uk(\.|\b|-)/i.test(preferredUrl))
+  );
   if (accent === 'UK' && !hasUkPreferred && 'speechSynthesis' in window) {
     const voices = window.speechSynthesis.getVoices?.() || [];
     if (voices.some((v) => /^en[-_]GB/i.test(v.lang))) {
@@ -123,6 +133,8 @@ export function speakWord(word: string, options?: SpeakWordOptions): void {
       return;
     }
   }
+
+  const ttsEndpoint = `/api/tts?word=${encodeURIComponent(clean)}&accent=${accent}`;
 
   try {
     if (!sharedAudio) {
@@ -140,6 +152,8 @@ export function speakWord(word: string, options?: SpeakWordOptions): void {
 
     audio.pause();
     audio.onended = null;
+    audio.onerror = null;
+    audio.onloadedmetadata = null;
     audio.onloadedmetadata = () => {
       try {
         audio.playbackRate = rate;
@@ -150,22 +164,22 @@ export function speakWord(word: string, options?: SpeakWordOptions): void {
     audio.onerror = triggerFallback;
     audio.defaultPlaybackRate = rate;
     audio.playbackRate = rate;
-    audio.src =
-      preferredUrl && (accent === 'US' || hasUkPreferred)
-        ? preferredUrl
-        : `/api/tts?word=${encodeURIComponent(clean)}`;
+    const usePreferred = Boolean(
+      preferredUrl && ((accent === 'UK' && hasUkPreferred) || (accent === 'US' && hasUsPreferred))
+    );
+    audio.src = usePreferred ? preferredUrl! : ttsEndpoint;
 
     // Call .play() synchronously inside the user tap/click handler so iOS Safari allows playback
     const playPromise = audio.play();
     if (playPromise && typeof playPromise.catch === 'function') {
       playPromise.catch(() => {
-        if (preferredUrl) {
+        if (usePreferred) {
           // Retry server TTS before Web Speech fallback if external audio URL failed
           try {
             audio.onerror = triggerFallback;
             audio.defaultPlaybackRate = rate;
             audio.playbackRate = rate;
-            audio.src = `/api/tts?word=${encodeURIComponent(clean)}`;
+            audio.src = ttsEndpoint;
             const retry = audio.play();
             if (retry && typeof retry.catch === 'function') {
               retry.catch(() => triggerFallback());
@@ -305,9 +319,15 @@ async function fetchJsonWithTimeout<T>(url: string, timeoutMs = 4500): Promise<T
 
   try {
     const res = await fetch(url, controller ? { signal: controller.signal } : undefined);
+    if (res.status === 429) {
+      throw new Error('RATE_LIMITED');
+    }
     if (!res.ok) return null;
     return (await res.json()) as T;
-  } catch {
+  } catch (err) {
+    if (err instanceof Error && err.message === 'RATE_LIMITED') {
+      throw err;
+    }
     return null;
   } finally {
     if (timer !== null) clearTimeout(timer);
@@ -385,6 +405,23 @@ export async function lookupEnglishWord(word: string): Promise<DictionaryResult>
     ),
   ]);
 
+  const dictRateLimited =
+    dictSettled.status === 'rejected' &&
+    dictSettled.reason instanceof Error &&
+    dictSettled.reason.message === 'RATE_LIMITED';
+  const synRateLimited =
+    synSettled.status === 'rejected' &&
+    synSettled.reason instanceof Error &&
+    synSettled.reason.message === 'RATE_LIMITED';
+  const antRateLimited =
+    antSettled.status === 'rejected' &&
+    antSettled.reason instanceof Error &&
+    antSettled.reason.message === 'RATE_LIMITED';
+
+  if (dictRateLimited || synRateLimited || antRateLimited) {
+    throw new Error('RATE_LIMITED');
+  }
+
   const dictData = dictSettled.status === 'fulfilled' ? dictSettled.value : null;
   const synData = synSettled.status === 'fulfilled' ? synSettled.value : null;
   const antData = antSettled.status === 'fulfilled' ? antSettled.value : null;
@@ -400,20 +437,32 @@ export async function lookupEnglishWord(word: string): Promise<DictionaryResult>
 
   let phoneticText: string | undefined;
   let audioUrl: string | undefined;
+  let usAudioUrl: string | undefined;
+  let ukAudioUrl: string | undefined;
 
   if (Array.isArray(dictData) && dictData.length > 0) {
-    const firstEntry = dictData[0];
-    const phonetics = Array.isArray(firstEntry?.phonetics) ? firstEntry.phonetics : [];
-    phoneticText =
-      firstEntry?.phonetic ||
-      phonetics.find((p) => Boolean(p?.text))?.text ||
-      undefined;
-    const rawAudio = phonetics.find((p) => Boolean(p?.audio))?.audio;
-    audioUrl = rawAudio
-      ? rawAudio.startsWith('//')
-        ? `https:${rawAudio}`
-        : rawAudio
-      : undefined;
+    for (const entry of dictData) {
+      if (!phoneticText && typeof entry?.phonetic === 'string' && entry.phonetic.trim()) {
+        phoneticText = entry.phonetic.trim();
+      }
+      const phonetics = Array.isArray(entry?.phonetics) ? entry.phonetics : [];
+      for (const p of phonetics) {
+        if (!phoneticText && typeof p?.text === 'string' && p.text.trim()) {
+          phoneticText = p.text.trim();
+        }
+        if (typeof p?.audio === 'string' && p.audio.trim()) {
+          const raw = p.audio.trim();
+          const normalizedUrl = raw.startsWith('//') ? `https:${raw}` : raw;
+          if (!audioUrl) audioUrl = normalizedUrl;
+          if (!usAudioUrl && /[-_]us(\.|\b|-)/i.test(normalizedUrl)) {
+            usAudioUrl = normalizedUrl;
+          }
+          if (!ukAudioUrl && /[-_]uk(\.|\b|-)/i.test(normalizedUrl)) {
+            ukAudioUrl = normalizedUrl;
+          }
+        }
+      }
+    }
 
     for (const entry of dictData) {
       for (const meaning of entry?.meanings || []) {
@@ -494,7 +543,9 @@ export async function lookupEnglishWord(word: string): Promise<DictionaryResult>
 
   return {
     phonetic: phoneticText,
-    audioUrl,
+    audioUrl: usAudioUrl || audioUrl || ukAudioUrl,
+    usAudioUrl,
+    ukAudioUrl,
     definitions,
     examples,
     synonyms,
@@ -554,10 +605,24 @@ export function isCardDueForReview(
   card: Pick<VocabCard, 'mastered' | 'nextReviewAt'>,
   now = Date.now()
 ): boolean {
+  if (card.mastered) {
+    return false;
+  }
   if (card.nextReviewAt == null) {
-    return !card.mastered;
+    return true;
   }
   return card.nextReviewAt <= now;
+}
+
+export function isCardMissingDetails(
+  card: Pick<VocabCard, 'phonetic' | 'partOfSpeech' | 'example' | 'synonyms' | 'antonyms'>
+): boolean {
+  const hasPhonetic = Boolean(card.phonetic && card.phonetic.trim());
+  const hasPos = Boolean(card.partOfSpeech && card.partOfSpeech.trim());
+  const hasExample = Boolean(card.example && card.example.trim());
+  const hasSynonyms = Array.isArray(card.synonyms) && card.synonyms.length > 0;
+  const hasAntonyms = Array.isArray(card.antonyms) && card.antonyms.length > 0;
+  return !hasPhonetic || !hasPos || !hasExample || !hasSynonyms || !hasAntonyms;
 }
 
 function escapeCsvCell(value: unknown): string {

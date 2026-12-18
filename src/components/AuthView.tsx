@@ -46,7 +46,7 @@ export function AuthView({
   const bounceTimeoutRef = useRef<number | null>(null);
 
   // Per-character password blur state + travelling eye sweep animation
-  const [isPasswordBlurred, setIsPasswordBlurred] = useState(false);
+  const [isPasswordBlurred, setIsPasswordBlurred] = useState(true);
   const [blurredChars, setBlurredChars] = useState<boolean[]>([]);
   const [travellingEye, setTravellingEye] = useState<TravellingEyeState>({
     active: false,
@@ -63,6 +63,8 @@ export function AuthView({
   const eyeBtnRef = useRef<HTMLButtonElement | null>(null);
   const charRefs = useRef<Array<HTMLSpanElement | null>>([]);
   const sweepRunIdRef = useRef(0);
+  const flipTimerRef = useRef<number | null>(null);
+  const focusPasswordTimerRef = useRef<number | null>(null);
 
   const previewRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -211,6 +213,8 @@ export function AuthView({
     return () => {
       sweepRunIdRef.current += 1;
       if (bounceTimeoutRef.current) window.clearTimeout(bounceTimeoutRef.current);
+      if (flipTimerRef.current) window.clearTimeout(flipTimerRef.current);
+      if (focusPasswordTimerRef.current) window.clearTimeout(focusPasswordTimerRef.current);
     };
   }, []);
 
@@ -268,7 +272,19 @@ export function AuthView({
     return () => cancelAnimationFrame(rafId);
   }, []);
 
+  const clearTransitionTimers = () => {
+    if (flipTimerRef.current) {
+      window.clearTimeout(flipTimerRef.current);
+      flipTimerRef.current = null;
+    }
+    if (focusPasswordTimerRef.current) {
+      window.clearTimeout(focusPasswordTimerRef.current);
+      focusPasswordTimerRef.current = null;
+    }
+  };
+
   const switchMode = (next: 'login' | 'signup') => {
+    clearTransitionTimers();
     sweepRunIdRef.current += 1;
     setMode(next);
     setError(null);
@@ -276,12 +292,13 @@ export function AuthView({
     setTransitioning(false);
     setPassword('');
     setBlurredChars([]);
-    setIsPasswordBlurred(false);
+    setIsPasswordBlurred(true);
     setTravellingEye((prev) => ({ ...prev, active: false }));
     setActiveSweepIndex(null);
   };
 
   const handleToPassword = () => {
+    if (transitioning) return;
     setError(null);
     const trimmed = username.trim();
     if (!trimmed) {
@@ -295,11 +312,16 @@ export function AuthView({
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
+    clearTransitionTimers();
     setTransitioning(true);
-    window.setTimeout(() => {
+    flipTimerRef.current = window.setTimeout(() => {
+      flipTimerRef.current = null;
       setTransitioning(false);
       setFlipped(true);
-      window.setTimeout(() => passwordRef.current?.focus(), 280);
+      focusPasswordTimerRef.current = window.setTimeout(() => {
+        focusPasswordTimerRef.current = null;
+        passwordRef.current?.focus();
+      }, 280);
     }, 520);
   };
 
@@ -329,7 +351,7 @@ export function AuthView({
       prevUsernameLenRef.current = 0;
       setPassword('');
       setBlurredChars([]);
-      setIsPasswordBlurred(false);
+      setIsPasswordBlurred(true);
       setFlipped(false);
       onAuthenticated(workspace);
     } catch (err: unknown) {
@@ -537,7 +559,7 @@ export function AuthView({
                 >
                   <label
                     htmlFor="auth-username-input"
-                    className="absolute top-3.5 inset-inline-end-4 text-[11px] text-white/55"
+                    className="absolute top-3.5 end-4 text-[11px] text-white/55"
                   >
                     {t.usernameLabel}
                   </label>
@@ -640,7 +662,7 @@ export function AuthView({
                 >
                   <label
                     htmlFor="auth-password-input"
-                    className="absolute top-3.5 inset-inline-end-4 text-[11px] text-white/55"
+                    className="absolute top-3.5 end-4 text-[11px] text-white/55"
                   >
                     {t.passwordLabel}
                   </label>
@@ -652,11 +674,15 @@ export function AuthView({
                   >
                     {/* Layered native input + per-character blur renderer */}
                     <div className="relative flex-1 overflow-hidden py-0.5">
-                      {/* Visual character layer */}
+                      {/* Visual character layer (hidden when native masked input is idle so password managers render cleanly) */}
                       <div
                         ref={visualLayerRef}
                         aria-hidden="true"
-                        className="pointer-events-none flex min-h-[24px] items-center overflow-hidden font-mono-nums text-[15px] tracking-[0.14em] whitespace-pre"
+                        className={`pointer-events-none flex min-h-[24px] items-center overflow-hidden font-mono-nums text-[15px] tracking-[0.14em] whitespace-pre ${
+                          isPasswordBlurred && !travellingEye.active && password.length > 0
+                            ? 'opacity-0'
+                            : 'opacity-100'
+                        }`}
                       >
                         {password.length === 0 ? (
                           <span className="font-sans tracking-normal text-sm text-white/35">
@@ -700,7 +726,7 @@ export function AuthView({
                         id="auth-password-input"
                         name="password"
                         ref={passwordRef}
-                        type="text"
+                        type={isPasswordBlurred && !travellingEye.active ? 'password' : 'text'}
                         dir="ltr"
                         readOnly={!flipped}
                         tabIndex={flipped ? 0 : -1}
@@ -721,7 +747,11 @@ export function AuthView({
                           }
                         }}
                         onChange={(e) => handlePasswordChange(e.target.value)}
-                        className="absolute inset-0 w-full bg-transparent font-mono-nums text-[15px] tracking-[0.14em] text-transparent caret-[#fde047] selection:bg-[#38bdf8]/30 focus:outline-none"
+                        className={`absolute inset-0 w-full bg-transparent font-mono-nums text-[15px] tracking-[0.14em] caret-[#fde047] selection:bg-[#38bdf8]/30 focus:outline-none ${
+                          isPasswordBlurred && !travellingEye.active && password.length > 0
+                            ? 'text-white'
+                            : 'text-transparent'
+                        }`}
                       />
                     </div>
 

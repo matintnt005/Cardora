@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { Globe } from 'lucide-react';
 import type { Lang } from '../types/vocab';
 import { translations } from '../lib/i18n';
@@ -22,7 +22,7 @@ interface RainGrain {
   spark: boolean;
 }
 
-export function TopBar({ lang, onToggleLang, currentUser, onLogout }: TopBarProps) {
+export const TopBar = memo(function TopBar({ lang, onToggleLang, currentUser, onLogout }: TopBarProps) {
   const t = translations[lang];
 
   const [barHovered, setBarHovered] = useState(false);
@@ -190,7 +190,7 @@ export function TopBar({ lang, onToggleLang, currentUser, onLogout }: TopBarProp
   return (
     <header
       dir="ltr"
-      className="fixed inset-x-0 top-0 z-50 pointer-events-none bg-gradient-to-b from-black/90 via-black/45 to-transparent px-3 pt-[calc(0.75rem+env(safe-area-inset-top))] pb-3 sm:px-6 sm:pt-[calc(1rem+env(safe-area-inset-top))] sm:pb-4"
+      className="fixed inset-x-0 top-0 z-50 pointer-events-none bg-gradient-to-b from-black from-45% via-black/85 via-75% to-transparent px-3 pt-[calc(0.75rem+env(safe-area-inset-top))] pb-3 sm:px-6 sm:pt-[calc(1rem+env(safe-area-inset-top))] sm:pb-4"
     >
       <div
         onMouseEnter={() => setBarHovered(true)}
@@ -429,4 +429,4 @@ export function TopBar({ lang, onToggleLang, currentUser, onLogout }: TopBarProp
       </div>
     </header>
   );
-}
+});

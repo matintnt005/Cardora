@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { CheckCircle2, Download, RefreshCw, Share, WifiOff, X } from 'lucide-react';
 import type { Lang } from '../types/vocab';
 import { subscribeSyncStatus, type SyncStatus } from '../lib/api';
@@ -87,6 +88,15 @@ export function PWAInstallButton({ lang }: { lang: Lang }) {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
 
+  useEffect(() => {
+    if (!showIOSGuide) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowIOSGuide(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showIOSGuide]);
+
   if (isInstalled) return null;
 
   const label = lang === 'fa' ? 'نصب' : 'Install';
@@ -121,76 +131,79 @@ export function PWAInstallButton({ lang }: { lang: Lang }) {
           <span className="hidden sm:inline">{iosLabel}</span>
         </button>
 
-        {showIOSGuide && (
-          <div
-            role="dialog"
-            aria-modal="true"
-            onClick={(e) => {
-              if (e.target === e.currentTarget) setShowIOSGuide(false);
-            }}
-            className="fixed inset-0 z-[70] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
-          >
+        {showIOSGuide &&
+          typeof document !== 'undefined' &&
+          createPortal(
             <div
-              dir={lang === 'fa' ? 'rtl' : 'ltr'}
-              className="liquid-glass w-full max-w-sm rounded-3xl bg-[#07090e]/95 p-6 text-white shadow-2xl"
+              role="dialog"
+              aria-modal="true"
+              onClick={(e) => {
+                if (e.target === e.currentTarget) setShowIOSGuide(false);
+              }}
+              className="fixed inset-0 z-[70] flex items-center justify-center bg-black/80 px-4 pt-[calc(1rem+env(safe-area-inset-top))] pb-[calc(1rem+env(safe-area-inset-bottom))] backdrop-blur-sm"
             >
-              <div className="flex items-center justify-between gap-3">
-                <h3 className="text-base font-semibold text-[#fef08a]">
-                  {lang === 'fa' ? 'نصب در آیفون و آیپد' : 'Install on iPhone / iPad'}
-                </h3>
+              <div
+                dir={lang === 'fa' ? 'rtl' : 'ltr'}
+                className="liquid-glass w-full max-w-sm rounded-3xl bg-[#07090e]/95 p-6 text-white shadow-2xl"
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <h3 className="text-base font-semibold text-[#fef08a]">
+                    {lang === 'fa' ? 'نصب در آیفون و آیپد' : 'Install on iPhone / iPad'}
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setShowIOSGuide(false)}
+                    aria-label={lang === 'fa' ? 'بستن' : 'Close'}
+                    className="rounded-full p-1.5 text-white/55 hover:bg-white/10 hover:text-white cursor-pointer"
+                  >
+                    <X className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </div>
+                <ol className="mt-3 space-y-2.5 text-xs leading-relaxed text-white/80">
+                  <li className="flex items-start gap-2">
+                    <span className="font-mono-nums text-[#fde047]">1.</span>
+                    <span>
+                      {lang === 'fa' ? (
+                        <>
+                          دکمه{' '}
+                          <Share
+                            className="mx-0.5 inline h-3.5 w-3.5 text-[#fde047]"
+                            aria-hidden="true"
+                          />{' '}
+                          <strong>Share</strong> در پایین سافاری را بزنید.
+                        </>
+                      ) : (
+                        <>
+                          Tap the{' '}
+                          <Share
+                            className="mx-0.5 inline h-3.5 w-3.5 text-[#fde047]"
+                            aria-hidden="true"
+                          />{' '}
+                          <strong>Share</strong> button in Safari.
+                        </>
+                      )}
+                    </span>
+                  </li>
+                  <li className="flex items-start gap-2">
+                    <span className="font-mono-nums text-[#fde047]">2.</span>
+                    <span>
+                      {lang === 'fa'
+                        ? 'به پایین اسکرول کنید و گزینه Add to Home Screen را انتخاب کنید.'
+                        : 'Scroll down and tap Add to Home Screen.'}
+                    </span>
+                  </li>
+                </ol>
                 <button
                   type="button"
                   onClick={() => setShowIOSGuide(false)}
-                  aria-label={lang === 'fa' ? 'بستن' : 'Close'}
-                  className="rounded-full p-1.5 text-white/55 hover:bg-white/10 hover:text-white cursor-pointer"
+                  className="mt-5 w-full rounded-full bg-gradient-to-r from-[#fef08a] via-[#facc15] to-[#f59e0b] py-2.5 text-xs font-bold text-black hover:brightness-105 cursor-pointer"
                 >
-                  <X className="h-4 w-4" aria-hidden="true" />
+                  {lang === 'fa' ? 'متوجه شدم' : 'Got it'}
                 </button>
               </div>
-              <ol className="mt-3 space-y-2.5 text-xs leading-relaxed text-white/80">
-                <li className="flex items-start gap-2">
-                  <span className="font-mono-nums text-[#fde047]">1.</span>
-                  <span>
-                    {lang === 'fa' ? (
-                      <>
-                        دکمه{' '}
-                        <Share
-                          className="mx-0.5 inline h-3.5 w-3.5 text-[#fde047]"
-                          aria-hidden="true"
-                        />{' '}
-                        <strong>Share</strong> در پایین سافاری را بزنید.
-                      </>
-                    ) : (
-                      <>
-                        Tap the{' '}
-                        <Share
-                          className="mx-0.5 inline h-3.5 w-3.5 text-[#fde047]"
-                          aria-hidden="true"
-                        />{' '}
-                        <strong>Share</strong> button in Safari.
-                      </>
-                    )}
-                  </span>
-                </li>
-                <li className="flex items-start gap-2">
-                  <span className="font-mono-nums text-[#fde047]">2.</span>
-                  <span>
-                    {lang === 'fa'
-                      ? 'به پایین اسکرول کنید و گزینه Add to Home Screen را انتخاب کنید.'
-                      : 'Scroll down and tap Add to Home Screen.'}
-                  </span>
-                </li>
-              </ol>
-              <button
-                type="button"
-                onClick={() => setShowIOSGuide(false)}
-                className="mt-5 w-full rounded-full bg-gradient-to-r from-[#fef08a] via-[#facc15] to-[#f59e0b] py-2.5 text-xs font-bold text-black hover:brightness-105 cursor-pointer"
-              >
-                {lang === 'fa' ? 'متوجه شدم' : 'Got it'}
-              </button>
-            </div>
-          </div>
-        )}
+            </div>,
+            document.body
+          )}
       </>
     );
   }

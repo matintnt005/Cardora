@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   GraduationCap,
@@ -17,9 +17,9 @@ import {
 } from '../types/vocab';
 import { formatCategoryName, translations } from '../lib/i18n';
 import { highlightWordInExample, speakWord } from '../lib/speechAndUtils';
+import heroArtworkSrc from '../assets/images/hero_mind_remaster_hd_1797351350653.jpg';
 
 // Faithful 8K photographic remaster of the user's original hero artwork (zero extra objects added)
-const HERO_ARTWORK_SRC = '/src/assets/images/hero_mind_remaster_hd_1797351350653.jpg';
 const HERO_IMG_ASPECT = 16 / 9;
 
 // Exact normalized coordinates on the faithful 16:9 remaster artwork
@@ -324,7 +324,7 @@ interface OrbitalStageProps {
 const MAX_PARTICLES = 42;
 const MAX_SKY_MASTERED = 48;
 
-export function OrbitalStage({
+export const OrbitalStage = memo(function OrbitalStage({
   lang,
   onToggleLang,
   username,
@@ -349,6 +349,8 @@ export function OrbitalStage({
   const pausedRef = useRef<boolean>(false);
   const hoveredIdRef = useRef<string | null>(null);
   const expandedIdRef = useRef<string | null>(null);
+  const selectedCardIdRef = useRef<string | null>(selectedCardId);
+  const stageFilterRef = useRef<number | null>(null);
 
   // Strictly event-driven eye flash (0 at rest -> spikes to 1 ONLY when a real word particle enters the eye!)
   const eyeFlashRef = useRef<number>(0);
@@ -379,6 +381,14 @@ export function OrbitalStage({
   useEffect(() => {
     expandedIdRef.current = expandedCardId;
   }, [expandedCardId]);
+
+  useEffect(() => {
+    selectedCardIdRef.current = selectedCardId;
+  }, [selectedCardId]);
+
+  useEffect(() => {
+    stageFilterRef.current = stageFilter;
+  }, [stageFilter]);
 
   // Track vista container dimensions so stationary mastered stars align exactly in the blue sky
   useEffect(() => {
@@ -522,10 +532,15 @@ export function OrbitalStage({
     });
 
     let rafId = 0;
+    let isVisible = true;
     let lastTime = performance.now();
     let elapsed = 0;
 
     const frame = (now: number) => {
+      if (!isVisible) {
+        rafId = 0;
+        return;
+      }
       const dt = Math.min(0.05, (now - lastTime) / 1000);
       lastTime = now;
 
@@ -613,7 +628,8 @@ export function OrbitalStage({
         const cardStage = Math.max(0, Math.min(4, Math.floor(p.card.reviewCount || 0)));
         const stageStyle = YELLOW_STAGE_STYLES[cardStage];
         let alpha = pos.alpha;
-        if (stageFilter !== null && cardStage !== stageFilter) {
+        const activeFilter = stageFilterRef.current;
+        if (activeFilter !== null && cardStage !== activeFilter) {
           alpha *= 0.14;
         }
 
@@ -653,9 +669,10 @@ export function OrbitalStage({
 
         // Position the clickable particle button cleanly
         if (el) {
+          const isSelected = selectedCardIdRef.current === p.card.id;
           const scale = isHovered
             ? 1.55
-            : selectedCardId === p.card.id
+            : isSelected
             ? Math.max(0.7, pos.scaleFactor * 1.25)
             : pos.scaleFactor;
 
@@ -703,15 +720,46 @@ export function OrbitalStage({
       ctx.restore();
       ctx.globalAlpha = 1;
 
-      rafId = requestAnimationFrame(frame);
+      if (isVisible) {
+        rafId = requestAnimationFrame(frame);
+      } else {
+        rafId = 0;
+      }
     };
+
+    const startLoop = () => {
+      if (!rafId && isVisible) {
+        lastTime = performance.now();
+        rafId = requestAnimationFrame(frame);
+      }
+    };
+
+    const io =
+      typeof IntersectionObserver !== 'undefined'
+        ? new IntersectionObserver(
+            (entries) => {
+              const entry = entries[0];
+              if (!entry) return;
+              isVisible = entry.isIntersecting;
+              if (isVisible) {
+                startLoop();
+              } else if (rafId) {
+                cancelAnimationFrame(rafId);
+                rafId = 0;
+              }
+            },
+            { threshold: 0 }
+          )
+        : null;
+    io?.observe(container);
 
     rafId = requestAnimationFrame(frame);
     return () => {
-      cancelAnimationFrame(rafId);
+      if (rafId) cancelAnimationFrame(rafId);
+      io?.disconnect();
       ro.disconnect();
     };
-  }, [particles, selectedCardId, stageFilter]);
+  }, [particles]);
 
   // Allow clicking either an active mind particle OR a stationary mastered star in the blue sky!
   const expandedCard = useMemo(
@@ -772,7 +820,7 @@ export function OrbitalStage({
       >
         {/* Faithful 8K remaster of the exact original poster artwork */}
         <img
-          src={HERO_ARTWORK_SRC}
+          src={heroArtworkSrc}
           alt=""
           aria-hidden="true"
           referrerPolicy="no-referrer"
@@ -1272,7 +1320,7 @@ export function OrbitalStage({
                           : 'bg-[radial-gradient(110%_90%_at_50%_0%,rgba(250,204,21,0.16),transparent_65%),rgba(8,10,16,0.92)]'
                       }`}
                     >
-                      <span className="absolute top-3 inset-inline-end-4 text-[10px] text-white/55">
+                      <span className="absolute top-3 end-4 text-[10px] text-white/55">
                         {expandedCard.partOfSpeech || t.wordLabel}
                       </span>
                       <span
@@ -1436,4 +1484,4 @@ export function OrbitalStage({
       })()}
     </section>
   );
-}
+});

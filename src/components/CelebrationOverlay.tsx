@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import { Sparkles } from 'lucide-react';
 import type { Lang } from '../types/vocab';
 import { translations } from '../lib/i18n';
@@ -20,7 +20,7 @@ interface ConfettiDot {
 
 const COLORS = ['#fefce8', '#fef08a', '#fde047', '#facc15', '#f59e0b', '#ea580c'];
 
-export function CelebrationOverlay({ visible, lang, onDone }: CelebrationOverlayProps) {
+export const CelebrationOverlay = memo(function CelebrationOverlay({ visible, lang, onDone }: CelebrationOverlayProps) {
   const t = translations[lang];
   const [phase, setPhase] = useState<'normal' | 'fast'>('normal');
   const [confetti, setConfetti] = useState<ConfettiDot[]>([]);
@@ -89,4 +89,4 @@ export function CelebrationOverlay({ visible, lang, onDone }: CelebrationOverlay
       <p className="mt-2 text-sm font-semibold text-white">{t.deckCompleted}</p>
     </div>
   );
-}
+});

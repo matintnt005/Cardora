@@ -84,18 +84,44 @@ const DATA_DIR = path.resolve(process.cwd(), '.data');
 const DATA_FILE = path.resolve(DATA_DIR, 'vocab-store.json');
 
 // Session signing key from env or ephemeral strong random fallback
-const SESSION_SECRET =
-  process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16
-    ? process.env.SESSION_SECRET
-    : crypto.randomBytes(32).toString('hex');
+const HAS_STRONG_SESSION_SECRET =
+  Boolean(process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16);
+if (IS_PROD && !HAS_STRONG_SESSION_SECRET) {
+  console.warn(
+    'WARNING: SESSION_SECRET is missing or shorter than 16 characters in production. Using an ephemeral secret; active sessions will reset on restart.'
+  );
+}
+const SESSION_SECRET = HAS_STRONG_SESSION_SECRET
+  ? process.env.SESSION_SECRET!
+  : crypto.randomBytes(32).toString('hex');
 
 // Simple in-memory sliding-window rate limiter for auth routes
 const authAttempts = new Map<string, number[]>();
 const RATE_WINDOW_MS = 5 * 60 * 1000;
 const RATE_MAX_ATTEMPTS = 15;
+const CLOCK_SKEW_TOLERANCE_MS = 5000;
+
+function pruneAuthAttempts(now = Date.now()): void {
+  for (const [k, timestamps] of authAttempts.entries()) {
+    const valid = timestamps.filter((ts) => now - ts < RATE_WINDOW_MS);
+    if (valid.length === 0) {
+      authAttempts.delete(k);
+    } else if (valid.length !== timestamps.length) {
+      authAttempts.set(k, valid);
+    }
+  }
+}
+
+const authPruneTimer = setInterval(() => pruneAuthAttempts(), 10 * 60 * 1000);
+if (typeof authPruneTimer.unref === 'function') {
+  authPruneTimer.unref();
+}
 
 function isRateLimited(key: string): boolean {
   const now = Date.now();
+  if (authAttempts.size > 500) {
+    pruneAuthAttempts(now);
+  }
   const prev = (authAttempts.get(key) || []).filter((ts) => now - ts < RATE_WINDOW_MS);
   prev.push(now);
   authAttempts.set(key, prev);
@@ -119,14 +145,19 @@ interface StorageBackend {
   updateUserGender(uid: string, gender: Gender): Promise<void>;
   addUserCategories(uid: string, names: string[]): Promise<string[]>;
   removeUserCategory(uid: string, name: string): Promise<StoredUser | null>;
-  addCard(uid: string, card: StoredCard): Promise<StoredCard[]>;
+  addCard(uid: string, card: StoredCard, skipList?: boolean): Promise<StoredCard[]>;
   bulkAddCards(uid: string, cards: StoredCard[]): Promise<StoredCard[]>;
   updateCard(
     uid: string,
     cardId: string,
-    patch: CardPatch
-  ): Promise<{ card: StoredCard; cards: StoredCard[] } | null>;
-  deleteCard(uid: string, cardId: string): Promise<StoredCard[] | null>;
+    patch: CardPatch,
+    skipList?: boolean
+  ): Promise<{ card: StoredCard; cards?: StoredCard[] } | null>;
+  bulkUpdateCards(
+    uid: string,
+    items: Array<{ cardId: string; patch: CardPatch }>
+  ): Promise<StoredCard[]>;
+  deleteCard(uid: string, cardId: string, skipList?: boolean): Promise<{ deleted: boolean; cards?: StoredCard[] }>;
 }
 
 function shouldPreferSsl(connectionString: string): boolean {
@@ -525,8 +556,8 @@ function createPostgresStorage(connectionString: string): StorageBackend {
           [JSON.stringify(nextCats), uid]
         );
         await client.query(
-          'UPDATE cards SET category = NULL WHERE user_uid = $1 AND category = $2',
-          [uid, name]
+          'UPDATE cards SET category = NULL, updated_at = $3 WHERE user_uid = $1 AND category = $2',
+          [uid, name, Date.now()]
         );
         await client.query('COMMIT');
 
@@ -540,7 +571,7 @@ function createPostgresStorage(connectionString: string): StorageBackend {
       }
     },
 
-    async addCard(uid: string, card: StoredCard): Promise<StoredCard[]> {
+    async addCard(uid: string, card: StoredCard, skipList = false): Promise<StoredCard[]> {
       await pool.query(
         `INSERT INTO cards (
            id, user_uid, word, meaning, category, review_count, mastered, created_at,
@@ -570,6 +601,7 @@ function createPostgresStorage(connectionString: string): StorageBackend {
           card.updatedAt,
         ]
       );
+      if (skipList) return [card];
       return fetchCardsForUser(uid);
     },
 
@@ -621,8 +653,9 @@ function createPostgresStorage(connectionString: string): StorageBackend {
     async updateCard(
       uid: string,
       cardId: string,
-      patch: CardPatch
-    ): Promise<{ card: StoredCard; cards: StoredCard[] } | null> {
+      patch: CardPatch,
+      skipList = false
+    ): Promise<{ card: StoredCard; cards?: StoredCard[] } | null> {
       const existingRes = await pool.query(
         `SELECT ${CARD_SELECT_COLUMNS}
          FROM cards
@@ -637,8 +670,9 @@ function createPostgresStorage(connectionString: string): StorageBackend {
         typeof patch.updatedAt === 'number' &&
         patch.updatedAt > 0 &&
         current.updatedAt > 0 &&
-        patch.updatedAt < current.updatedAt
+        patch.updatedAt + CLOCK_SKEW_TOLERANCE_MS < current.updatedAt
       ) {
+        if (skipList) return { card: current };
         const cards = await fetchCardsForUser(uid);
         return { card: current, cards };
       }
@@ -670,7 +704,7 @@ function createPostgresStorage(connectionString: string): StorageBackend {
         notes: patch.notes !== undefined ? patch.notes : current.notes,
         updatedAt:
           typeof patch.updatedAt === 'number' && patch.updatedAt > 0
-            ? patch.updatedAt
+            ? Math.max(patch.updatedAt, current.updatedAt)
             : Date.now(),
       };
 
@@ -715,17 +749,164 @@ function createPostgresStorage(connectionString: string): StorageBackend {
         ]
       );
 
+      if (skipList) return { card: next };
       const cards = await fetchCardsForUser(uid);
       return { card: next, cards };
     },
 
-    async deleteCard(uid: string, cardId: string): Promise<StoredCard[] | null> {
+    async bulkUpdateCards(
+      uid: string,
+      items: Array<{ cardId: string; patch: CardPatch }>
+    ): Promise<StoredCard[]> {
+      if (!items.length) return [];
+      const ids = Array.from(new Set(items.map((it) => it.cardId)));
+      const client = await pool.connect();
+      const updatedMap = new Map<string, StoredCard>();
+      try {
+        await client.query('BEGIN');
+        const existingRes = await client.query(
+          `SELECT ${CARD_SELECT_COLUMNS}
+           FROM cards
+           WHERE user_uid = $1 AND id = ANY($2::text[])
+           FOR UPDATE`,
+          [uid, ids]
+        );
+        const byId = new Map<string, StoredCard>();
+        for (const row of existingRes.rows) {
+          const mapped = mapCardRow(row);
+          byId.set(mapped.id, mapped);
+        }
+
+        const now = Date.now();
+        for (const { cardId, patch } of items) {
+          const current = byId.get(cardId);
+          if (!current) continue;
+
+          const hasSrsPatch =
+            patch.reviewCount !== undefined ||
+            patch.mastered !== undefined ||
+            patch.nextReviewAt !== undefined ||
+            patch.lastReviewedAt !== undefined ||
+            patch.intervalDays !== undefined ||
+            patch.lapseCount !== undefined;
+          const isStale =
+            typeof patch.updatedAt === 'number' &&
+            patch.updatedAt > 0 &&
+            current.updatedAt > 0 &&
+            patch.updatedAt + CLOCK_SKEW_TOLERANCE_MS < current.updatedAt;
+
+          // Conflict-safe merge: metadata-only patches (e.g. bulk auto-enrich) never
+          // clobber newer SRS fields or existing non-empty metadata.
+          const next: StoredCard = {
+            ...current,
+            word: patch.word !== undefined ? patch.word : current.word,
+            meaning: patch.meaning !== undefined ? patch.meaning : current.meaning,
+            category: patch.category !== undefined ? patch.category : current.category,
+            reviewCount:
+              hasSrsPatch && !isStale && patch.reviewCount !== undefined
+                ? patch.reviewCount
+                : current.reviewCount,
+            mastered:
+              hasSrsPatch && !isStale && patch.mastered !== undefined
+                ? patch.mastered
+                : current.mastered,
+            nextReviewAt:
+              hasSrsPatch && !isStale && patch.nextReviewAt !== undefined
+                ? patch.nextReviewAt
+                : current.nextReviewAt,
+            lastReviewedAt:
+              hasSrsPatch && !isStale && patch.lastReviewedAt !== undefined
+                ? patch.lastReviewedAt
+                : current.lastReviewedAt,
+            intervalDays:
+              hasSrsPatch && !isStale && patch.intervalDays !== undefined
+                ? patch.intervalDays
+                : current.intervalDays,
+            lapseCount:
+              hasSrsPatch && !isStale && patch.lapseCount !== undefined
+                ? patch.lapseCount
+                : current.lapseCount,
+            example: patch.example !== undefined ? patch.example : current.example,
+            phonetic: patch.phonetic !== undefined ? patch.phonetic : current.phonetic,
+            partOfSpeech:
+              patch.partOfSpeech !== undefined ? patch.partOfSpeech : current.partOfSpeech,
+            synonyms: patch.synonyms !== undefined ? patch.synonyms : current.synonyms,
+            antonyms: patch.antonyms !== undefined ? patch.antonyms : current.antonyms,
+            notes: patch.notes !== undefined ? patch.notes : current.notes,
+            updatedAt:
+              typeof patch.updatedAt === 'number' && patch.updatedAt > 0
+                ? Math.max(patch.updatedAt, current.updatedAt)
+                : Math.max(now, current.updatedAt),
+          };
+
+          await client.query(
+            `UPDATE cards
+             SET word = $1,
+                 meaning = $2,
+                 category = $3,
+                 review_count = $4,
+                 mastered = $5,
+                 next_review_at = $6,
+                 last_reviewed_at = $7,
+                 interval_days = $8,
+                 lapse_count = $9,
+                 example = $10,
+                 phonetic = $11,
+                 part_of_speech = $12,
+                 synonyms = $13::jsonb,
+                 antonyms = $14::jsonb,
+                 notes = $15,
+                 updated_at = $16
+             WHERE id = $17 AND user_uid = $18`,
+            [
+              next.word,
+              next.meaning,
+              next.category,
+              next.reviewCount,
+              next.mastered,
+              next.nextReviewAt,
+              next.lastReviewedAt,
+              next.intervalDays,
+              next.lapseCount,
+              next.example,
+              next.phonetic,
+              next.partOfSpeech,
+              JSON.stringify(next.synonyms),
+              JSON.stringify(next.antonyms),
+              next.notes,
+              next.updatedAt,
+              cardId,
+              uid,
+            ]
+          );
+
+          byId.set(cardId, next);
+          updatedMap.set(cardId, next);
+        }
+
+        await client.query('COMMIT');
+        return Array.from(updatedMap.values());
+      } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+      } finally {
+        client.release();
+      }
+    },
+
+    async deleteCard(
+      uid: string,
+      cardId: string,
+      skipList = false
+    ): Promise<{ deleted: boolean; cards?: StoredCard[] }> {
       const res = await pool.query(
         'DELETE FROM cards WHERE id = $1 AND user_uid = $2 RETURNING id',
         [cardId, uid]
       );
-      if (res.rowCount === 0) return null;
-      return fetchCardsForUser(uid);
+      if (res.rowCount === 0) return { deleted: false };
+      if (skipList) return { deleted: true };
+      const cards = await fetchCardsForUser(uid);
+      return { deleted: true, cards };
     },
   };
 
@@ -840,21 +1021,24 @@ function createLocalJsonStorage(): StorageBackend {
       const user = store.users[uid];
       if (!user) return null;
       user.categories = user.categories.filter((c) => c !== name);
+      const now = Date.now();
       user.cards.forEach((card) => {
         if (card.category === name) {
           card.category = null;
+          card.updatedAt = now;
         }
       });
       saveStore();
       return user;
     },
 
-    async addCard(uid: string, card: StoredCard): Promise<StoredCard[]> {
+    async addCard(uid: string, card: StoredCard, skipList = false): Promise<StoredCard[]> {
       const user = store.users[uid];
       if (!user) return [];
-      user.cards.push(normalizeCardDefaults(card));
+      const normalized = normalizeCardDefaults(card);
+      user.cards.push(normalized);
       saveStore();
-      return user.cards;
+      return skipList ? [normalized] : user.cards;
     },
 
     async bulkAddCards(uid: string, cards: StoredCard[]): Promise<StoredCard[]> {
@@ -868,8 +1052,9 @@ function createLocalJsonStorage(): StorageBackend {
     async updateCard(
       uid: string,
       cardId: string,
-      patch: CardPatch
-    ): Promise<{ card: StoredCard; cards: StoredCard[] } | null> {
+      patch: CardPatch,
+      skipList = false
+    ): Promise<{ card: StoredCard; cards?: StoredCard[] } | null> {
       const user = store.users[uid];
       if (!user) return null;
       const idx = user.cards.findIndex((c) => c.id === cardId);
@@ -879,10 +1064,10 @@ function createLocalJsonStorage(): StorageBackend {
         typeof patch.updatedAt === 'number' &&
         patch.updatedAt > 0 &&
         card.updatedAt > 0 &&
-        patch.updatedAt < card.updatedAt
+        patch.updatedAt + CLOCK_SKEW_TOLERANCE_MS < card.updatedAt
       ) {
         user.cards[idx] = card;
-        return { card, cards: user.cards };
+        return skipList ? { card } : { card, cards: user.cards };
       }
       if (patch.word !== undefined) card.word = patch.word;
       if (patch.meaning !== undefined) card.meaning = patch.meaning;
@@ -901,21 +1086,77 @@ function createLocalJsonStorage(): StorageBackend {
       if (patch.notes !== undefined) card.notes = patch.notes;
       card.updatedAt =
         typeof patch.updatedAt === 'number' && patch.updatedAt > 0
-          ? patch.updatedAt
+          ? Math.max(patch.updatedAt, card.updatedAt)
           : Date.now();
       user.cards[idx] = card;
       saveStore();
-      return { card, cards: user.cards };
+      return skipList ? { card } : { card, cards: user.cards };
     },
 
-    async deleteCard(uid: string, cardId: string): Promise<StoredCard[] | null> {
+    async bulkUpdateCards(
+      uid: string,
+      items: Array<{ cardId: string; patch: CardPatch }>
+    ): Promise<StoredCard[]> {
       const user = store.users[uid];
-      if (!user) return null;
+      if (!user) return [];
+      const updatedMap = new Map<string, StoredCard>();
+      const now = Date.now();
+      for (const { cardId, patch } of items) {
+        const idx = user.cards.findIndex((c) => c.id === cardId);
+        if (idx === -1) continue;
+        const card = normalizeCardDefaults(user.cards[idx]);
+        const hasSrsPatch =
+          patch.reviewCount !== undefined ||
+          patch.mastered !== undefined ||
+          patch.nextReviewAt !== undefined ||
+          patch.lastReviewedAt !== undefined ||
+          patch.intervalDays !== undefined ||
+          patch.lapseCount !== undefined;
+        const isStale =
+          typeof patch.updatedAt === 'number' &&
+          patch.updatedAt > 0 &&
+          card.updatedAt > 0 &&
+          patch.updatedAt + CLOCK_SKEW_TOLERANCE_MS < card.updatedAt;
+        if (patch.word !== undefined) card.word = patch.word;
+        if (patch.meaning !== undefined) card.meaning = patch.meaning;
+        if (patch.category !== undefined) card.category = patch.category;
+        if (hasSrsPatch && !isStale) {
+          if (patch.reviewCount !== undefined) card.reviewCount = patch.reviewCount;
+          if (patch.mastered !== undefined) card.mastered = patch.mastered;
+          if (patch.nextReviewAt !== undefined) card.nextReviewAt = patch.nextReviewAt;
+          if (patch.lastReviewedAt !== undefined) card.lastReviewedAt = patch.lastReviewedAt;
+          if (patch.intervalDays !== undefined) card.intervalDays = patch.intervalDays;
+          if (patch.lapseCount !== undefined) card.lapseCount = patch.lapseCount;
+        }
+        if (patch.example !== undefined) card.example = patch.example;
+        if (patch.phonetic !== undefined) card.phonetic = patch.phonetic;
+        if (patch.partOfSpeech !== undefined) card.partOfSpeech = patch.partOfSpeech;
+        if (patch.synonyms !== undefined) card.synonyms = patch.synonyms;
+        if (patch.antonyms !== undefined) card.antonyms = patch.antonyms;
+        if (patch.notes !== undefined) card.notes = patch.notes;
+        card.updatedAt =
+          typeof patch.updatedAt === 'number' && patch.updatedAt > 0
+            ? Math.max(patch.updatedAt, card.updatedAt)
+            : Math.max(now, card.updatedAt);
+        user.cards[idx] = card;
+        updatedMap.set(cardId, card);
+      }
+      if (updatedMap.size > 0) saveStore();
+      return Array.from(updatedMap.values());
+    },
+
+    async deleteCard(
+      uid: string,
+      cardId: string,
+      skipList = false
+    ): Promise<{ deleted: boolean; cards?: StoredCard[] }> {
+      const user = store.users[uid];
+      if (!user) return { deleted: false };
       const before = user.cards.length;
       user.cards = user.cards.filter((c) => c.id !== cardId);
-      if (user.cards.length === before) return null;
+      if (user.cards.length === before) return { deleted: false };
       saveStore();
-      return user.cards;
+      return skipList ? { deleted: true } : { deleted: true, cards: user.cards };
     },
   };
 }
@@ -994,7 +1235,7 @@ function setSessionCookie(req: Request, res: Response, token: string): void {
     'HttpOnly',
   ];
   if (isSecure) {
-    parts.push('Secure', 'SameSite=None', 'Partitioned');
+    parts.push('Secure', 'SameSite=Lax');
   } else {
     parts.push('SameSite=Lax');
   }
@@ -1005,7 +1246,7 @@ function clearSessionCookie(req: Request, res: Response): void {
   const isSecure = req.secure || req.get('x-forwarded-proto') === 'https';
   const parts = [`${SESSION_COOKIE}=`, 'Path=/', 'Max-Age=0', 'HttpOnly'];
   if (isSecure) {
-    parts.push('Secure', 'SameSite=None', 'Partitioned');
+    parts.push('Secure', 'SameSite=Lax');
   } else {
     parts.push('SameSite=Lax');
   }
@@ -1294,12 +1535,12 @@ async function startServer(): Promise<void> {
       typeof raw.lapseCount === 'number' && Number.isFinite(raw.lapseCount)
         ? Math.max(0, Math.min(10000, Math.floor(raw.lapseCount)))
         : undefined;
-    const example = parseOptionalStringField(raw.example, 500);
+    const example = parseOptionalStringField(raw.example, 800);
     const phonetic = parseOptionalStringField(raw.phonetic, 120);
     const partOfSpeech = parseOptionalStringField(raw.partOfSpeech, 60);
     const synonyms = raw.synonyms !== undefined ? parseStringArray(raw.synonyms, 24) : undefined;
     const antonyms = raw.antonyms !== undefined ? parseStringArray(raw.antonyms, 16) : undefined;
-    const notes = parseOptionalStringField(raw.notes, 1000);
+    const notes = parseOptionalStringField(raw.notes, 2000);
     const updatedAt =
       typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt) && raw.updatedAt >= 0
         ? Math.min(8640000000000000, Math.floor(raw.updatedAt))
@@ -1337,7 +1578,7 @@ async function startServer(): Promise<void> {
             ? body.category.trim().slice(0, 60)
             : null;
 
-        if (!word || !meaning || word.length > 140 || meaning.length > 300) {
+        if (!word || !meaning || word.length > 200 || meaning.length > 800) {
           res.status(400).json({ error: 'Valid word and meaning are required.' });
           return;
         }
@@ -1370,8 +1611,9 @@ async function startServer(): Promise<void> {
           notes: meta.notes ?? null,
           updatedAt: meta.updatedAt || now,
         };
-        const cards = await db.addCard(req.authUid!, card);
-        res.status(201).json({ card, cards });
+        const single = req.query.single === '1';
+        const cards = await db.addCard(req.authUid!, card, single);
+        res.status(201).json(single ? { card } : { card, cards });
       } catch (err) {
         next(err);
       }
@@ -1401,7 +1643,7 @@ async function startServer(): Promise<void> {
             typeof r.category === 'string' && r.category.trim()
               ? r.category.trim().slice(0, 60)
               : null;
-          if (!word || !meaning || word.length > 140 || meaning.length > 300) return;
+          if (!word || !meaning || word.length > 200 || meaning.length > 800) return;
 
           const meta = extractOptionalCardMetadata(r, now + idx);
           const reviewCount =
@@ -1437,7 +1679,105 @@ async function startServer(): Promise<void> {
           return;
         }
         const cards = await db.bulkAddCards(req.authUid!, added);
-        res.status(201).json({ addedCount: added.length, cards });
+        res.status(201).json({ addedCount: added.length, addedCards: added, cards });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  // Build a validated CardPatch from a raw request payload
+  function buildValidatedCardPatch(
+    body: Record<string, unknown>
+  ): { patch?: CardPatch; error?: string } {
+    const patch: CardPatch = {};
+
+    if (typeof body.word === 'string') {
+      const w = body.word.trim();
+      if (!w || w.length > 200) {
+        return { error: 'Invalid word.' };
+      }
+      patch.word = w;
+    }
+    if (typeof body.meaning === 'string') {
+      const m = body.meaning.trim();
+      if (!m || m.length > 800) {
+        return { error: 'Invalid meaning.' };
+      }
+      patch.meaning = m;
+    }
+    if (body.category !== undefined) {
+      patch.category =
+        typeof body.category === 'string' && body.category.trim()
+          ? body.category.trim().slice(0, 60)
+          : null;
+    }
+    if (typeof body.reviewCount === 'number' && Number.isFinite(body.reviewCount)) {
+      patch.reviewCount = Math.max(0, Math.min(1000, Math.floor(body.reviewCount)));
+    }
+    if (typeof body.mastered === 'boolean') {
+      patch.mastered = body.mastered;
+    }
+
+    const meta = extractOptionalCardMetadata(body, 0);
+    if (meta.nextReviewAt !== undefined) patch.nextReviewAt = meta.nextReviewAt;
+    if (meta.lastReviewedAt !== undefined) patch.lastReviewedAt = meta.lastReviewedAt;
+    if (meta.intervalDays !== undefined) patch.intervalDays = meta.intervalDays;
+    if (meta.lapseCount !== undefined) patch.lapseCount = meta.lapseCount;
+    if (meta.example !== undefined) patch.example = meta.example;
+    if (meta.phonetic !== undefined) patch.phonetic = meta.phonetic;
+    if (meta.partOfSpeech !== undefined) patch.partOfSpeech = meta.partOfSpeech;
+    if (meta.synonyms !== undefined) patch.synonyms = meta.synonyms;
+    if (meta.antonyms !== undefined) patch.antonyms = meta.antonyms;
+    if (meta.notes !== undefined) patch.notes = meta.notes;
+    if (typeof body.updatedAt === 'number' && Number.isFinite(body.updatedAt) && body.updatedAt > 0) {
+      patch.updatedAt = meta.updatedAt;
+    }
+
+    return { patch };
+  }
+
+  // Must be registered BEFORE /api/cards/:cardId so "/bulk" isn't treated as a cardId
+  app.patch(
+    '/api/cards/bulk',
+    requireCsrfHeader,
+    requireAuth,
+    async (req: AuthedRequest, res: Response, next: NextFunction) => {
+      try {
+        const rawItems = Array.isArray(req.body?.items) ? req.body.items : [];
+        if (!rawItems.length || rawItems.length > 50) {
+          res.status(400).json({ error: 'Provide between 1 and 50 card updates.' });
+          return;
+        }
+
+        const validated: Array<{ cardId: string; patch: CardPatch }> = [];
+        for (const item of rawItems) {
+          if (!item || typeof item !== 'object') continue;
+          const r = item as Record<string, unknown>;
+          const cardId =
+            typeof r.cardId === 'string' && r.cardId.trim()
+              ? r.cardId.trim()
+              : typeof r.id === 'string' && r.id.trim()
+              ? r.id.trim()
+              : '';
+          if (!cardId || cardId.length > 120) continue;
+
+          const patchSource =
+            r.patch && typeof r.patch === 'object'
+              ? (r.patch as Record<string, unknown>)
+              : r;
+          const { patch, error } = buildValidatedCardPatch(patchSource);
+          if (error || !patch || Object.keys(patch).length === 0) continue;
+          validated.push({ cardId, patch });
+        }
+
+        if (!validated.length) {
+          res.status(400).json({ error: 'No valid card updates found.' });
+          return;
+        }
+
+        const updatedCards = await db.bulkUpdateCards(req.authUid!, validated);
+        res.json({ updatedCards });
       } catch (err) {
         next(err);
       }
@@ -1450,58 +1790,19 @@ async function startServer(): Promise<void> {
         string,
         unknown
       >;
-      const patch: CardPatch = {};
-
-      if (typeof body.word === 'string') {
-        const w = body.word.trim();
-        if (!w || w.length > 140) {
-          res.status(400).json({ error: 'Invalid word.' });
-          return;
-        }
-        patch.word = w;
-      }
-      if (typeof body.meaning === 'string') {
-        const m = body.meaning.trim();
-        if (!m || m.length > 300) {
-          res.status(400).json({ error: 'Invalid meaning.' });
-          return;
-        }
-        patch.meaning = m;
-      }
-      if (body.category !== undefined) {
-        patch.category =
-          typeof body.category === 'string' && body.category.trim()
-            ? body.category.trim().slice(0, 60)
-            : null;
-      }
-      if (typeof body.reviewCount === 'number' && Number.isFinite(body.reviewCount)) {
-        patch.reviewCount = Math.max(0, Math.min(1000, Math.floor(body.reviewCount)));
-      }
-      if (typeof body.mastered === 'boolean') {
-        patch.mastered = body.mastered;
+      const { patch, error } = buildValidatedCardPatch(body);
+      if (error || !patch) {
+        res.status(400).json({ error: error || 'Invalid patch.' });
+        return;
       }
 
-      const meta = extractOptionalCardMetadata(body, 0);
-      if (meta.nextReviewAt !== undefined) patch.nextReviewAt = meta.nextReviewAt;
-      if (meta.lastReviewedAt !== undefined) patch.lastReviewedAt = meta.lastReviewedAt;
-      if (meta.intervalDays !== undefined) patch.intervalDays = meta.intervalDays;
-      if (meta.lapseCount !== undefined) patch.lapseCount = meta.lapseCount;
-      if (meta.example !== undefined) patch.example = meta.example;
-      if (meta.phonetic !== undefined) patch.phonetic = meta.phonetic;
-      if (meta.partOfSpeech !== undefined) patch.partOfSpeech = meta.partOfSpeech;
-      if (meta.synonyms !== undefined) patch.synonyms = meta.synonyms;
-      if (meta.antonyms !== undefined) patch.antonyms = meta.antonyms;
-      if (meta.notes !== undefined) patch.notes = meta.notes;
-      if (typeof body.updatedAt === 'number' && Number.isFinite(body.updatedAt) && body.updatedAt > 0) {
-        patch.updatedAt = meta.updatedAt;
-      }
-
-      const result = await db.updateCard(req.authUid!, String(req.params.cardId), patch);
+      const single = req.query.single === '1';
+      const result = await db.updateCard(req.authUid!, String(req.params.cardId), patch, single);
       if (!result) {
         res.status(404).json({ error: 'Card not found.' });
         return;
       }
-      res.json(result);
+      res.json(single ? { card: result.card } : result);
     } catch (err) {
       next(err);
     }
@@ -1516,12 +1817,14 @@ async function startServer(): Promise<void> {
     requireAuth,
     async (req: AuthedRequest, res: Response, next: NextFunction) => {
       try {
-        const cards = await db.deleteCard(req.authUid!, String(req.params.cardId));
-        if (!cards) {
+        const cardId = String(req.params.cardId);
+        const single = req.query.single === '1';
+        const result = await db.deleteCard(req.authUid!, cardId, single);
+        if (!result.deleted) {
           res.status(404).json({ error: 'Card not found.' });
           return;
         }
-        res.json({ cards });
+        res.json(single ? { deletedId: cardId } : { cards: result.cards });
       } catch (err) {
         next(err);
       }
@@ -1539,7 +1842,11 @@ async function startServer(): Promise<void> {
       return;
     }
 
-    const cacheKey = rawWord.toLowerCase();
+    const accent: 'US' | 'UK' =
+      typeof req.query.accent === 'string' && req.query.accent.toUpperCase() === 'UK'
+        ? 'UK'
+        : 'US';
+    const cacheKey = `${accent}:${rawWord.toLowerCase()}`;
     const cached = ttsCache.get(cacheKey);
     if (cached) {
       res.setHeader('Content-Type', cached.contentType);
@@ -1574,10 +1881,23 @@ async function startServer(): Promise<void> {
             const data = (await dictRes.json()) as Array<{
               phonetics?: Array<{ audio?: string }>;
             }>;
-            const rawAudio = data?.[0]?.phonetics?.find((p) => Boolean(p?.audio))?.audio;
-            if (rawAudio) {
-              const audioUrl = rawAudio.startsWith('//') ? `https:${rawAudio}` : rawAudio;
-              const mp3Res = await fetchWithTimeout(audioUrl);
+            const audioUrls: string[] = [];
+            if (Array.isArray(data)) {
+              for (const entry of data) {
+                for (const p of entry?.phonetics || []) {
+                  if (typeof p?.audio === 'string' && p.audio.trim()) {
+                    const url = p.audio.trim();
+                    audioUrls.push(url.startsWith('//') ? `https:${url}` : url);
+                  }
+                }
+              }
+            }
+            const preferPattern = accent === 'UK' ? /[-_]uk(\.|\b|-)/i : /[-_]us(\.|\b|-)/i;
+            const matchedUrl = audioUrls.find((u) => preferPattern.test(u));
+            // For UK/US, only use an explicit accent match from dictionaryapi.dev or fall back to Google TTS with exact accent locale
+            const candidateUrl = matchedUrl || (accent === 'US' ? audioUrls[0] : undefined);
+            if (candidateUrl) {
+              const mp3Res = await fetchWithTimeout(candidateUrl);
               if (mp3Res.ok) {
                 const arr = await mp3Res.arrayBuffer();
                 if (arr.byteLength > 256) {
@@ -1592,26 +1912,30 @@ async function startServer(): Promise<void> {
         }
       }
 
-      // 2. Fallback to crisp English TTS MP3 stream (works for any word or phrase)
+      // 2. Fallback to crisp English TTS MP3 stream matching requested accent (then generic en)
       if (!audioBuf) {
-        try {
-          const ttsUrl = `https://translate.google.com/translate_tts?ie=UTF-8&tl=en&client=tw-ob&q=${encodeURIComponent(rawWord)}`;
-          const ttsRes = await fetchWithTimeout(ttsUrl, {
-            headers: {
-              'User-Agent':
-                'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1',
-              Referer: 'https://translate.google.com/',
-            },
-          });
-          if (ttsRes.ok) {
-            const arr = await ttsRes.arrayBuffer();
-            if (arr.byteLength > 256) {
-              audioBuf = Buffer.from(arr);
-              contentType = ttsRes.headers.get('content-type') || 'audio/mpeg';
+        const locales = accent === 'UK' ? ['en-GB', 'en'] : ['en-US', 'en'];
+        for (const tl of locales) {
+          if (audioBuf) break;
+          try {
+            const ttsUrl = `https://translate.google.com/translate_tts?ie=UTF-8&tl=${tl}&client=tw-ob&q=${encodeURIComponent(rawWord)}`;
+            const ttsRes = await fetchWithTimeout(ttsUrl, {
+              headers: {
+                'User-Agent':
+                  'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1',
+                Referer: 'https://translate.google.com/',
+              },
+            });
+            if (ttsRes.ok) {
+              const arr = await ttsRes.arrayBuffer();
+              if (arr.byteLength > 256) {
+                audioBuf = Buffer.from(arr);
+                contentType = ttsRes.headers.get('content-type') || 'audio/mpeg';
+              }
             }
+          } catch {
+            // Try next locale
           }
-        } catch {
-          // Handled below
         }
       }
 

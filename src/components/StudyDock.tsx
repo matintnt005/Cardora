@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -53,7 +54,7 @@ interface StudyDockProps {
   onSrsReview: (card: VocabCard, outcome: 'pass' | 'again') => Promise<void>;
   studyStats: UserStudyStats;
   dueQueueRequestTick: number;
-  focusDeckTick: number;
+  focusRequest: { cardId: string; tick: number } | null;
 }
 
 function hashNumber(str: string): number {
@@ -86,7 +87,7 @@ function readStoredAutoSpeak(): boolean {
   return localStorage.getItem('cardio_auto_pronounce') === '1';
 }
 
-export function StudyDock({
+export const StudyDock = memo(function StudyDock({
   lang,
   cards,
   categories,
@@ -99,7 +100,7 @@ export function StudyDock({
   onSrsReview,
   studyStats,
   dueQueueRequestTick,
-  focusDeckTick,
+  focusRequest,
 }: StudyDockProps) {
   const t = translations[lang];
   const isRtl = lang === 'fa';
@@ -117,6 +118,12 @@ export function StudyDock({
   const [sessionCompletedCount, setSessionCompletedCount] = useState<number>(0);
   const [sessionQueueIds, setSessionQueueIds] = useState<string[]>([]);
   const [queueCursor, setQueueCursor] = useState<number>(0);
+  const [sessionNow, setSessionNow] = useState<number>(() => Date.now());
+  const lastHandledFocusTickRef = useRef<number>(0);
+  const pendingFocusCardIdRef = useRef<string | null>(null);
+  const prevQueueKeyRef = useRef<string>(`${'due'}::${activeCategory}`);
+  const sessionQueueIdsRef = useRef<string[]>(sessionQueueIds);
+  sessionQueueIdsRef.current = sessionQueueIds;
 
   // Study Mode & Audio Preferences
   const [studyMode, setStudyMode] = useState<StudyMode>('flashcard');
@@ -173,6 +180,7 @@ export function StudyDock({
   // Honor Hero "Start Today's Review" CTA
   useEffect(() => {
     if (dueQueueRequestTick === 0) return;
+    setSessionNow(Date.now());
     setQueueMode('due');
     setSessionCompletedCount(0);
     setSessionLimit(dailyGoal);
@@ -184,20 +192,25 @@ export function StudyDock({
     setQuizChosenMeaning(null);
   }, [dueQueueRequestTick, dailyGoal]);
 
-  // When a specific card is focused from OrbitalStage / Library, ensure it is visible in Browse All if needed
+  // One-shot focus request from OrbitalStage or Library (never bounces out of Hardest Words)
   useEffect(() => {
-    if (focusDeckTick === 0 || !selectedCardId) return;
-    const inCurrentQueue = sessionQueueIds.includes(selectedCardId);
-    if (!inCurrentQueue) {
-      setQueueMode('all');
-    } else {
-      const idx = sessionQueueIds.indexOf(selectedCardId);
-      if (idx >= 0) {
-        setQueueCursor(idx);
-      }
+    if (!focusRequest || focusRequest.tick <= lastHandledFocusTickRef.current) {
+      return;
     }
-    setFlipped(false);
-  }, [focusDeckTick, selectedCardId, sessionQueueIds]);
+    lastHandledFocusTickRef.current = focusRequest.tick;
+    const targetId = focusRequest.cardId;
+    const currentQueue = sessionQueueIdsRef.current;
+    const existingIdx = currentQueue.indexOf(targetId);
+    if (existingIdx >= 0) {
+      pendingFocusCardIdRef.current = null;
+      setQueueCursor(existingIdx);
+      setFlipped(false);
+    } else {
+      pendingFocusCardIdRef.current = targetId;
+      setQueueMode('all');
+      setFlipped(false);
+    }
+  }, [focusRequest]);
 
   useEffect(() => {
     if (addingCat) {
@@ -210,8 +223,8 @@ export function StudyDock({
     [cards]
   );
   const dueAllCount = useMemo(
-    () => activeAllCards.filter((c) => isCardDueForReview(c)).length,
-    [activeAllCards]
+    () => activeAllCards.filter((c) => isCardDueForReview(c, sessionNow)).length,
+    [activeAllCards, sessionNow]
   );
   const hardestAllCount = useMemo(
     () => cards.filter((c) => (c.lapseCount || 0) > 0).length,
@@ -234,7 +247,7 @@ export function StudyDock({
   const poolCards = useMemo(() => {
     if (queueMode === 'due') {
       return categoryMatchedCards
-        .filter((c) => !c.mastered && isCardDueForReview(c))
+        .filter((c) => !c.mastered && isCardDueForReview(c, sessionNow))
         .sort((a, b) => {
           const aNext = a.nextReviewAt ?? 0;
           const bNext = b.nextReviewAt ?? 0;
@@ -252,30 +265,60 @@ export function StudyDock({
         );
     }
     return categoryMatchedCards.filter((c) => !c.mastered);
-  }, [categoryMatchedCards, queueMode]);
+  }, [categoryMatchedCards, queueMode, sessionNow]);
 
-  // Synchronize sessionQueueIds cleanly when pool changes without wiping re-queued offsets
+  // Single consolidated queue synchronization effect
   useEffect(() => {
     const poolIds = poolCards.map((c) => c.id);
+    const nextQueueKey = `${queueMode}::${activeCategory}`;
+    const modeOrCategoryChanged = prevQueueKeyRef.current !== nextQueueKey;
+
+    if (modeOrCategoryChanged) {
+      prevQueueKeyRef.current = nextQueueKey;
+      setSessionNow(Date.now());
+      setSessionQueueIds(poolIds);
+      const pendingId = pendingFocusCardIdRef.current;
+      if (pendingId) {
+        const targetIdx = poolIds.indexOf(pendingId);
+        setQueueCursor(targetIdx >= 0 ? targetIdx : 0);
+        if (targetIdx >= 0) {
+          pendingFocusCardIdRef.current = null;
+        }
+      } else {
+        setQueueCursor(0);
+      }
+      setFlipped(false);
+      setTypedAnswer('');
+      setHintStep(0);
+      setTypingStatus('idle');
+      setQuizChosenMeaning(null);
+      return;
+    }
+
     const poolSet = new Set(poolIds);
     setSessionQueueIds((prev) => {
       const kept = prev.filter((id) => poolSet.has(id));
       const keptSet = new Set(kept);
       const added = poolIds.filter((id) => !keptSet.has(id));
-      return [...kept, ...added];
+      const next = [...kept, ...added];
+      if (
+        next.length === prev.length &&
+        next.every((id, i) => id === prev[i])
+      ) {
+        return prev;
+      }
+      return next;
     });
-  }, [poolCards]);
 
-  // Rebuild queue order cleanly on explicit mode/category switches
-  useEffect(() => {
-    setSessionQueueIds(poolCards.map((c) => c.id));
-    setQueueCursor(0);
-    setFlipped(false);
-    setTypedAnswer('');
-    setHintStep(0);
-    setTypingStatus('idle');
-    setQuizChosenMeaning(null);
-  }, [queueMode, activeCategory]);
+    if (pendingFocusCardIdRef.current) {
+      const targetIdx = poolIds.indexOf(pendingFocusCardIdRef.current);
+      if (targetIdx >= 0) {
+        pendingFocusCardIdRef.current = null;
+        setQueueCursor(targetIdx);
+        setFlipped(false);
+      }
+    }
+  }, [poolCards, queueMode, activeCategory]);
 
   // Resolve active ordered cards list
   const orderedCards = useMemo(() => {
@@ -444,6 +487,9 @@ export function StudyDock({
   // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) {
+        return;
+      }
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -917,7 +963,7 @@ export function StudyDock({
                         void onRemoveCategory(cat);
                       }}
                       aria-label={t.removeCatAria}
-                      className="absolute -top-2 inset-inline-end-[-6px] flex h-5 w-5 items-center justify-center rounded-full border border-[#f87171] bg-[#1c1018] text-[#fca5a5] hover:bg-[#f87171] hover:text-black transition-colors cursor-pointer"
+                      className="absolute -top-2 end-[-6px] flex h-5 w-5 items-center justify-center rounded-full border border-[#f87171] bg-[#1c1018] text-[#fca5a5] hover:bg-[#f87171] hover:text-black transition-colors cursor-pointer"
                     >
                       <X className="h-3 w-3" aria-hidden="true" />
                     </button>
@@ -1288,6 +1334,7 @@ export function StudyDock({
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault();
+                    e.stopPropagation();
                     setFlipped((f) => !f);
                   }
                 }}
@@ -1559,4 +1606,4 @@ export function StudyDock({
       </div>
     </section>
   );
-}
+});

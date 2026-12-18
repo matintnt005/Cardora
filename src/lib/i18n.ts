@@ -211,6 +211,18 @@ export interface Translations {
   swipeAgainHint: string;
   reviewShortcutsHint: string;
   swipeMobileHint: string;
+  showMoreRemaining: TranslationFn1;
+  showAllBtn: string;
+  bulkEnrichBtn: TranslationFn1;
+  bulkEnrichProgress: TranslationFn2;
+  bulkEnrichCounts: TranslationFn2;
+  bulkEnrichPause: string;
+  bulkEnrichRateLimitWait: TranslationFn1;
+  bulkEnrichRateLimitedPaused: string;
+  bulkEnrichOfflineNotice: string;
+  bulkEnrichSummary: TranslationFn2;
+  bulkEnrichRetrySkipped: TranslationFn1;
+  bulkEnrichAllDone: string;
 }
 
 export const translations: Record<Lang, Translations> = {
@@ -246,12 +258,12 @@ export const translations: Record<Lang, Translations> = {
     orbitEmptyTitle: 'ذهن تو منتظر اولین ذره‌ی واژه است',
     orbitEmptySub: 'از فرم پایین کلمه‌ی جدید اضافه کن تا به‌صورت ذره‌ی طلایی از ذهن برانگیخته شود.',
     orbitSampleLabel: 'پیش‌نمایش',
-    stageLegendLabel: '۵ مرحله مرور:',
+    stageLegendLabel: '5 مرحله مرور:',
     stageLabel: (n) => `مرحله ${n + 1}`,
     tapToFlipCard: 'برای دیدن معنی روی کارت بزن',
     openInDeck: 'مرور در دسته',
     closeCard: 'بستن',
-    addStarterPack: 'افزودن ۶ واژه‌ی نمونه برای شروع',
+    addStarterPack: 'افزودن 6 واژه‌ی نمونه برای شروع',
     addingStarterPack: 'در حال افزودن...',
     cardsCount: (n) => `${n} کارت`,
     activeLabel: 'در حال مرور',
@@ -303,8 +315,8 @@ export const translations: Record<Lang, Translations> = {
     needBothAuth: 'یوزرنیم و پسورد رو کامل کن.',
     usernameTaken: 'این یوزرنیم قبلاً گرفته شده.',
     wrongCredentials: 'یوزرنیم یا پسورد اشتباهه.',
-    invalidUsername: 'یوزرنیم فقط می‌تونه حروف انگلیسی، عدد، نقطه، خط تیره یا زیرخط باشه (حداقل ۳ کاراکتر).',
-    passwordTooShort: 'پسورد باید حداقل ۶ کاراکتر باشه.',
+    invalidUsername: 'یوزرنیم فقط می‌تونه حروف انگلیسی، عدد، نقطه، خط تیره یا زیرخط باشه (حداقل 3 کاراکتر).',
+    passwordTooShort: 'پسورد باید حداقل 6 کاراکتر باشه.',
     tooManyRequests: 'تلاش‌های ناموفق زیاد بوده؛ کمی صبر کن و دوباره امتحان کن.',
     blurPasswordAria: 'تار کردن حرف‌به‌حرف رمز عبور',
     revealPasswordAria: 'نمایش حرف‌به‌حرف رمز عبور',
@@ -358,7 +370,7 @@ export const translations: Record<Lang, Translations> = {
     examplesHeader: 'جملات مثال',
     clickExampleToFill: 'روی هر مثال بزن تا به کارت اضافه شود',
     clickSynAntToToggle: 'روی کلمه‌ها بزن تا انتخاب شوند، یا با + سریع کارت بساز',
-    selectTopSyns: 'انتخاب ۶ مورد اول',
+    selectTopSyns: 'انتخاب 6 مورد اول',
     applySelectedToCard: 'اعمال انتخاب‌ها روی کارت',
     appliedToCardCount: (n) => `${n} مورد به کارت اضافه شد`,
     quickAddMeaningPlaceholder: 'معنی کوتاه برای کارت جدید...',
@@ -403,7 +415,7 @@ export const translations: Record<Lang, Translations> = {
     modeReverse: 'معکوس (FA → EN)',
     modeQuiz: 'تایپ و آزمون',
     subModeTyping: 'تایپ کلمه',
-    subModeChoices: 'آزمون ۴ گزینه‌ای',
+    subModeChoices: 'آزمون 4 گزینه‌ای',
     againBtn: 'دوباره / فراموش کردم',
     gotItLabel: (n, total) => `بلدمش (${n}/${total})`,
     hintBtn: 'راهنمایی',
@@ -419,8 +431,20 @@ export const translations: Record<Lang, Translations> = {
     autoPronounce: 'تلفظ خودکار',
     swipeGotItHint: 'بلدمش ✓',
     swipeAgainHint: 'دوباره ↺',
-    reviewShortcutsHint: 'Space: برگرداندن · ۱: دوباره · ۲ / Enter: بلدمش · ←/→: جابجایی · P: تلفظ',
+    reviewShortcutsHint: 'Space: برگرداندن · 1: دوباره · 2 / Enter: بلدمش · ←/→: جابجایی · P: تلفظ',
     swipeMobileHint: 'بزن تا برگردد · بکش به راست: بلدمش · بکش به چپ: دوباره',
+    showMoreRemaining: (n) => `نمایش بیشتر (${n} مورد باقی‌مانده)`,
+    showAllBtn: 'نمایش همه',
+    bulkEnrichBtn: (n) => `تکمیل خودکار همه ناقص‌ها (${n})`,
+    bulkEnrichProgress: (done, total) => `در حال تکمیل ${done} / ${total}`,
+    bulkEnrichCounts: (enriched, skipped) => `${enriched} تکمیل شد · ${skipped} رد شد`,
+    bulkEnrichPause: 'توقف موقت',
+    bulkEnrichRateLimitWait: (secs) => `محدودیت نرخ دیکشنری؛ ${secs} ثانیه صبر...`,
+    bulkEnrichRateLimitedPaused: 'به دلیل محدودیت دیکشنری متوقف شد. بعداً دوباره ادامه بده.',
+    bulkEnrichOfflineNotice: 'برای تکمیل خودکار با دیکشنری باید آنلاین باشی.',
+    bulkEnrichSummary: (enriched, skipped) => `پایان: ${enriched} کارت تکمیل شد، ${skipped} کارت بدون اطلاعات بیشتر.`,
+    bulkEnrichRetrySkipped: (n) => `تلاش مجدد برای ردشده‌ها (${n})`,
+    bulkEnrichAllDone: 'همه‌ی کارت‌ها اطلاعات کامل دارند.',
   },
   en: {
     brandName: 'Cardio Vocab',
@@ -629,6 +653,18 @@ export const translations: Record<Lang, Translations> = {
     swipeAgainHint: 'Again ↺',
     reviewShortcutsHint: 'Space: Flip · 1: Again · 2 / Enter: Got it · ←/→: Navigate · P: Pronounce',
     swipeMobileHint: 'Tap to flip · Swipe right: Got it · Swipe left: Again',
+    showMoreRemaining: (n) => `Show more (${n} remaining)`,
+    showAllBtn: 'Show all',
+    bulkEnrichBtn: (n) => `Auto-enrich all incomplete (${n})`,
+    bulkEnrichProgress: (done, total) => `Enriching ${done} / ${total}`,
+    bulkEnrichCounts: (enriched, skipped) => `${enriched} enriched · ${skipped} skipped`,
+    bulkEnrichPause: 'Pause',
+    bulkEnrichRateLimitWait: (secs) => `Dictionary rate limit hit; waiting ${secs}s...`,
+    bulkEnrichRateLimitedPaused: 'Paused due to dictionary rate limit. Resume when ready.',
+    bulkEnrichOfflineNotice: 'Go online to auto-enrich cards with the dictionary.',
+    bulkEnrichSummary: (enriched, skipped) => `Done: ${enriched} cards enriched, ${skipped} had no extra details.`,
+    bulkEnrichRetrySkipped: (n) => `Retry skipped (${n})`,
+    bulkEnrichAllDone: 'All cards already have full details.',
   },
 };
 

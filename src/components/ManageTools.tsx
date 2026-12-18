@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   BookOpen,
@@ -11,9 +11,12 @@ import {
   Layers,
   Loader2,
   Orbit,
+  Pause,
   Pencil,
   Plus,
+  RefreshCw,
   Search,
+  Sparkles,
   Tags,
   Trash2,
   Volume2,
@@ -33,6 +36,7 @@ import {
   exportCardsAsCsv,
   exportCardsAsJson,
   isCardDueForReview,
+  isCardMissingDetails,
   lookupEnglishWord,
   parseBulkLine,
   speakWord,
@@ -40,6 +44,7 @@ import {
 import { getYellowStageStyle } from './OrbitalStage';
 
 interface ManageToolsProps {
+  uid: string;
   lang: Lang;
   cards: VocabCard[];
   categories: string[];
@@ -54,6 +59,9 @@ interface ManageToolsProps {
     items: Array<{ word: string; meaning: string; category: string | null }>
   ) => Promise<void>;
   onUpdateCard: (cardId: string, patch: CardMutableFields) => Promise<void>;
+  onBulkEnrich: (
+    items: Array<{ cardId: string; patch: CardMutableFields }>
+  ) => Promise<void>;
   onDeleteCard: (cardId: string) => Promise<void>;
   onAutoCategorize: (
     onProgress: (done: number, total: number) => void
@@ -90,7 +98,40 @@ function createdAtTimestamp(card: VocabCard): number {
   return 0;
 }
 
-export function ManageTools({
+const INITIAL_VISIBLE_COUNT = 50;
+
+function loadNoExtraSet(uid: string): Set<string> {
+  if (typeof window === 'undefined' || !uid) return new Set();
+  try {
+    const raw = localStorage.getItem(`cardio_enrich_no_extra_${uid}`);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? new Set(parsed.filter((v): v is string => typeof v === 'string'))
+      : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+function saveNoExtraSet(uid: string, set: Set<string>): void {
+  if (typeof window === 'undefined' || !uid) return;
+  try {
+    if (set.size === 0) {
+      localStorage.removeItem(`cardio_enrich_no_extra_${uid}`);
+    } else {
+      localStorage.setItem(
+        `cardio_enrich_no_extra_${uid}`,
+        JSON.stringify(Array.from(set))
+      );
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export const ManageTools = memo(function ManageTools({
+  uid,
   lang,
   cards,
   categories,
@@ -98,6 +139,7 @@ export function ManageTools({
   onAddCard,
   onBulkAdd,
   onUpdateCard,
+  onBulkEnrich,
   onDeleteCard,
   onAutoCategorize,
   onExportPdf,
@@ -148,12 +190,28 @@ export function ManageTools({
   const [autoBusy, setAutoBusy] = useState(false);
   const [autoMsg, setAutoMsg] = useState<string | null>(null);
 
-  // Library filter, sort & row enrich state
+  // Library filter, sort, progressive rendering & row enrich state
   const [searchQuery, setSearchQuery] = useState('');
   const [libCategoryFilter, setLibCategoryFilter] = useState<string>('__all__');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [sortOption, setSortOption] = useState<SortOption>('newest');
+  const [visibleCount, setVisibleCount] = useState<number>(INITIAL_VISIBLE_COUNT);
   const [enrichingRowId, setEnrichingRowId] = useState<string | null>(null);
+
+  // Bulk auto-enrich state
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [noExtraIds, setNoExtraIds] = useState<Set<string>>(() => loadNoExtraSet(uid));
+  const [bulkEnrichRunning, setBulkEnrichRunning] = useState(false);
+  const [bulkEnrichDone, setBulkEnrichDone] = useState(0);
+  const [bulkEnrichTotal, setBulkEnrichTotal] = useState(0);
+  const [bulkEnrichEnriched, setBulkEnrichEnriched] = useState(0);
+  const [bulkEnrichSkipped, setBulkEnrichSkipped] = useState(0);
+  const [bulkEnrichWaitSecs, setBulkEnrichWaitSecs] = useState(0);
+  const [bulkEnrichNotice, setBulkEnrichNotice] = useState<string | null>(null);
+  const enrichAbortRef = useRef(false);
+  const unmountedRef = useRef(false);
 
   // Card Edit Modal state
   const [editingCard, setEditingCard] = useState<VocabCard | null>(null);
@@ -193,6 +251,37 @@ export function ManageTools({
       setLibCategoryFilter('__all__');
     }
   }, [categories, libCategoryFilter]);
+
+  // Track online status for offline-guarded bulk enrichment
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
+
+  // Reload skipped no-extra cache if user switches
+  useEffect(() => {
+    setNoExtraIds(loadNoExtraSet(uid));
+  }, [uid]);
+
+  // Abort bulk enrich loop cleanly on unmount
+  useEffect(() => {
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+      enrichAbortRef.current = true;
+    };
+  }, []);
+
+  // Reset progressive list window when filters/sort change
+  useEffect(() => {
+    setVisibleCount(INITIAL_VISIBLE_COUNT);
+  }, [searchQuery, libCategoryFilter, statusFilter, sortOption]);
 
   // Close edit modal on Escape
   useEffect(() => {
@@ -578,6 +667,196 @@ export function ManageTools({
     }
   };
 
+  const bulkEnrichCandidates = useMemo(
+    () => cards.filter((c) => !noExtraIds.has(c.id) && isCardMissingDetails(c)),
+    [cards, noExtraIds]
+  );
+
+  const waitWithAbort = useCallback(async (ms: number): Promise<boolean> => {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      if (enrichAbortRef.current || unmountedRef.current) return false;
+      const slice = Math.min(120, end - Date.now());
+      await new Promise((r) => setTimeout(r, slice));
+    }
+    return !enrichAbortRef.current && !unmountedRef.current;
+  }, []);
+
+  const handleStartBulkEnrich = useCallback(async () => {
+    if (bulkEnrichRunning) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setBulkEnrichNotice(t.bulkEnrichOfflineNotice);
+      return;
+    }
+
+    const targets = cards.filter((c) => !noExtraIds.has(c.id) && isCardMissingDetails(c));
+    if (!targets.length) {
+      setBulkEnrichNotice(t.bulkEnrichAllDone);
+      return;
+    }
+
+    enrichAbortRef.current = false;
+    setBulkEnrichRunning(true);
+    setBulkEnrichDone(0);
+    setBulkEnrichTotal(targets.length);
+    setBulkEnrichEnriched(0);
+    setBulkEnrichSkipped(0);
+    setBulkEnrichWaitSecs(0);
+    setBulkEnrichNotice(null);
+
+    let doneCount = 0;
+    let enrichedCount = 0;
+    let skippedCount = 0;
+    let rateLimitHits = 0;
+    let pausedForRateLimit = false;
+    const nextNoExtra = new Set(noExtraIds);
+    let pendingBatch: Array<{ cardId: string; patch: CardMutableFields }> = [];
+
+    const flushBatch = async () => {
+      if (!pendingBatch.length) return;
+      const toSend = pendingBatch;
+      pendingBatch = [];
+      try {
+        await onBulkEnrich(toSend);
+      } catch {
+        // Keep loop progressing; offline queue or server will surface transient failures
+      }
+    };
+
+    try {
+      for (let i = 0; i < targets.length; i++) {
+        if (enrichAbortRef.current || unmountedRef.current) break;
+        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+          if (!unmountedRef.current) {
+            setBulkEnrichNotice(t.bulkEnrichOfflineNotice);
+          }
+          break;
+        }
+
+        const card = targets[i];
+        if (i > 0) {
+          const ok = await waitWithAbort(450);
+          if (!ok) break;
+        }
+
+        let result: DictionaryResult | null = null;
+        try {
+          result = await lookupEnglishWord(card.word);
+          rateLimitHits = 0;
+        } catch (err) {
+          if (err instanceof Error && err.message === 'RATE_LIMITED') {
+            rateLimitHits += 1;
+            if (rateLimitHits >= 3) {
+              pausedForRateLimit = true;
+              break;
+            }
+            const waitSecs = rateLimitHits === 1 ? 10 : 20;
+            let completedWait = true;
+            for (let s = waitSecs; s > 0; s--) {
+              if (!unmountedRef.current) setBulkEnrichWaitSecs(s);
+              const ok = await waitWithAbort(1000);
+              if (!ok) {
+                completedWait = false;
+                break;
+              }
+            }
+            if (!unmountedRef.current) setBulkEnrichWaitSecs(0);
+            if (!completedWait) break;
+            // Retry the same card once after backing off
+            i -= 1;
+            continue;
+          }
+          result = null;
+        }
+
+        if (enrichAbortRef.current || unmountedRef.current) break;
+
+        const patch: CardMutableFields = {};
+        if (result) {
+          if (!card.phonetic?.trim() && result.phonetic?.trim()) {
+            patch.phonetic = result.phonetic.trim();
+          }
+          const firstPos = result.definitions[0]?.partOfSpeech?.trim();
+          if (!card.partOfSpeech?.trim() && firstPos) {
+            patch.partOfSpeech = firstPos;
+          }
+          const firstExample = result.examples[0]?.trim();
+          if (!card.example?.trim() && firstExample) {
+            patch.example = firstExample;
+          }
+          if (result.synonyms.length) {
+            const existingSyns = card.synonyms || [];
+            const mergedSyns = mergeUniqueWords(
+              existingSyns,
+              result.synonyms.slice(0, 12),
+              12
+            );
+            if (mergedSyns.length > existingSyns.length) {
+              patch.synonyms = mergedSyns;
+            }
+          }
+          if (result.antonyms.length) {
+            const existingAnts = card.antonyms || [];
+            const mergedAnts = mergeUniqueWords(
+              existingAnts,
+              result.antonyms.slice(0, 8),
+              8
+            );
+            if (mergedAnts.length > existingAnts.length) {
+              patch.antonyms = mergedAnts;
+            }
+          }
+        }
+
+        if (Object.keys(patch).length > 0) {
+          pendingBatch.push({ cardId: card.id, patch });
+          enrichedCount += 1;
+          if (pendingBatch.length >= 10) {
+            await flushBatch();
+          }
+        } else {
+          nextNoExtra.add(card.id);
+          skippedCount += 1;
+        }
+
+        doneCount += 1;
+        if (!unmountedRef.current) {
+          setBulkEnrichDone(doneCount);
+          setBulkEnrichEnriched(enrichedCount);
+          setBulkEnrichSkipped(skippedCount);
+        }
+      }
+
+      await flushBatch();
+      saveNoExtraSet(uid, nextNoExtra);
+      if (!unmountedRef.current) {
+        setNoExtraIds(new Set(nextNoExtra));
+        setBulkEnrichWaitSecs(0);
+        if (pausedForRateLimit) {
+          setBulkEnrichNotice(t.bulkEnrichRateLimitedPaused);
+        } else if (doneCount > 0) {
+          setBulkEnrichNotice(t.bulkEnrichSummary(enrichedCount, skippedCount));
+        }
+      }
+    } finally {
+      if (!unmountedRef.current) {
+        setBulkEnrichRunning(false);
+        setBulkEnrichWaitSecs(0);
+      }
+    }
+  }, [bulkEnrichRunning, cards, noExtraIds, onBulkEnrich, t, uid, waitWithAbort]);
+
+  const handlePauseBulkEnrich = useCallback(() => {
+    enrichAbortRef.current = true;
+  }, []);
+
+  const handleRetrySkippedEnrich = useCallback(() => {
+    const empty = new Set<string>();
+    saveNoExtraSet(uid, empty);
+    setNoExtraIds(empty);
+    setBulkEnrichNotice(null);
+  }, [uid]);
+
   const hasFiltersActive =
     Boolean(searchQuery.trim()) ||
     libCategoryFilter !== '__all__' ||
@@ -600,11 +879,7 @@ export function ManageTools({
       if (statusFilter === 'learning' && c.mastered) return false;
       if (statusFilter === 'mastered' && !c.mastered) return false;
       if (statusFilter === 'hardest' && (c.lapseCount || 0) <= 0) return false;
-      if (
-        statusFilter === 'missing' &&
-        (c.synonyms?.length || 0) > 0 &&
-        Boolean(c.example)
-      ) {
+      if (statusFilter === 'missing' && !isCardMissingDetails(c)) {
         return false;
       }
 
@@ -652,6 +927,20 @@ export function ManageTools({
       groupedCards: orderedKeys.map((key) => ({ category: key, items: map[key] })),
     };
   }, [cards, searchQuery, libCategoryFilter, statusFilter, sortOption, lang, t.noCategory]);
+
+  // Slice visible rows across groups for smooth 60fps progressive rendering
+  const visibleGroups = useMemo(() => {
+    let remaining = visibleCount;
+    const out: Array<{ category: string; total: number; items: VocabCard[] }> = [];
+    for (const g of groupedCards) {
+      if (remaining <= 0) break;
+      const slice = g.items.slice(0, remaining);
+      out.push({ category: g.category, total: g.items.length, items: slice });
+      remaining -= slice.length;
+    }
+    return out;
+  }, [groupedCards, visibleCount]);
+  const hiddenCount = Math.max(0, filteredCount - visibleCount);
 
   return (
     <section className="border-t border-white/[0.08] bg-black py-12 sm:py-16">
@@ -1352,6 +1641,81 @@ export function ManageTools({
               <p className="text-center text-xs text-white/75">{autoMsg}</p>
             )}
 
+            {/* Bulk Auto-Enrich Incomplete Cards */}
+            <div className="space-y-2 rounded-2xl border border-[#facc15]/20 bg-[#facc15]/[0.04] p-3">
+              {!bulkEnrichRunning ? (
+                <button
+                  type="button"
+                  disabled={!isOnline || bulkEnrichCandidates.length === 0}
+                  onClick={() => void handleStartBulkEnrich()}
+                  className="flex min-h-[40px] w-full items-center justify-center gap-2 rounded-full border border-[#facc15]/35 bg-[#facc15]/10 px-3 py-2 text-xs font-semibold text-[#fef08a] hover:bg-[#facc15]/20 disabled:cursor-not-allowed disabled:opacity-45 transition-colors cursor-pointer"
+                >
+                  <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>
+                    {bulkEnrichCandidates.length > 0
+                      ? t.bulkEnrichBtn(bulkEnrichCandidates.length)
+                      : t.bulkEnrichAllDone}
+                  </span>
+                </button>
+              ) : (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold text-[#fef08a] font-mono-nums">
+                      {t.bulkEnrichProgress(bulkEnrichDone, bulkEnrichTotal)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handlePauseBulkEnrich}
+                      className="inline-flex min-h-[30px] items-center gap-1 rounded-full border border-white/20 bg-white/[0.08] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-white/[0.15] cursor-pointer"
+                    >
+                      <Pause className="h-3 w-3" aria-hidden="true" />
+                      <span>{t.bulkEnrichPause}</span>
+                    </button>
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                    <div
+                      style={{
+                        width: `${
+                          bulkEnrichTotal > 0
+                            ? Math.min(100, Math.round((bulkEnrichDone / bulkEnrichTotal) * 100))
+                            : 0
+                        }%`,
+                      }}
+                      className="h-full rounded-full bg-gradient-to-r from-[#fde047] to-[#f59e0b] transition-all duration-300"
+                    />
+                  </div>
+                  <p className="text-[11px] text-white/75 font-mono-nums">
+                    {bulkEnrichWaitSecs > 0
+                      ? t.bulkEnrichRateLimitWait(bulkEnrichWaitSecs)
+                      : t.bulkEnrichCounts(bulkEnrichEnriched, bulkEnrichSkipped)}
+                  </p>
+                </div>
+              )}
+
+              {!isOnline && (
+                <p className="text-center text-[11px] text-amber-300/90">
+                  {t.bulkEnrichOfflineNotice}
+                </p>
+              )}
+
+              {bulkEnrichNotice && (
+                <p className="text-center text-[11px] text-white/80">
+                  {bulkEnrichNotice}
+                </p>
+              )}
+
+              {!bulkEnrichRunning && noExtraIds.size > 0 && (
+                <button
+                  type="button"
+                  onClick={handleRetrySkippedEnrich}
+                  className="flex min-h-[32px] w-full items-center justify-center gap-1.5 rounded-full border border-white/12 bg-white/[0.03] px-3 py-1 text-[11px] text-white/75 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
+                >
+                  <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                  <span>{t.bulkEnrichRetrySkipped(noExtraIds.size)}</span>
+                </button>
+              )}
+            </div>
+
             <button
               type="button"
               onClick={onExportPdf}
@@ -1398,7 +1762,7 @@ export function ManageTools({
             {/* Instant Library Search */}
             <div className="relative w-full sm:w-64">
               <Search
-                className="pointer-events-none absolute top-1/2 inset-inline-start-3 h-3.5 w-3.5 -translate-y-1/2 text-white/65"
+                className="pointer-events-none absolute top-1/2 start-3 h-3.5 w-3.5 -translate-y-1/2 text-white/65"
                 aria-hidden="true"
               />
               <input
@@ -1461,14 +1825,14 @@ export function ManageTools({
             </div>
           ) : (
             <div className="space-y-6">
-              {groupedCards.map((group) => (
+              {visibleGroups.map((group) => (
                 <div key={group.category}>
                   <div className="mb-2 flex items-center justify-between border-b border-white/15 pb-2 text-xs">
                     <span className="font-semibold text-[#fef08a]">
                       {group.category}
                     </span>
                     <span className="font-mono-nums font-medium text-white/80">
-                      {group.items.length}
+                      {group.total}
                     </span>
                   </div>
 
@@ -1477,8 +1841,7 @@ export function ManageTools({
                       const rowStage = getYellowStageStyle(card.reviewCount);
                       const isMastered = Boolean(card.mastered);
                       const isDue = !isMastered && isCardDueForReview(card);
-                      const missingDetails =
-                        (card.synonyms?.length || 0) === 0 || !card.example;
+                      const missingDetails = isCardMissingDetails(card);
 
                       return (
                         <div
@@ -1626,6 +1989,27 @@ export function ManageTools({
                   </div>
                 </div>
               ))}
+
+              {hiddenCount > 0 && (
+                <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setVisibleCount((prev) => prev + INITIAL_VISIBLE_COUNT)
+                    }
+                    className="min-h-[40px] rounded-full border border-white/20 bg-white/[0.06] px-5 py-2 text-xs font-semibold text-white hover:bg-white/[0.12] transition-colors cursor-pointer"
+                  >
+                    {t.showMoreRemaining(hiddenCount)}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setVisibleCount(filteredCount)}
+                    className="min-h-[40px] rounded-full border border-[#facc15]/35 bg-[#facc15]/10 px-4 py-2 text-xs font-medium text-[#fef08a] hover:bg-[#facc15]/20 transition-colors cursor-pointer"
+                  >
+                    {t.showAllBtn}
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -1955,4 +2339,4 @@ export function ManageTools({
       )}
     </section>
   );
-}
+});

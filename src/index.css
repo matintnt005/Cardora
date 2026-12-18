@@ -1,4 +1,3 @@
-@import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&display=swap');
 @import "tailwindcss";
 
 @layer base {
@@ -287,18 +286,14 @@ html[lang="fa"] .font-editorial {
 }
 
 @media print {
-  body * {
-    visibility: hidden;
-  }
-  #print-area,
-  #print-area * {
-    visibility: visible;
+  #root > :not(#print-area),
+  header,
+  [role="status"] {
+    display: none !important;
   }
   #print-area {
     display: block !important;
-    position: absolute;
-    top: 0;
-    left: 0;
+    position: static;
     width: 100%;
     background: #ffffff;
     color: #111111;

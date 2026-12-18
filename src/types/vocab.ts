@@ -30,6 +30,8 @@ export interface VocabCard {
 export interface DictionaryResult {
   phonetic?: string;
   audioUrl?: string;
+  usAudioUrl?: string;
+  ukAudioUrl?: string;
   definitions: Array<{
     partOfSpeech: string;
     definition: string;
