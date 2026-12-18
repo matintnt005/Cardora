@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { createPortal } from 'react-dom';
 import { ArrowLeft, ArrowRight, Eye, EyeOff } from 'lucide-react';
 import type { Gender, Lang } from '../types/vocab';
 import { PREVIEW_ORBIT_WORDS, translations } from '../lib/i18n';
@@ -7,7 +8,10 @@ import {
   signUpWithUsername,
   type WorkspaceSnapshot,
 } from '../lib/api';
-import { TransparentPortrait } from './TransparentPortrait';
+import {
+  TransparentPortrait,
+  type PortraitExpression,
+} from './TransparentPortrait';
 
 interface AuthViewProps {
   lang: Lang;
@@ -24,6 +28,75 @@ interface TravellingEyeState {
   durationMs: number;
 }
 
+type SlingshotPhase = 'idle' | 'dropping' | 'stretching' | 'launching';
+
+interface CradledLetter {
+  char: string;
+  x: number;
+  y: number;
+  tiltDeg: number;
+  delayMs: number;
+}
+
+interface FlyingLetter {
+  id: number;
+  char: string;
+  startX: number;
+  startY: number;
+  fontSize: number;
+  startRot: number;
+  tx: number;
+  ty: number;
+  scale: number;
+  rot: number;
+  delayMs: number;
+  durationMs: number;
+}
+
+function clamp(val: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, val));
+}
+
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+function hashSeed(str: string, index: number): number {
+  let h = 2166136261 ^ index;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return ((h >>> 0) % 10000) / 10000;
+}
+
+function computeCurvePoint(
+  t: number,
+  ropeWidth: number,
+  curveMidY: number
+): { x: number; y: number; tiltDeg: number } {
+  const x =
+    (1 - t) * (1 - t) * 8 +
+    2 * (1 - t) * t * (ropeWidth / 2) +
+    t * t * (ropeWidth - 8);
+  const y = 8 + 2 * t * (1 - t) * (curveMidY - 8);
+  const dydt = 2 * (1 - 2 * t) * (curveMidY - 8);
+  const dxdt = Math.max(1, ropeWidth - 16);
+  const tiltDeg = clamp(
+    Math.atan2(dydt, dxdt) * (180 / Math.PI) * 0.75,
+    -28,
+    28
+  );
+  return { x, y, tiltDeg };
+}
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
+  );
+}
+
 export function AuthView({
   lang,
   gender,
@@ -33,17 +106,37 @@ export function AuthView({
   const t = translations[lang];
   const [mode, setMode] = useState<'login' | 'signup'>('login');
   const [flipped, setFlipped] = useState(false);
-  const [transitioning, setTransitioning] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [passwordFocused, setPasswordFocused] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Weighted username spring bounce when typing new characters
+  // Slingshot transition state machine
+  const [slingshotPhase, setSlingshotPhase] = useState<SlingshotPhase>('idle');
+  const [cradledLetters, setCradledLetters] = useState<CradledLetter[]>([]);
+  const [isTrembling, setIsTrembling] = useState(false);
+  const [isTensionRed, setIsTensionRed] = useState(false);
+  const [flyingLetters, setFlyingLetters] = useState<FlyingLetter[]>([]);
+  const [ropeTension, setRopeTension] = useState(0); // 0 = golden, 1 = fiery orange
+
+  // Weighted username spring bounce + dynamic rope width measurement
   const [weightBounce, setWeightBounce] = useState(0);
+  const [containerWidth, setContainerWidth] = useState(320);
+  const [measuredBaseTextWidth, setMeasuredBaseTextWidth] = useState(0);
   const prevUsernameLenRef = useRef(0);
   const bounceTimeoutRef = useRef<number | null>(null);
+  const frontInnerRef = useRef<HTMLDivElement | null>(null);
+  const textMirrorRef = useRef<HTMLSpanElement | null>(null);
+  const ropeSvgRef = useRef<SVGSVGElement | null>(null);
+  const mainPathRef = useRef<SVGPathElement | null>(null);
+  const glowPathRef = useRef<SVGPathElement | null>(null);
+  const ropeStopMidRef = useRef<SVGStopElement | null>(null);
+  const ropeStopStartRef = useRef<SVGStopElement | null>(null);
+  const cradledRefs = useRef<Array<HTMLSpanElement | null>>([]);
+  const slingshotTimersRef = useRef<number[]>([]);
+  const ropeRafRef = useRef<number | null>(null);
+  const currentMidYRef = useRef<number>(8);
 
   // Per-character password blur state + travelling eye sweep animation
   const [isPasswordBlurred, setIsPasswordBlurred] = useState(true);
@@ -63,14 +156,19 @@ export function AuthView({
   const eyeBtnRef = useRef<HTMLButtonElement | null>(null);
   const charRefs = useRef<Array<HTMLSpanElement | null>>([]);
   const sweepRunIdRef = useRef(0);
-  const flipTimerRef = useRef<number | null>(null);
   const focusPasswordTimerRef = useRef<number | null>(null);
 
   const previewRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const stageRef = useRef<HTMLDivElement | null>(null);
 
-  // Portrait closes its eyes while user is entering password
-  const portraitEyesClosed = flipped || passwordFocused;
+  // Expression priority: focus closes eyes, high-tension/launch smirks, flipped idle closes eyes
+  const portraitExpression: PortraitExpression = passwordFocused
+    ? 'closed'
+    : isTensionRed || slingshotPhase === 'launching'
+    ? 'smirk'
+    : flipped
+    ? 'closed'
+    : 'open';
 
   // Trigger a tiny downward weight bounce every time a character is added to username
   const handleUsernameChange = (nextVal: string) => {
@@ -132,8 +230,11 @@ export function AuthView({
 
     const wrapRect = wrapEl.getBoundingClientRect();
     const btnRect = btnEl.getBoundingClientRect();
-    const dockX = btnRect.left - wrapRect.left + btnRect.width / 2;
-    const dockY = btnRect.top - wrapRect.top + btnRect.height / 2;
+    const visualRect = visualLayerRef.current?.getBoundingClientRect() ?? null;
+    const dockX =
+      btnRect.left - wrapRect.left - wrapEl.clientLeft + btnRect.width / 2;
+    const dockY =
+      btnRect.top - wrapRect.top - wrapEl.clientTop + btnRect.height / 2;
 
     const wait = (ms: number) =>
       new Promise<void>((resolve) => {
@@ -157,13 +258,23 @@ export function AuthView({
     // Medium, graceful pace so each letter blurring is clearly visible and satisfying
     const stepMs = total <= 12 ? 155 : Math.max(90, Math.round(1860 / total));
 
+    const minCx = visualRect
+      ? visualRect.left - wrapRect.left - wrapEl.clientLeft + 14
+      : 14;
+    const maxCx = visualRect
+      ? visualRect.right - wrapRect.left - wrapEl.clientLeft - 14
+      : wrapEl.clientWidth - 14;
+
     for (let i = 0; i < total; i++) {
       if (sweepRunIdRef.current !== runId) return;
       const charEl = charRefs.current[i];
       if (charEl) {
         const cRect = charEl.getBoundingClientRect();
-        const cx = cRect.left - wrapRect.left + cRect.width / 2;
-        const cy = cRect.top - wrapRect.top + cRect.height / 2 - 14;
+        const rawCx =
+          cRect.left - wrapRect.left - wrapEl.clientLeft + cRect.width / 2;
+        const cx = Math.max(minCx, Math.min(maxCx, rawCx));
+        const cy =
+          cRect.top - wrapRect.top - wrapEl.clientTop + cRect.height / 2;
         const moveDur = i === 0 ? 240 : Math.max(85, stepMs - 18);
 
         setTravellingEye({
@@ -208,15 +319,103 @@ export function AuthView({
     setTravellingEye((prev) => ({ ...prev, active: false }));
   };
 
-  // Cleanup timeouts/sweeps on unmount
+  // Track real inner width of auth card front face for dynamic rope scaling
+  useEffect(() => {
+    const el = frontInnerRef.current;
+    if (!el) return;
+    const updateWidth = () => {
+      if (el.clientWidth > 0) {
+        setContainerWidth(el.clientWidth);
+      }
+    };
+    updateWidth();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(updateWidth);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    window.addEventListener('resize', updateWidth);
+    return () => window.removeEventListener('resize', updateWidth);
+  }, []);
+
+  // Measure hidden mirror text width at base 18px on every username/language change
+  useLayoutEffect(() => {
+    const measure = () => {
+      const w = textMirrorRef.current?.getBoundingClientRect().width ?? 0;
+      setMeasuredBaseTextWidth(w);
+    };
+    measure();
+    let cancelled = false;
+    if (typeof document !== 'undefined' && document.fonts?.ready) {
+      void document.fonts.ready.then(() => {
+        if (!cancelled) measure();
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [username, t.usernameLabel, flipped, mode]);
+
+  const clearSlingshotTimers = useCallback(() => {
+    slingshotTimersRef.current.forEach((id) => window.clearTimeout(id));
+    slingshotTimersRef.current = [];
+    if (ropeRafRef.current !== null) {
+      window.cancelAnimationFrame(ropeRafRef.current);
+      ropeRafRef.current = null;
+    }
+    if (focusPasswordTimerRef.current) {
+      window.clearTimeout(focusPasswordTimerRef.current);
+      focusPasswordTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleSlingshotTimeout = useCallback((fn: () => void, ms: number) => {
+    const id = window.setTimeout(fn, ms);
+    slingshotTimersRef.current.push(id);
+    return id;
+  }, []);
+
+  const applyRopeMidY = useCallback((width: number, midY: number, tension = 0) => {
+    currentMidYRef.current = midY;
+    const d = `M 8 8 Q ${(width / 2).toFixed(1)} ${midY.toFixed(1)} ${(width - 8).toFixed(1)} 8`;
+    mainPathRef.current?.setAttribute('d', d);
+    if (glowPathRef.current) {
+      glowPathRef.current.setAttribute('d', d);
+      glowPathRef.current.setAttribute('stroke-width', (5 + tension * 4.5).toFixed(2));
+      glowPathRef.current.setAttribute('opacity', (0.28 + tension * 0.34).toFixed(3));
+    }
+    if (ropeStopStartRef.current && ropeStopMidRef.current) {
+      // Shift from golden (#fef08a / #fde047) to fiery amber/orange (#f59e0b / #ea580c) under tension
+      ropeStopStartRef.current.setAttribute(
+        'stop-color',
+        tension > 0.45 ? '#fde047' : '#fef08a'
+      );
+      ropeStopMidRef.current.setAttribute(
+        'stop-color',
+        tension > 0.72 ? '#ea580c' : tension > 0.3 ? '#f59e0b' : '#fde047'
+      );
+    }
+  }, []);
+
+  const cancelSlingshot = useCallback(() => {
+    clearSlingshotTimers();
+    setSlingshotPhase('idle');
+    setCradledLetters([]);
+    setIsTrembling(false);
+    setIsTensionRed(false);
+    setFlyingLetters([]);
+    setRopeTension(0);
+    cradledRefs.current = [];
+  }, [clearSlingshotTimers]);
+
+  // Cleanup timeouts/sweeps/slingshot on unmount
   useEffect(() => {
     return () => {
       sweepRunIdRef.current += 1;
+      clearSlingshotTimers();
       if (bounceTimeoutRef.current) window.clearTimeout(bounceTimeoutRef.current);
-      if (flipTimerRef.current) window.clearTimeout(flipTimerRef.current);
-      if (focusPasswordTimerRef.current) window.clearTimeout(focusPasswordTimerRef.current);
     };
-  }, []);
+  }, [clearSlingshotTimers]);
 
   // Subtle decorative orbit on auth screen to showcase the signature visual motif
   useEffect(() => {
@@ -272,24 +471,12 @@ export function AuthView({
     return () => cancelAnimationFrame(rafId);
   }, []);
 
-  const clearTransitionTimers = () => {
-    if (flipTimerRef.current) {
-      window.clearTimeout(flipTimerRef.current);
-      flipTimerRef.current = null;
-    }
-    if (focusPasswordTimerRef.current) {
-      window.clearTimeout(focusPasswordTimerRef.current);
-      focusPasswordTimerRef.current = null;
-    }
-  };
-
   const switchMode = (next: 'login' | 'signup') => {
-    clearTransitionTimers();
+    cancelSlingshot();
     sweepRunIdRef.current += 1;
     setMode(next);
     setError(null);
     setFlipped(false);
-    setTransitioning(false);
     setPassword('');
     setBlurredChars([]);
     setIsPasswordBlurred(true);
@@ -297,8 +484,37 @@ export function AuthView({
     setActiveSweepIndex(null);
   };
 
+  // Dynamic rope width + adaptive font size so long usernames (up to 30 chars) stay strictly between circular pins
+  const maxRopeWidth =
+    containerWidth >= 200 ? Math.max(200, containerWidth - 28) : containerWidth;
+  const minRopeWidth = Math.min(180, maxRopeWidth);
+  const availableTextWidth = Math.max(120, maxRopeWidth - 40);
+  const scaleRatio =
+    measuredBaseTextWidth > availableTextWidth && measuredBaseTextWidth > 0
+      ? availableTextWidth / measuredBaseTextWidth
+      : 1;
+  const adaptiveFontSize = Math.max(12.5, Math.min(18, 18 * scaleRatio));
+  const effectiveTextWidth = measuredBaseTextWidth * (adaptiveFontSize / 18);
+  const ropeWidth = Math.round(
+    Math.min(maxRopeWidth, Math.max(minRopeWidth, Math.ceil(effectiveTextWidth) + 42))
+  );
+  const inputWidth = Math.max(120, ropeWidth - 28);
+
+  // Weight physics for username underline: gently capped sag keeps curve cleanly above Continue button
+  const baseSag = Math.min(18, username.length * 0.85);
+  const totalSag = Math.max(0, baseSag + weightBounce);
+  const restingMidY = Math.min(44, 8 + totalSag * 1.65);
+  const textDropY = totalSag * 0.36;
+
+  // Keep SVG rope aligned to restingMidY when idle
+  useEffect(() => {
+    if (slingshotPhase === 'idle') {
+      applyRopeMidY(ropeWidth, restingMidY, username.length > 7 ? 0.25 : 0);
+    }
+  }, [slingshotPhase, ropeWidth, restingMidY, username.length, applyRopeMidY]);
+
   const handleToPassword = () => {
-    if (transitioning) return;
+    if (slingshotPhase !== 'idle' || flipped) return;
     setError(null);
     const trimmed = username.trim();
     if (!trimmed) {
@@ -312,17 +528,214 @@ export function AuthView({
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
-    clearTransitionTimers();
-    setTransitioning(true);
-    flipTimerRef.current = window.setTimeout(() => {
-      flipTimerRef.current = null;
-      setTransitioning(false);
+
+    clearSlingshotTimers();
+
+    if (prefersReducedMotion()) {
       setFlipped(true);
       focusPasswordTimerRef.current = window.setTimeout(() => {
         focusPasswordTimerRef.current = null;
         passwordRef.current?.focus();
       }, 280);
-    }, 520);
+      return;
+    }
+
+    const activeRopeWidth = ropeWidth;
+    const chars = trimmed.split('');
+    const N = chars.length;
+    const span = Math.min(0.84, Math.max(0.28, N * 0.06));
+    const startMidY = restingMidY;
+    const dropMidY = 44 + Math.min(10, Math.round(N * 0.35)); // ~45..54px
+    const stretchMidY = 74 + Math.min(16, Math.round(N * 0.55)); // ~75..90px
+
+    // Initial flat positions centered above the rope (matching the input line baseline)
+    const flatSpanPx = Math.min(activeRopeWidth - 36, Math.max(24, effectiveTextWidth));
+    const initialLetters: CradledLetter[] = chars.map((ch, i) => {
+      const frac = N === 1 ? 0.5 : i / (N - 1);
+      const flatX = activeRopeWidth / 2 - flatSpanPx / 2 + frac * flatSpanPx;
+      const centerDist = Math.abs(frac - 0.5) * 2;
+      return {
+        char: ch,
+        x: flatX,
+        y: -14 + textDropY,
+        tiltDeg: 0,
+        delayMs: Math.round(centerDist * 26),
+      };
+    });
+
+    cradledRefs.current = new Array(N).fill(null);
+    setCradledLetters(initialLetters);
+    setSlingshotPhase('dropping');
+    setIsTrembling(false);
+    setIsTensionRed(false);
+    setRopeTension(0.15);
+
+    // Animate Phase 1 ('dropping' 0 -> 380ms) + Phase 2 ('stretching' 380 -> 1150ms) smoothly via rAF
+    const phaseStart = performance.now();
+
+    const updateCradledDOM = (midY: number, progressToCurve: number, pullInFactor: number) => {
+      for (let i = 0; i < N; i++) {
+        const el = cradledRefs.current[i];
+        if (!el) continue;
+        const frac = N === 1 ? 0.5 : i / (N - 1);
+        const effSpan = span * pullInFactor;
+        const tCurve = N === 1 ? 0.5 : 0.5 - effSpan / 2 + frac * effSpan;
+        const curvePt = computeCurvePoint(tCurve, activeRopeWidth, midY);
+
+        const flatX = activeRopeWidth / 2 - flatSpanPx / 2 + frac * flatSpanPx;
+        const flatY = -14 + textDropY;
+
+        const targetX = curvePt.x;
+        // Rest letter baseline just slightly above the curve line inside the slingshot bowl
+        const targetY = curvePt.y - 11;
+
+        const x = lerp(flatX, targetX, progressToCurve);
+        const y = lerp(flatY, targetY, progressToCurve);
+        const tilt = lerp(0, curvePt.tiltDeg, progressToCurve);
+
+        el.style.transform = `translate3d(${(x - activeRopeWidth / 2).toFixed(1)}px, ${y.toFixed(1)}px, 0) translateX(-50%) rotate(${tilt.toFixed(1)}deg)`;
+        el.dataset.tilt = tilt.toFixed(2);
+      }
+    };
+
+    const tickSlingshot = (now: number) => {
+      const elapsed = now - phaseStart;
+
+      if (elapsed <= 380) {
+        // Phase 1: letters accelerate downward onto the curved rope pouch + tiny impact catch wobble
+        const p = clamp(elapsed / 380, 0, 1);
+        // cubic-bezier(0.32, 0, 0.67, 0)-like gravity drop
+        const easeDrop = p < 0.78 ? Math.pow(p / 0.78, 1.9) : 1 + Math.sin(((p - 0.78) / 0.22) * Math.PI) * 0.08;
+        const ropeMid = lerp(startMidY, dropMidY, easeDrop);
+        const tension = lerp(0.12, 0.42, clamp(p, 0, 1));
+        applyRopeMidY(activeRopeWidth, ropeMid, tension);
+        updateCradledDOM(ropeMid, clamp(easeDrop, 0, 1), lerp(1, 0.96, p));
+        ropeRafRef.current = window.requestAnimationFrame(tickSlingshot);
+        return;
+      }
+
+      if (elapsed <= 1150) {
+        // Phase 2: progressive slingshot pull-back from 380 -> 1150ms
+        const p = clamp((elapsed - 380) / 770, 0, 1);
+        const easePull = 1 - Math.pow(1 - p, 1.85);
+        const ropeMid = lerp(dropMidY, stretchMidY, easePull);
+        const tension = lerp(0.42, 1, easePull);
+        applyRopeMidY(activeRopeWidth, ropeMid, tension);
+        updateCradledDOM(ropeMid, 1, lerp(0.96, 0.86, easePull));
+        ropeRafRef.current = window.requestAnimationFrame(tickSlingshot);
+        return;
+      }
+
+      ropeRafRef.current = null;
+    };
+
+    ropeRafRef.current = window.requestAnimationFrame(tickSlingshot);
+
+    // Transition to 'stretching' at 380ms
+    scheduleSlingshotTimeout(() => {
+      setSlingshotPhase('stretching');
+      setRopeTension(0.65);
+    }, 380);
+
+    // High-frequency tension tremble & orange-red smirk during final ~380ms (770ms -> 1150ms)
+    scheduleSlingshotTimeout(() => {
+      setIsTrembling(true);
+      setIsTensionRed(true);
+      setRopeTension(1);
+    }, 770);
+
+    // Phase 3: Snap release + Portal face-launch + Simultaneous Option A Card Flip at 1150ms
+    scheduleSlingshotTimeout(() => {
+      if (ropeRafRef.current !== null) {
+        window.cancelAnimationFrame(ropeRafRef.current);
+        ropeRafRef.current = null;
+      }
+      setIsTrembling(false);
+
+      // Measure live viewport bounding rect of every cradled letter right before hiding them
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const isLong = N > 16;
+      const launched: FlyingLetter[] = [];
+
+      for (let i = 0; i < N; i++) {
+        const el = cradledRefs.current[i];
+        const norm = N === 1 ? 0 : (i / (N - 1)) * 2 - 1; // -1..+1
+        const r1 = hashSeed(trimmed, i * 3 + 1);
+        const r2 = hashSeed(trimmed, i * 3 + 2);
+        const r3 = hashSeed(trimmed, i * 5 + 3);
+        const r4 = hashSeed(trimmed, i * 7 + 4);
+        const rect = el?.getBoundingClientRect();
+        const startX = rect ? rect.left + rect.width / 2 : vw / 2 + norm * 60;
+        const startY = rect ? rect.top + rect.height / 2 : vh / 2;
+        const startRot = el ? Number(el.dataset.tilt || '0') : 0;
+
+        // Radial cone blasting outward toward the viewer's face
+        const centerBoost = norm === 0 ? (r1 > 0.5 ? 0.25 : -0.25) : 0;
+        const tx =
+          (norm + centerBoost) * (vw * 0.42) + (r1 - 0.5) * (vw * 0.16);
+        const ty =
+          (r2 - 0.56) * (vh * 0.62) - (1 - Math.abs(norm)) * (vh * 0.14);
+        const scale = isLong ? 3.8 + r3 * 2.4 : 4.5 + r3 * 4.0;
+        const rotSign = norm >= 0 ? 1 : -1;
+        const rot = rotSign * (25 + r4 * 70);
+        const delayMs = Math.min(55, Math.round(Math.abs(norm) * 42 + r2 * 13));
+        const durationMs = 840 + Math.round(r3 * 80);
+
+        launched.push({
+          id: i,
+          char: chars[i],
+          startX,
+          startY,
+          fontSize: adaptiveFontSize,
+          startRot,
+          tx,
+          ty,
+          scale,
+          rot,
+          delayMs,
+          durationMs,
+        });
+      }
+
+      setFlyingLetters(launched);
+      setCradledLetters([]);
+      setSlingshotPhase('launching');
+      setRopeTension(0);
+
+      // Simultaneous Option A card flip to Password face
+      setFlipped(true);
+
+      // Springy damped elastic rope snap-back upward past y=8 then settle flat (~480ms)
+      const releaseStart = performance.now();
+      const releaseFromMidY = currentMidYRef.current;
+      const tickSnapBack = (now: number) => {
+        const p = clamp((now - releaseStart) / 480, 0, 1);
+        const damped = Math.exp(-6.2 * p) * Math.cos(p * Math.PI * 3.6);
+        const midY = 8 + (releaseFromMidY - 8) * damped;
+        applyRopeMidY(activeRopeWidth, midY, Math.max(0, (1 - p) * 0.5));
+        if (p < 1) {
+          ropeRafRef.current = window.requestAnimationFrame(tickSnapBack);
+        } else {
+          applyRopeMidY(activeRopeWidth, 8, 0);
+          ropeRafRef.current = null;
+        }
+      };
+      ropeRafRef.current = window.requestAnimationFrame(tickSnapBack);
+
+      // Focus password input once flip lands & incoming letters mostly clear
+      focusPasswordTimerRef.current = window.setTimeout(() => {
+        focusPasswordTimerRef.current = null;
+        passwordRef.current?.focus();
+      }, 520);
+
+      // Clear portal burst and return phase to 'idle' (keeping flipped === true)
+      scheduleSlingshotTimeout(() => {
+        setFlyingLetters([]);
+        setIsTensionRed(false);
+        setSlingshotPhase('idle');
+      }, 980);
+    }, 1150);
   };
 
   const handleSubmit = async () => {
@@ -383,12 +796,7 @@ export function AuthView({
   };
 
   const isRtl = lang === 'fa';
-
-  // Weight physics for username underline: heavier and deeper sag with every added letter
-  const baseSag = Math.min(24, username.length * 1.75);
-  const totalSag = Math.max(0, baseSag + weightBounce);
-  const curveMidY = 8 + totalSag * 1.95;
-  const textDropY = totalSag * 0.42;
+  const slingshotActive = slingshotPhase === 'dropping' || slingshotPhase === 'stretching';
 
   return (
     <main className="relative min-h-screen overflow-hidden bg-black pt-[calc(6rem+env(safe-area-inset-top))] pb-[calc(2.5rem+env(safe-area-inset-bottom))] sm:pt-[calc(7rem+env(safe-area-inset-top))] sm:pb-[calc(3.5rem+env(safe-area-inset-bottom))]">
@@ -428,7 +836,7 @@ export function AuthView({
             <div className="pointer-events-none relative z-20 flex h-full items-end justify-center select-none">
               <TransparentPortrait
                 gender={gender}
-                eyesClosed={portraitEyesClosed}
+                expression={portraitExpression}
                 className="h-[310px] sm:h-[370px]"
               />
             </div>
@@ -540,7 +948,7 @@ export function AuthView({
                 }
               }}
               noValidate
-              className="perspective-1400 relative mt-5 h-[242px]"
+              className="perspective-1400 relative mt-5 h-[252px]"
             >
               <div
                 className={`preserve-3d relative h-full w-full transition-transform duration-500 ${
@@ -564,82 +972,157 @@ export function AuthView({
                     {t.usernameLabel}
                   </label>
 
-                  {/* Weighted centered input + sagging elastic SVG line underneath */}
-                  <div className="relative flex w-full max-w-[290px] flex-col items-center pt-1">
+                  {/* Weighted centered input + dynamically growing sagging elastic SVG rope */}
+                  <div
+                    ref={frontInnerRef}
+                    className="relative flex w-full flex-col items-center overflow-visible pt-1"
+                  >
+                    {/* Hidden mirror span at fixed 18px base size for exact monotonic text measurement */}
+                    <span
+                      ref={textMirrorRef}
+                      aria-hidden="true"
+                      dir="ltr"
+                      className="invisible pointer-events-none absolute top-0 left-0 whitespace-pre text-[18px] font-medium tracking-wide"
+                    >
+                      {username || t.usernameLabel}
+                    </span>
+
                     <input
                       id="auth-username-input"
                       name="username"
                       type="text"
                       dir="ltr"
+                      maxLength={30}
                       autoComplete="username"
                       autoCapitalize="off"
                       autoCorrect="off"
                       spellCheck={false}
-                      readOnly={flipped}
-                      tabIndex={flipped ? -1 : 0}
+                      readOnly={flipped || slingshotPhase !== 'idle'}
+                      tabIndex={flipped || slingshotPhase !== 'idle' ? -1 : 0}
                       value={username}
                       onChange={(e) => handleUsernameChange(e.target.value)}
                       placeholder={t.usernameLabel}
                       style={{
+                        width: `${inputWidth}px`,
+                        fontSize: `${adaptiveFontSize.toFixed(2)}px`,
                         transform: `translateY(${textDropY.toFixed(1)}px)`,
                       }}
-                      className="relative z-10 w-full bg-transparent text-center text-lg font-medium tracking-wide text-white placeholder:text-white/40 focus:outline-none transition-transform duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)]"
+                      className={`auth-autofill-transparent relative z-10 max-w-full bg-transparent text-center font-medium leading-tight tracking-wide text-white placeholder:text-white/40 focus:outline-none transition-[transform,opacity] duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] ${
+                        slingshotPhase !== 'idle'
+                          ? 'opacity-0 pointer-events-none'
+                          : 'opacity-100'
+                      }`}
                     />
 
-                    <svg
-                      viewBox="0 0 280 56"
-                      className="pointer-events-none -mt-1 h-12 w-full overflow-visible"
-                      aria-hidden="true"
+                    {/* Dynamic SVG Slingshot Rope + Cradled Per-Letter Layer */}
+                    <div
+                      className={`pointer-events-none relative -mt-1 overflow-visible ${
+                        isTrembling ? 'slingshot-tremble' : ''
+                      }`}
+                      style={{ width: `${ropeWidth}px`, height: '48px' }}
                     >
-                      <defs>
-                        <linearGradient
-                          id="weighted-wire-grad"
-                          x1="0%"
-                          y1="0%"
-                          x2="100%"
-                          y2="0%"
+                      {slingshotActive && cradledLetters.length > 0 && (
+                        <div
+                          aria-hidden="true"
+                          dir="ltr"
+                          className="pointer-events-none absolute inset-0 z-20 overflow-visible"
                         >
-                          <stop offset="0%" stopColor="#fef08a" />
-                          <stop
-                            offset="50%"
-                            stopColor={username.length > 7 ? '#f59e0b' : '#fde047'}
-                          />
-                          <stop offset="100%" stopColor="#ea580c" />
-                        </linearGradient>
-                      </defs>
+                          {cradledLetters.map((item, idx) => (
+                            <span
+                              key={idx}
+                              ref={(el) => {
+                                cradledRefs.current[idx] = el;
+                              }}
+                              style={{
+                                left: '50%',
+                                top: '0px',
+                                fontSize: `${adaptiveFontSize.toFixed(2)}px`,
+                                transform: `translate3d(${(item.x - ropeWidth / 2).toFixed(1)}px, ${item.y.toFixed(1)}px, 0) translateX(-50%) rotate(0deg)`,
+                              }}
+                              className={`absolute font-medium leading-none tracking-wide whitespace-pre transition-colors duration-200 will-change-transform ${
+                                ropeTension > 0.72
+                                  ? 'text-[#fef08a] drop-shadow-[0_0_10px_rgba(249,115,22,0.85)]'
+                                  : 'text-white'
+                              }`}
+                            >
+                              {item.char}
+                            </span>
+                          ))}
+                        </div>
+                      )}
 
-                      {/* Soft glow trail under the sagging wire */}
-                      <path
-                        d={`M 10 8 Q 140 ${curveMidY.toFixed(1)} 270 8`}
-                        fill="none"
-                        stroke="url(#weighted-wire-grad)"
-                        strokeWidth={username.length > 0 ? 5 : 2}
-                        strokeLinecap="round"
-                        opacity={username.length > 0 ? 0.28 : 0.12}
-                        className="transition-all duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)]"
-                      />
+                      <svg
+                        ref={ropeSvgRef}
+                        viewBox={`0 0 ${ropeWidth} 48`}
+                        style={{ width: `${ropeWidth}px`, height: '48px' }}
+                        className="pointer-events-none max-w-full overflow-visible transition-[width] duration-200 ease-out"
+                        aria-hidden="true"
+                      >
+                        <defs>
+                          <linearGradient
+                            id="weighted-wire-grad"
+                            x1="0%"
+                            y1="0%"
+                            x2="100%"
+                            y2="0%"
+                          >
+                            <stop
+                              ref={ropeStopStartRef}
+                              offset="0%"
+                              stopColor="#fef08a"
+                            />
+                            <stop
+                              ref={ropeStopMidRef}
+                              offset="50%"
+                              stopColor={username.length > 7 ? '#f59e0b' : '#fde047'}
+                            />
+                            <stop offset="100%" stopColor="#ea580c" />
+                          </linearGradient>
+                        </defs>
 
-                      {/* Main taut-to-heavy bending elastic line */}
-                      <path
-                        d={`M 10 8 Q 140 ${curveMidY.toFixed(1)} 270 8`}
-                        fill="none"
-                        stroke="url(#weighted-wire-grad)"
-                        strokeWidth="2.2"
-                        strokeLinecap="round"
-                        className="transition-all duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)]"
-                      />
+                        {/* Soft glow trail under the sagging wire */}
+                        <path
+                          ref={glowPathRef}
+                          d={`M 8 8 Q ${(ropeWidth / 2).toFixed(1)} ${restingMidY.toFixed(1)} ${(ropeWidth - 8).toFixed(1)} 8`}
+                          fill="none"
+                          stroke="url(#weighted-wire-grad)"
+                          strokeWidth={username.length > 0 ? 5 : 2}
+                          strokeLinecap="round"
+                          opacity={username.length > 0 ? 0.28 : 0.12}
+                        />
 
-                      {/* Left & Right anchor pins */}
-                      <circle cx="10" cy="8" r="2.5" fill="#fef08a" opacity="0.85" />
-                      <circle cx="270" cy="8" r="2.5" fill="#f59e0b" opacity="0.85" />
-                    </svg>
+                        {/* Main taut-to-heavy bending elastic line */}
+                        <path
+                          ref={mainPathRef}
+                          d={`M 8 8 Q ${(ropeWidth / 2).toFixed(1)} ${restingMidY.toFixed(1)} ${(ropeWidth - 8).toFixed(1)} 8`}
+                          fill="none"
+                          stroke="url(#weighted-wire-grad)"
+                          strokeWidth="2.2"
+                          strokeLinecap="round"
+                        />
+
+                        {/* Left & Right circular anchor pins */}
+                        <circle cx={8} cy={8} r={2.5} fill="#fef08a" opacity="0.85" />
+                        <circle
+                          cx={ropeWidth - 8}
+                          cy={8}
+                          r={2.5}
+                          fill="#f59e0b"
+                          opacity="0.85"
+                        />
+                      </svg>
+                    </div>
                   </div>
 
                   <button
                     type={flipped ? 'button' : 'submit'}
-                    disabled={flipped}
-                    tabIndex={flipped ? -1 : 0}
-                    className="mt-2 inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-[#fef08a] via-[#facc15] to-[#f59e0b] px-6 py-2.5 text-sm font-bold text-black hover:brightness-105 active:scale-[0.98] transition-all cursor-pointer"
+                    disabled={flipped || slingshotPhase !== 'idle'}
+                    tabIndex={flipped || slingshotPhase !== 'idle' ? -1 : 0}
+                    className={`mt-2 inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-[#fef08a] via-[#facc15] to-[#f59e0b] px-6 py-2.5 text-sm font-bold text-black hover:brightness-105 active:scale-[0.98] transition-all duration-300 cursor-pointer ${
+                      slingshotActive
+                        ? 'opacity-20 translate-y-4 pointer-events-none'
+                        : 'opacity-100 translate-y-0'
+                    }`}
                   >
                     <span>{t.continueBtn}</span>
                     {isRtl ? (
@@ -701,7 +1184,7 @@ export function AuthView({
                                 style={{
                                   filter: isCharBlurred ? 'blur(5.5px)' : 'blur(0px)',
                                   transform: isUnderEye
-                                    ? 'scale(1.16) translateY(-1px)'
+                                    ? 'scale(1.12)'
                                     : isCharBlurred
                                     ? 'scale(0.92)'
                                     : 'scale(1)',
@@ -738,7 +1221,10 @@ export function AuthView({
                         }
                         aria-label={t.passwordLabel}
                         value={password}
-                        onFocus={() => setPasswordFocused(true)}
+                        onFocus={() => {
+                          setPasswordFocused(true);
+                          setIsTensionRed(false);
+                        }}
                         onBlur={() => setPasswordFocused(false)}
                         onScroll={(e) => {
                           if (visualLayerRef.current) {
@@ -749,8 +1235,8 @@ export function AuthView({
                         onChange={(e) => handlePasswordChange(e.target.value)}
                         className={`absolute inset-0 w-full bg-transparent font-mono-nums text-[15px] tracking-[0.14em] caret-[#fde047] selection:bg-[#38bdf8]/30 focus:outline-none ${
                           isPasswordBlurred && !travellingEye.active && password.length > 0
-                            ? 'text-white'
-                            : 'text-transparent'
+                            ? 'auth-autofill-password-masked text-white'
+                            : 'auth-autofill-password-overlay text-transparent'
                         }`}
                       />
                     </div>
@@ -817,6 +1303,7 @@ export function AuthView({
                       if (document.activeElement instanceof HTMLElement) {
                         document.activeElement.blur();
                       }
+                      cancelSlingshot();
                       sweepRunIdRef.current += 1;
                       setTravellingEye((prev) => ({ ...prev, active: false }));
                       setActiveSweepIndex(null);
@@ -830,15 +1317,6 @@ export function AuthView({
                   </button>
                 </div>
               </div>
-
-              {/* Smooth conic loading transition ring */}
-              {transitioning && (
-                <div className="auth-ring-spin absolute inset-0 z-10 overflow-hidden rounded-2xl">
-                  <div className="absolute inset-[3px] flex items-center justify-center rounded-[13px] bg-[#0b0d1b]">
-                    <span className="text-xs text-white/70">{username}</span>
-                  </div>
-                </div>
-              )}
             </form>
 
             <p className="mt-5 text-center text-[11px] font-medium tracking-[0.14em] text-white/55">
@@ -847,6 +1325,42 @@ export function AuthView({
           </div>
         </div>
       </div>
+
+      {/* Viewport Portal Overlay for unclipped 3D slingshot face-launch letters */}
+      {typeof document !== 'undefined' &&
+        flyingLetters.length > 0 &&
+        createPortal(
+          <div
+            aria-hidden="true"
+            className="pointer-events-none fixed inset-0 z-[100] overflow-hidden"
+          >
+            {flyingLetters.map((letter) => (
+              <span
+                key={letter.id}
+                style={
+                  {
+                    left: `${letter.startX.toFixed(1)}px`,
+                    top: `${letter.startY.toFixed(1)}px`,
+                    fontSize: `${letter.fontSize.toFixed(2)}px`,
+                    fontWeight: 500,
+                    letterSpacing: '0.025em',
+                    '--sl-start-rot': `${letter.startRot.toFixed(1)}deg`,
+                    '--sl-tx': `${letter.tx.toFixed(1)}px`,
+                    '--sl-ty': `${letter.ty.toFixed(1)}px`,
+                    '--sl-scale': letter.scale.toFixed(2),
+                    '--sl-rot': `${letter.rot.toFixed(1)}deg`,
+                    '--sl-delay': `${letter.delayMs}ms`,
+                    '--sl-dur': `${letter.durationMs}ms`,
+                  } as CSSProperties
+                }
+                className="slingshot-flying-letter"
+              >
+                {letter.char}
+              </span>
+            ))}
+          </div>,
+          document.body
+        )}
     </main>
   );
 }

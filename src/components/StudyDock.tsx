@@ -1232,9 +1232,9 @@ export const StudyDock = memo(function StudyDock({
         <div className="mb-5 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div className="relative w-full overflow-visible lg:w-auto lg:min-w-[445px] lg:max-w-[505px]">
             <div className="relative overflow-visible rounded-2xl border border-white/[0.07] bg-white/[0.025] p-1 backdrop-blur-md shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
-              <div className="grid w-full grid-cols-[1.45fr_1.2fr_0.95fr] items-stretch gap-1.5 overflow-visible sm:grid-cols-[1.75fr_1.3fr_1fr] sm:gap-2">
+              <div className="grid w-full grid-cols-[1.5fr_1.2fr_1.05fr] items-stretch gap-1.5 overflow-visible sm:grid-cols-[2.05fr_1.3fr_1.02fr] sm:gap-2">
                 {/* Due Today */}
-                <div className="relative overflow-visible">
+                <div className="relative min-w-0 overflow-visible">
                   <button
                     type="button"
                     onClick={() => {
@@ -1242,7 +1242,7 @@ export const StudyDock = memo(function StudyDock({
                       setSessionNow(Date.now());
                       setQueueMode('due');
                     }}
-                    className={`relative inline-flex min-h-[40px] w-full items-center justify-center gap-1 rounded-xl border px-1.5 py-1.5 text-[10.5px] tracking-[-0.01em] whitespace-nowrap transition-all duration-200 cursor-pointer sm:px-3 sm:text-xs sm:tracking-normal ${
+                    className={`relative inline-flex min-h-[40px] w-full items-center justify-center gap-0.5 rounded-xl border px-1 py-1.5 text-[10px] tracking-[-0.02em] whitespace-nowrap transition-all duration-200 cursor-pointer sm:gap-1 sm:px-2 sm:text-[11px] sm:tracking-normal ${
                       queueMode === 'due'
                         ? 'border-[#fef08a]/70 bg-[#facc15] font-bold text-black shadow-[0_4px_16px_rgba(250,204,21,0.3)]'
                         : 'border-white/[0.11] bg-white/[0.035] font-medium text-white/85 backdrop-blur-md shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] hover:border-white/20 hover:bg-white/[0.08] hover:text-white'
@@ -1258,11 +1258,11 @@ export const StudyDock = memo(function StudyDock({
                 </div>
 
                 {/* Hardest Words (fiery yellow-to-orange with unclipped rising embers) */}
-                <div className="relative overflow-visible">
+                <div className="relative min-w-0 overflow-visible">
                   <button
                     type="button"
                     onClick={() => setQueueMode('hardest')}
-                    className={`relative inline-flex min-h-[40px] w-full items-center justify-center gap-1 overflow-visible rounded-xl border px-1.5 py-1.5 text-[10.5px] tracking-[-0.01em] whitespace-nowrap transition-all duration-200 cursor-pointer sm:px-3 sm:text-xs sm:tracking-normal ${
+                    className={`relative inline-flex min-h-[40px] w-full items-center justify-center gap-0.5 overflow-visible rounded-xl border px-1 py-1.5 text-[10px] tracking-[-0.02em] whitespace-nowrap transition-all duration-200 cursor-pointer sm:gap-1 sm:px-2 sm:text-[11px] sm:tracking-normal ${
                       queueMode === 'hardest'
                         ? 'border-[#fef08a]/80 bg-gradient-to-r from-[#fef08a] via-[#facc15] via-60% to-[#f97316] font-bold text-black shadow-[0_0_20px_rgba(250,204,21,0.55),0_0_36px_rgba(249,115,22,0.38)]'
                         : 'border-white/[0.11] bg-white/[0.035] font-medium text-white/85 backdrop-blur-md shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] hover:border-white/20 hover:bg-white/[0.08] hover:text-white'
@@ -1307,11 +1307,11 @@ export const StudyDock = memo(function StudyDock({
                 </div>
 
                 {/* Browse All */}
-                <div className="relative overflow-visible">
+                <div className="relative min-w-0 overflow-visible">
                   <button
                     type="button"
                     onClick={() => setQueueMode('all')}
-                    className={`relative inline-flex min-h-[40px] w-full items-center justify-center gap-1 rounded-xl border px-1.5 py-1.5 text-[10.5px] tracking-[-0.01em] whitespace-nowrap transition-all duration-200 cursor-pointer sm:px-3 sm:text-xs sm:tracking-normal ${
+                    className={`relative inline-flex min-h-[40px] w-full items-center justify-center gap-0.5 rounded-xl border px-1 py-1.5 text-[10px] tracking-[-0.02em] whitespace-nowrap transition-all duration-200 cursor-pointer sm:gap-1 sm:px-2 sm:text-[11px] sm:tracking-normal ${
                       queueMode === 'all'
                         ? 'border-white/80 bg-white font-bold text-black shadow-[0_4px_14px_rgba(255,255,255,0.18)]'
                         : 'border-white/[0.11] bg-white/[0.035] font-medium text-white/85 backdrop-blur-md shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] hover:border-white/20 hover:bg-white/[0.08] hover:text-white'

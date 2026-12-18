@@ -9,6 +9,7 @@
   }
 
   html {
+    color-scheme: dark;
     background-color: #000000;
     color: #f5f4f0;
     scroll-behavior: smooth;
@@ -266,18 +267,130 @@ html[lang="fa"] .font-editorial {
   animation: confettiFly 1.3s ease-out forwards;
 }
 
-/* Auth loading conic ring */
-@keyframes ringSpin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
+/* Auth slingshot tension tremble & 3D face-launch burst */
+@keyframes slingshotTremble {
+  0% { transform: translate3d(0px, 0px, 0); }
+  20% { transform: translate3d(-1.4px, 0.9px, 0); }
+  40% { transform: translate3d(1.5px, -1.1px, 0); }
+  60% { transform: translate3d(-1.2px, -0.8px, 0); }
+  80% { transform: translate3d(1.6px, 1.2px, 0); }
+  100% { transform: translate3d(-0.8px, 0.4px, 0); }
 }
 
-.auth-ring-spin::before {
-  content: '';
-  position: absolute;
-  inset: -40%;
-  background: conic-gradient(from 0deg, #fef08a, #f59e0b, #ea580c, #fde047, #fef08a);
-  animation: ringSpin 0.85s linear infinite;
+.slingshot-tremble {
+  animation: slingshotTremble 68ms linear infinite;
+  will-change: transform;
+}
+
+@keyframes slingshotFaceLaunch {
+  0% {
+    transform: translate(-50%, -50%) translate3d(0px, 0px, 0) scale(1) rotate(var(--sl-start-rot, 0deg));
+    opacity: 1;
+    filter: blur(0px);
+    color: #fef08a;
+    text-shadow: 0 0 22px rgba(250, 204, 21, 0.95), 0 0 42px rgba(249, 115, 22, 0.72);
+  }
+  38% {
+    opacity: 1;
+    filter: blur(0.6px);
+    color: #fefce8;
+    text-shadow: 0 0 18px rgba(253, 224, 71, 0.58), 0 0 30px rgba(245, 158, 11, 0.25);
+  }
+  68% {
+    opacity: 0.78;
+    filter: blur(3.5px);
+    color: #ffffff;
+    text-shadow: 0 0 10px rgba(254, 240, 138, 0.2);
+  }
+  100% {
+    transform: translate(-50%, -50%) translate3d(var(--sl-tx, 0px), var(--sl-ty, 0px), 0) scale(var(--sl-scale, 5.5)) rotate(var(--sl-rot, 35deg));
+    opacity: 0;
+    filter: blur(8.5px);
+    color: #ffffff;
+    text-shadow: 0 0 0 rgba(0, 0, 0, 0);
+  }
+}
+
+.slingshot-flying-letter {
+  position: fixed;
+  margin: 0;
+  padding: 0;
+  line-height: 1;
+  white-space: pre;
+  transform-origin: center center;
+  will-change: transform, opacity, filter;
+  animation: slingshotFaceLaunch var(--sl-dur, 880ms) cubic-bezier(0.12, 0.72, 0.25, 1) var(--sl-delay, 0ms) both;
+}
+
+/* Transparent browser autofill rules for AuthView (no opaque paint over card gradients or curved SVG wire) */
+.auth-autofill-transparent:-webkit-autofill,
+.auth-autofill-transparent:-webkit-autofill:hover,
+.auth-autofill-transparent:-webkit-autofill:focus,
+.auth-autofill-transparent:-webkit-autofill:active,
+.auth-autofill-transparent:autofill,
+.auth-autofill-transparent:autofill:hover,
+.auth-autofill-transparent:autofill:focus,
+.auth-autofill-transparent:autofill:active {
+  background-color: transparent !important;
+  background-image: none !important;
+  -webkit-text-fill-color: #ffffff !important;
+  caret-color: #fde047 !important;
+  border-color: transparent !important;
+  outline: none !important;
+  box-shadow: none !important;
+  transition: background-color 600000s ease-in-out 0s, color 600000s ease-in-out 0s, transform 200ms cubic-bezier(0.34, 1.56, 0.64, 1) !important;
+}
+
+.auth-autofill-transparent:-webkit-autofill::first-line,
+.auth-autofill-transparent:autofill::first-line {
+  font-size: inherit;
+  font-weight: 500;
+  letter-spacing: 0.025em;
+  color: #ffffff;
+}
+
+.auth-autofill-password-masked:-webkit-autofill,
+.auth-autofill-password-masked:-webkit-autofill:hover,
+.auth-autofill-password-masked:-webkit-autofill:focus,
+.auth-autofill-password-masked:-webkit-autofill:active,
+.auth-autofill-password-masked:autofill,
+.auth-autofill-password-masked:autofill:hover,
+.auth-autofill-password-masked:autofill:focus,
+.auth-autofill-password-masked:autofill:active {
+  background-color: transparent !important;
+  background-image: none !important;
+  -webkit-text-fill-color: #ffffff !important;
+  caret-color: #fde047 !important;
+  border-color: transparent !important;
+  outline: none !important;
+  box-shadow: none !important;
+  transition: background-color 600000s ease-in-out 0s, color 600000s ease-in-out 0s !important;
+}
+
+.auth-autofill-password-overlay:-webkit-autofill,
+.auth-autofill-password-overlay:-webkit-autofill:hover,
+.auth-autofill-password-overlay:-webkit-autofill:focus,
+.auth-autofill-password-overlay:-webkit-autofill:active,
+.auth-autofill-password-overlay:autofill,
+.auth-autofill-password-overlay:autofill:hover,
+.auth-autofill-password-overlay:autofill:focus,
+.auth-autofill-password-overlay:autofill:active {
+  background-color: transparent !important;
+  background-image: none !important;
+  -webkit-text-fill-color: transparent !important;
+  caret-color: #fde047 !important;
+  border-color: transparent !important;
+  outline: none !important;
+  box-shadow: none !important;
+  transition: background-color 600000s ease-in-out 0s, color 600000s ease-in-out 0s !important;
+}
+
+.auth-autofill-password-masked:-webkit-autofill::first-line,
+.auth-autofill-password-masked:autofill::first-line {
+  font-family: var(--font-mono);
+  font-size: 15px;
+  letter-spacing: 0.14em;
+  color: #ffffff;
 }
 
 /* Print styles for PDF export */
@@ -286,6 +399,9 @@ html[lang="fa"] .font-editorial {
 }
 
 @media print {
+  html {
+    color-scheme: light;
+  }
   #root > :not(#print-area),
   header,
   [role="status"] {
@@ -295,6 +411,7 @@ html[lang="fa"] .font-editorial {
     display: block !important;
     position: static;
     width: 100%;
+    color-scheme: light;
     background: #ffffff;
     color: #111111;
     padding: 24px;
@@ -575,7 +692,9 @@ html[lang="fa"] .font-editorial {
   .dict-cosmic-sheen,
   .dict-sparkle-dot,
   .dict-shimmer-text,
-  .deck-all-bump {
+  .deck-all-bump,
+  .slingshot-tremble,
+  .slingshot-flying-letter {
     animation: none !important;
   }
 }

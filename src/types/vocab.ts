@@ -1,7 +1,9 @@
 import portraitFemaleClosed from '../assets/images/portrait_female_ginger_closed_1797353280638.jpg';
 import portraitFemaleOpen from '../assets/images/portrait_female_ginger_open_1797353035908.jpg';
+import portraitFemaleSmirk from '../assets/images/portrait_female_ginger_smirk_1797620181108.jpg';
 import portraitMaleClosed from '../assets/images/portrait_male_glasses_closed_1797353274576.jpg';
 import portraitMaleOpen from '../assets/images/portrait_male_glasses_open_1797353276362.jpg';
+import portraitMaleSmirk from '../assets/images/portrait_male_glasses_smirk_1797620182490.jpg';
 
 export type Lang = 'fa' | 'en';
 export type Gender = 'female' | 'male';
@@ -56,13 +58,18 @@ export interface WorkspaceSnapshot {
 
 export const MASTERY_THRESHOLD = 5;
 
-export const PORTRAIT_PATHS: Record<Gender, { open: string; closed: string }> = {
+export const PORTRAIT_PATHS: Record<
+  Gender,
+  { open: string; closed: string; smirk?: string }
+> = {
   female: {
     open: portraitFemaleOpen,
     closed: portraitFemaleClosed,
+    smirk: portraitFemaleSmirk,
   },
   male: {
     open: portraitMaleOpen,
     closed: portraitMaleClosed,
+    smirk: portraitMaleSmirk,
   },
 };

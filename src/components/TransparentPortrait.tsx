@@ -2,16 +2,59 @@ import { useEffect, useState } from 'react';
 import { User } from 'lucide-react';
 import { PORTRAIT_PATHS, type Gender } from '../types/vocab';
 
+export type PortraitExpression = 'open' | 'closed' | 'smirk';
+
 interface TransparentPortraitProps {
   gender: Gender;
+  expression?: PortraitExpression;
   eyesClosed?: boolean;
   className?: string;
   alt?: string;
 }
 
-// Cache processed transparent PNG data URLs in memory so gender/blink switches are instant
+const CACHE_VERSION = 'v2-smirk-composite';
+
+// Cache processed transparent PNG data URLs in memory so gender/blink/smirk switches are instant
 const transparentCache = new Map<string, string>();
 const inFlightCache = new Map<string, Promise<string>>();
+const openCanvasCache = new Map<
+  string,
+  { data: Uint8ClampedArray; w: number; h: number }
+>();
+
+// Softly feathered mouth-and-lifted-cheek ellipse per portrait (keeps backdrop, hair, eyes, glasses 100% identical to open)
+const SMIRK_ZONE: Record<
+  Gender,
+  { cx: number; cy: number; rx: number; ry: number }
+> = {
+  female: { cx: 0.535, cy: 0.518, rx: 0.135, ry: 0.072 },
+  male: { cx: 0.52, cy: 0.59, rx: 0.135, ry: 0.072 },
+};
+
+function applyPortraitColorPolish(
+  r: number,
+  g: number,
+  b: number,
+  gender: Gender
+): [number, number, number] {
+  const contrastBoost = gender === 'female' ? 1.08 : 1.06;
+  const satBoost = gender === 'female' ? 1.06 : 1.05;
+  const blackFloor = 2;
+  const applyContrast = (v: number): number => {
+    const shifted = Math.max(0, ((v - blackFloor) / (255 - blackFloor)) * 255);
+    const n = shifted / 255;
+    const centered = (n - 0.46) * contrastBoost + 0.46;
+    return Math.max(0, Math.min(255, centered * 255));
+  };
+  let pr = applyContrast(r);
+  let pg = applyContrast(g);
+  let pb = applyContrast(b);
+  const lum = 0.299 * pr + 0.587 * pg + 0.114 * pb;
+  pr = Math.max(0, Math.min(255, lum + (pr - lum) * satBoost));
+  pg = Math.max(0, Math.min(255, lum + (pg - lum) * satBoost));
+  pb = Math.max(0, Math.min(255, lum + (pb - lum) * satBoost));
+  return [Math.round(pr), Math.round(pg), Math.round(pb)];
+}
 
 /**
  * Removes outer pure-black backdrop via BFS flood fill AND clears trapped black
@@ -21,11 +64,14 @@ const inFlightCache = new Map<string, Promise<string>>();
  */
 function processPortraitToTransparentPng(
   src: string,
-  gender: Gender
+  gender: Gender,
+  storeAsOpenBase = false
 ): Promise<string> {
-  const cacheKey = `${gender}:${src}`;
+  const cacheKey = `${CACHE_VERSION}:${gender}:${src}`;
   const cached = transparentCache.get(cacheKey);
-  if (cached) return Promise.resolve(cached);
+  if (cached && (!storeAsOpenBase || openCanvasCache.has(cacheKey))) {
+    return Promise.resolve(cached);
+  }
 
   const pending = inFlightCache.get(cacheKey);
   if (pending) return pending;
@@ -274,6 +320,13 @@ function processPortraitToTransparentPng(
         }
 
         ctx.putImageData(imageData, 0, 0);
+        if (storeAsOpenBase) {
+          openCanvasCache.set(cacheKey, {
+            data: new Uint8ClampedArray(imageData.data),
+            w,
+            h,
+          });
+        }
         const dataUrl = canvas.toDataURL('image/png');
         transparentCache.set(cacheKey, dataUrl);
         resolve(dataUrl);
@@ -294,20 +347,140 @@ function processPortraitToTransparentPng(
   return promise;
 }
 
+/**
+ * Builds the smirk cutout by cloning the exact processed `open` canvas (guaranteeing
+ * 100% identical alpha mask, hair halo, glasses, eyes, lighting, and transparent backdrop)
+ * and compositing ONLY the softly feathered mouth-and-lifted-cheek zone from `smirk`.
+ */
+function buildSmirkCompositePng(
+  smirkSrc: string,
+  openSrc: string,
+  gender: Gender
+): Promise<string> {
+  const compositeKey = `${CACHE_VERSION}:smirk-comp:${gender}:${smirkSrc}`;
+  const cached = transparentCache.get(compositeKey);
+  if (cached) return Promise.resolve(cached);
+
+  const pending = inFlightCache.get(compositeKey);
+  if (pending) return pending;
+
+  const promise = (async (): Promise<string> => {
+    const openKey = `${CACHE_VERSION}:${gender}:${openSrc}`;
+    if (!openCanvasCache.has(openKey)) {
+      await processPortraitToTransparentPng(openSrc, gender, true);
+    }
+    const base = openCanvasCache.get(openKey);
+    if (!base) {
+      return processPortraitToTransparentPng(smirkSrc, gender, false);
+    }
+
+    const smirkImg = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.referrerPolicy = 'no-referrer';
+      img.onload = () => resolve(img);
+      img.onerror = reject;
+      img.src = smirkSrc;
+    });
+
+    const { w, h } = base;
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return transparentCache.get(openKey) || openSrc;
+
+    // Draw smirk scaled to exact open dimensions to extract mouth-and-cheek pixels
+    ctx.drawImage(smirkImg, 0, 0, w, h);
+    const smirkRawData = ctx.getImageData(0, 0, w, h).data;
+
+    // Start from an exact byte-for-byte clone of the processed open canvas
+    const outBytes = new Uint8ClampedArray(base.data);
+    const zone = SMIRK_ZONE[gender];
+    const cx = w * zone.cx;
+    const cy = h * zone.cy;
+    const rx = w * zone.rx;
+    const ry = h * zone.ry;
+
+    const minY = Math.max(0, Math.floor(cy - ry));
+    const maxY = Math.min(h - 1, Math.ceil(cy + ry));
+    const minX = Math.max(0, Math.floor(cx - rx));
+    const maxX = Math.min(w - 1, Math.ceil(cx + rx));
+
+    for (let y = minY; y <= maxY; y++) {
+      const ny = (y - cy) / ry;
+      const row = y * w;
+      for (let x = minX; x <= maxX; x++) {
+        const nx = (x - cx) / rx;
+        const dist = Math.sqrt(nx * nx + ny * ny);
+        if (dist >= 1) continue;
+
+        // Smoothstep feather from inner solid core (0.58) out to 1.0 (zero seam)
+        const featherStart = 0.58;
+        const weight =
+          dist <= featherStart
+            ? 1
+            : (() => {
+                const t = (dist - featherStart) / (1 - featherStart);
+                return 1 - t * t * (3 - 2 * t);
+              })();
+
+        const p = (row + x) * 4;
+        const [sr, sg, sb] = applyPortraitColorPolish(
+          smirkRawData[p],
+          smirkRawData[p + 1],
+          smirkRawData[p + 2],
+          gender
+        );
+
+        outBytes[p] = Math.round(outBytes[p] * (1 - weight) + sr * weight);
+        outBytes[p + 1] = Math.round(outBytes[p + 1] * (1 - weight) + sg * weight);
+        outBytes[p + 2] = Math.round(outBytes[p + 2] * (1 - weight) + sb * weight);
+        // Keep open's exact alpha channel untouched
+      }
+    }
+
+    const outImageData = new ImageData(outBytes, w, h);
+    ctx.putImageData(outImageData, 0, 0);
+    const dataUrl = canvas.toDataURL('image/png');
+    transparentCache.set(compositeKey, dataUrl);
+    return dataUrl;
+  })().finally(() => {
+    inFlightCache.delete(compositeKey);
+  });
+
+  inFlightCache.set(compositeKey, promise);
+  return promise;
+}
+
 export function TransparentPortrait({
   gender,
+  expression,
   eyesClosed = false,
   className = '',
   alt,
 }: TransparentPortraitProps) {
   const openRaw = PORTRAIT_PATHS[gender].open;
   const closedRaw = PORTRAIT_PATHS[gender].closed;
+  const smirkRaw = PORTRAIT_PATHS[gender].smirk;
+
+  const activeExpression: PortraitExpression =
+    expression ?? (eyesClosed ? 'closed' : 'open');
+
+  const openKey = `${CACHE_VERSION}:${gender}:${openRaw}`;
+  const closedKey = `${CACHE_VERSION}:${gender}:${closedRaw}`;
+  const smirkKey = smirkRaw
+    ? `${CACHE_VERSION}:smirk-comp:${gender}:${smirkRaw}`
+    : null;
 
   const [openSrc, setOpenSrc] = useState<string | null>(
-    () => transparentCache.get(`${gender}:${openRaw}`) || null
+    () => transparentCache.get(openKey) || null
   );
   const [closedSrc, setClosedSrc] = useState<string | null>(
-    () => transparentCache.get(`${gender}:${closedRaw}`) || null
+    () => transparentCache.get(closedKey) || null
+  );
+  const [smirkSrc, setSmirkSrc] = useState<string | null>(() =>
+    smirkKey ? transparentCache.get(smirkKey) || null : null
   );
   const [failed, setFailed] = useState(false);
 
@@ -315,12 +488,14 @@ export function TransparentPortrait({
     let cancelled = false;
     setFailed(false);
 
-    const cachedOpen = transparentCache.get(`${gender}:${openRaw}`);
-    const cachedClosed = transparentCache.get(`${gender}:${closedRaw}`);
+    const cachedOpen = transparentCache.get(openKey);
+    const cachedClosed = transparentCache.get(closedKey);
+    const cachedSmirk = smirkKey ? transparentCache.get(smirkKey) : undefined;
     setOpenSrc(cachedOpen || null);
     setClosedSrc(cachedClosed || null);
+    setSmirkSrc(cachedSmirk || null);
 
-    processPortraitToTransparentPng(openRaw, gender)
+    processPortraitToTransparentPng(openRaw, gender, true)
       .then((url) => {
         if (!cancelled) setOpenSrc(url);
       })
@@ -328,7 +503,7 @@ export function TransparentPortrait({
         if (!cancelled) setFailed(true);
       });
 
-    processPortraitToTransparentPng(closedRaw, gender)
+    processPortraitToTransparentPng(closedRaw, gender, false)
       .then((url) => {
         if (!cancelled) setClosedSrc(url);
       })
@@ -336,10 +511,20 @@ export function TransparentPortrait({
         // Non-fatal if closed variant fails; open variant still works
       });
 
+    if (smirkRaw) {
+      buildSmirkCompositePng(smirkRaw, openRaw, gender)
+        .then((url) => {
+          if (!cancelled) setSmirkSrc(url);
+        })
+        .catch(() => {
+          // Non-fatal if smirk variant fails; open variant still works
+        });
+    }
+
     return () => {
       cancelled = true;
     };
-  }, [gender, openRaw, closedRaw]);
+  }, [gender, openRaw, closedRaw, smirkRaw, openKey, closedKey, smirkKey]);
 
   if (failed) {
     return (
@@ -355,16 +540,19 @@ export function TransparentPortrait({
     alt ||
     (gender === 'female' ? 'Luminous female portrait' : 'Luminous male portrait');
 
+  const showClosed = activeExpression === 'closed' && Boolean(closedSrc);
+  const showSmirk = activeExpression === 'smirk' && Boolean(smirkSrc);
+
   return (
     <div className={`relative inline-flex items-end justify-center select-none ${className}`}>
-      {/* Base open-eye transparent cutout */}
+      {/* Base open-eye transparent cutout — stays solid opacity-100 during smirk to prevent transparency dip */}
       <img
         src={openSrc || openRaw}
         alt={label}
         referrerPolicy="no-referrer"
         className={`h-full w-auto object-contain transition-opacity duration-300 ${
           openSrc ? '' : 'mix-blend-lighten opacity-80'
-        } ${eyesClosed && closedSrc ? 'opacity-0' : 'opacity-100'}`}
+        } ${showClosed ? 'opacity-0' : 'opacity-100'}`}
       />
 
       {/* Pixel-aligned closed-eye transparent cutout for seamless eye-closing */}
@@ -375,7 +563,20 @@ export function TransparentPortrait({
           aria-hidden="true"
           referrerPolicy="no-referrer"
           className={`pointer-events-none absolute inset-0 mx-auto h-full w-auto object-contain transition-opacity duration-300 ${
-            eyesClosed ? 'opacity-100' : 'opacity-0'
+            showClosed ? 'opacity-100' : 'opacity-0'
+          }`}
+        />
+      )}
+
+      {/* Pixel-aligned smirk composite layer (identical open backdrop/alpha, feathered mouth/cheek only) */}
+      {smirkSrc && (
+        <img
+          src={smirkSrc}
+          alt=""
+          aria-hidden="true"
+          referrerPolicy="no-referrer"
+          className={`pointer-events-none absolute inset-0 mx-auto h-full w-auto object-contain transition-opacity duration-200 ${
+            showSmirk ? 'opacity-100' : 'opacity-0'
           }`}
         />
       )}
