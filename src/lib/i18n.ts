@@ -223,6 +223,35 @@ export interface Translations {
   bulkEnrichSummary: TranslationFn2;
   bulkEnrichRetrySkipped: TranslationFn1;
   bulkEnrichAllDone: string;
+  newPerDayLabel: string;
+  newTodayLabel: TranslationFn2;
+  extraNewBadge: TranslationFn1;
+  backlogSummary: TranslationFn2;
+  learnMoreNewBtn: TranslationFn1;
+  alreadyKnowBtn: string;
+  progressChartTitle: string;
+  progressToggleLabel: string;
+  range7Days: string;
+  range30Days: string;
+  legendScheduled: string;
+  legendNew: string;
+  legendExtra: string;
+  goalLineLabel: TranslationFn1;
+  kpiTotalReviewed: string;
+  kpiNewWords: string;
+  kpiActiveDays: string;
+  kpiDailyAvg: string;
+  noActivityDay: string;
+  masteredShortLabel: string;
+  categoriesToggleLabel: string;
+  categoriesCountBadge: TranslationFn1;
+  startTodaysReviewSmart: TranslationFn2;
+  modeFlashcardShort: string;
+  modeFlashcardDir: string;
+  modeReverseShort: string;
+  modeReverseDir: string;
+  activeFilterHint: TranslationFn1Str;
+  collapseCategoriesAria: string;
 }
 
 export const translations: Record<Lang, Translations> = {
@@ -445,6 +474,40 @@ export const translations: Record<Lang, Translations> = {
     bulkEnrichSummary: (enriched, skipped) => `پایان: ${enriched} کارت تکمیل شد، ${skipped} کارت بدون اطلاعات بیشتر.`,
     bulkEnrichRetrySkipped: (n) => `تلاش مجدد برای ردشده‌ها (${n})`,
     bulkEnrichAllDone: 'همه‌ی کارت‌ها اطلاعات کامل دارند.',
+    newPerDayLabel: 'جدید در روز',
+    newTodayLabel: (done, goal) => `جدید امروز: ${done} / ${goal}`,
+    extraNewBadge: (n) => `+${n} اضافه`,
+    backlogSummary: (scheduled, backlog) => `نوبت‌دار: ${scheduled} · ${backlog} در صف انتظار`,
+    learnMoreNewBtn: (n) => `${n} کلمه جدید دیگر یاد بگیر`,
+    alreadyKnowBtn: 'از قبل بلدمش',
+    progressChartTitle: 'روند یادگیری',
+    progressToggleLabel: 'نمودار پیشرفت',
+    range7Days: '7 روز',
+    range30Days: '30 روز',
+    legendScheduled: 'مرور نوبت‌دار',
+    legendNew: 'کلمه جدید',
+    legendExtra: 'اضافه بر هدف',
+    goalLineLabel: (n) => `هدف: ${n}`,
+    kpiTotalReviewed: 'کل مرورها',
+    kpiNewWords: 'کلمات جدید',
+    kpiActiveDays: 'روزهای فعال',
+    kpiDailyAvg: 'میانگین روزانه',
+    noActivityDay: 'بدون فعالیت ثبت‌شده',
+    masteredShortLabel: 'تسلط',
+    categoriesToggleLabel: 'دسته‌ها',
+    categoriesCountBadge: (n) => `${n}`,
+    startTodaysReviewSmart: (due, newCount) => {
+      if (due > 0 && newCount > 0) return `شروع مرور امروز (${due} نوبت‌دار · ${newCount} جدید)`;
+      if (due > 0) return `شروع مرور امروز (${due} نوبت‌دار)`;
+      if (newCount > 0) return `شروع مرور امروز (${newCount} جدید)`;
+      return 'مرور واژگان';
+    },
+    modeFlashcardShort: 'فلش‌کارت',
+    modeFlashcardDir: 'EN → FA',
+    modeReverseShort: 'معکوس',
+    modeReverseDir: 'FA → EN',
+    activeFilterHint: (name) => `فیلتر فعال: ${name}`,
+    collapseCategoriesAria: 'بستن دسته‌ها',
   },
   en: {
     brandName: 'Cardio Vocab',
@@ -665,6 +728,40 @@ export const translations: Record<Lang, Translations> = {
     bulkEnrichSummary: (enriched, skipped) => `Done: ${enriched} cards enriched, ${skipped} had no extra details.`,
     bulkEnrichRetrySkipped: (n) => `Retry skipped (${n})`,
     bulkEnrichAllDone: 'All cards already have full details.',
+    newPerDayLabel: 'New / day',
+    newTodayLabel: (done, goal) => `New today: ${done} / ${goal}`,
+    extraNewBadge: (n) => `+${n} extra`,
+    backlogSummary: (scheduled, backlog) => `Scheduled: ${scheduled} · ${backlog} waiting`,
+    learnMoreNewBtn: (n) => `Learn ${n} more new words`,
+    alreadyKnowBtn: 'Already know it',
+    progressChartTitle: 'Study Progress',
+    progressToggleLabel: 'Progress',
+    range7Days: '7 Days',
+    range30Days: '30 Days',
+    legendScheduled: 'Scheduled',
+    legendNew: 'New',
+    legendExtra: 'Extra beyond goal',
+    goalLineLabel: (n) => `Goal: ${n}`,
+    kpiTotalReviewed: 'Total Reviewed',
+    kpiNewWords: 'New Words',
+    kpiActiveDays: 'Active Days',
+    kpiDailyAvg: 'Daily Avg',
+    noActivityDay: 'No study activity logged',
+    masteredShortLabel: 'Mastered',
+    categoriesToggleLabel: 'Categories',
+    categoriesCountBadge: (n) => `${n}`,
+    startTodaysReviewSmart: (due, newCount) => {
+      if (due > 0 && newCount > 0) return `Start Today's Review (${due} due · ${newCount} new)`;
+      if (due > 0) return `Start Today's Review (${due} due)`;
+      if (newCount > 0) return `Start Today's Review (${newCount} new)`;
+      return 'Review Deck';
+    },
+    modeFlashcardShort: 'Flashcard',
+    modeFlashcardDir: 'EN → FA',
+    modeReverseShort: 'Reverse',
+    modeReverseDir: 'FA → EN',
+    activeFilterHint: (name) => `Filter: ${name}`,
+    collapseCategoriesAria: 'Collapse categories',
   },
 };
 

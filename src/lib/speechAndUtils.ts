@@ -223,18 +223,138 @@ export function highlightWordInExample(
     }));
 }
 
+export type NewCardsPerDay = 5 | 10 | 15 | 20 | 30;
+export const NEW_CARDS_PER_DAY_OPTIONS: readonly NewCardsPerDay[] = [5, 10, 15, 20, 30];
+export const DEFAULT_NEW_CARDS_PER_DAY: NewCardsPerDay = 15;
+
+export interface DailyStudyRecord {
+  reviewed: number;
+  scheduled: number;
+  newWords: number;
+  extraNew: number;
+  goalAtTime: number;
+  mastered: number;
+}
+
 export interface UserStudyStats {
   date: string;
   completedToday: number;
+  newStudiedToday: number;
+  scheduledReviewedToday: number;
+  masteredToday: number;
   streak: number;
   lastActiveDate: string | null;
+  dailyHistory: Record<string, DailyStudyRecord>;
 }
 
-function toLocalDateKey(date: Date): string {
+export function toLocalDateKey(date: Date = new Date()): string {
   const y = date.getFullYear();
   const m = String(date.getMonth() + 1).padStart(2, '0');
   const d = String(date.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
+}
+
+export function loadNewCardsPerDay(): NewCardsPerDay {
+  if (typeof window === 'undefined') return DEFAULT_NEW_CARDS_PER_DAY;
+  const raw = Number(localStorage.getItem('cardio_new_per_day'));
+  if (raw === 5 || raw === 10 || raw === 15 || raw === 20 || raw === 30) {
+    return raw;
+  }
+  return DEFAULT_NEW_CARDS_PER_DAY;
+}
+
+export function saveNewCardsPerDay(value: NewCardsPerDay): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem('cardio_new_per_day', String(value));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function loadBonusNewQuota(uid: string | null): number {
+  if (!uid || typeof window === 'undefined') return 0;
+  const today = toLocalDateKey();
+  try {
+    const raw = localStorage.getItem(`cardio_bonus_new_${uid}`);
+    if (!raw) return 0;
+    const parsed = JSON.parse(raw) as { date?: unknown; extraQuota?: unknown };
+    if (parsed.date !== today) return 0;
+    return typeof parsed.extraQuota === 'number' && Number.isFinite(parsed.extraQuota)
+      ? Math.max(0, Math.floor(parsed.extraQuota))
+      : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function addBonusNewQuota(uid: string | null, delta: number): number {
+  const today = toLocalDateKey();
+  const next = loadBonusNewQuota(uid) + Math.max(0, Math.floor(delta));
+  if (uid && typeof window !== 'undefined') {
+    try {
+      localStorage.setItem(
+        `cardio_bonus_new_${uid}`,
+        JSON.stringify({ date: today, extraQuota: next })
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+  return next;
+}
+
+export function loadHeroCtaDismissedToday(uid: string | null): boolean {
+  if (!uid || typeof window === 'undefined') return false;
+  try {
+    return localStorage.getItem(`cardio_hero_cta_dismissed_${uid}`) === toLocalDateKey();
+  } catch {
+    return false;
+  }
+}
+
+export function dismissHeroCtaToday(uid: string | null): void {
+  if (!uid || typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(`cardio_hero_cta_dismissed_${uid}`, toLocalDateKey());
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function sanitizeDailyRecord(raw: unknown, fallbackGoal: number): DailyStudyRecord {
+  const rec = (raw && typeof raw === 'object' ? raw : {}) as Partial<DailyStudyRecord>;
+  const reviewed = typeof rec.reviewed === 'number' && Number.isFinite(rec.reviewed) ? Math.max(0, Math.floor(rec.reviewed)) : 0;
+  const scheduled = typeof rec.scheduled === 'number' && Number.isFinite(rec.scheduled) ? Math.max(0, Math.floor(rec.scheduled)) : 0;
+  const newWords = typeof rec.newWords === 'number' && Number.isFinite(rec.newWords) ? Math.max(0, Math.floor(rec.newWords)) : 0;
+  const goalAtTime =
+    typeof rec.goalAtTime === 'number' && Number.isFinite(rec.goalAtTime) && rec.goalAtTime > 0
+      ? Math.floor(rec.goalAtTime)
+      : fallbackGoal;
+  const extraNew =
+    typeof rec.extraNew === 'number' && Number.isFinite(rec.extraNew)
+      ? Math.max(0, Math.floor(rec.extraNew))
+      : Math.max(0, newWords - goalAtTime);
+  const mastered = typeof rec.mastered === 'number' && Number.isFinite(rec.mastered) ? Math.max(0, Math.floor(rec.mastered)) : 0;
+  return { reviewed, scheduled, newWords, extraNew, goalAtTime, mastered };
+}
+
+function pruneDailyHistory(
+  history: Record<string, DailyStudyRecord>,
+  todayKey: string,
+  maxDays = 120
+): Record<string, DailyStudyRecord> {
+  const cutoff = new Date();
+  cutoff.setDate(cutoff.getDate() - maxDays);
+  const cutoffKey = toLocalDateKey(cutoff);
+  const result: Record<string, DailyStudyRecord> = {};
+  for (const [key, val] of Object.entries(history)) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) continue;
+    if (key >= cutoffKey || key === todayKey) {
+      result[key] = val;
+    }
+  }
+  return result;
 }
 
 export function loadStudyStats(uid: string | null): UserStudyStats {
@@ -247,8 +367,12 @@ export function loadStudyStats(uid: string | null): UserStudyStats {
   const empty: UserStudyStats = {
     date: today,
     completedToday: 0,
+    newStudiedToday: 0,
+    scheduledReviewedToday: 0,
+    masteredToday: 0,
     streak: 0,
     lastActiveDate: null,
+    dailyHistory: {},
   };
   if (!uid || typeof window === 'undefined') return empty;
 
@@ -256,6 +380,7 @@ export function loadStudyStats(uid: string | null): UserStudyStats {
     const raw = localStorage.getItem(`cardio_study_stats_${uid}`);
     if (!raw) return empty;
     const parsed = JSON.parse(raw) as Partial<UserStudyStats>;
+    const fallbackGoal = loadNewCardsPerDay();
     const lastActive =
       typeof parsed.lastActiveDate === 'string' ? parsed.lastActiveDate : null;
     const storedStreak =
@@ -263,15 +388,74 @@ export function loadStudyStats(uid: string | null): UserStudyStats {
         ? Math.max(0, Math.floor(parsed.streak))
         : 0;
 
+    const parsedHistory: Record<string, DailyStudyRecord> = {};
+    if (parsed.dailyHistory && typeof parsed.dailyHistory === 'object') {
+      for (const [k, v] of Object.entries(parsed.dailyHistory)) {
+        if (/^\d{4}-\d{2}-\d{2}$/.test(k)) {
+          parsedHistory[k] = sanitizeDailyRecord(v, fallbackGoal);
+        }
+      }
+    }
+
+    const legacyCompleted =
+      typeof parsed.completedToday === 'number' && Number.isFinite(parsed.completedToday)
+        ? Math.max(0, Math.floor(parsed.completedToday))
+        : 0;
+    const legacyNew =
+      typeof parsed.newStudiedToday === 'number' && Number.isFinite(parsed.newStudiedToday)
+        ? Math.max(0, Math.floor(parsed.newStudiedToday))
+        : 0;
+    const legacyScheduled =
+      typeof parsed.scheduledReviewedToday === 'number' &&
+      Number.isFinite(parsed.scheduledReviewedToday)
+        ? Math.max(0, Math.floor(parsed.scheduledReviewedToday))
+        : Math.max(0, legacyCompleted - legacyNew);
+    const legacyMastered =
+      typeof parsed.masteredToday === 'number' && Number.isFinite(parsed.masteredToday)
+        ? Math.max(0, Math.floor(parsed.masteredToday))
+        : 0;
+
+    // Migrate legacy stats objects lacking dailyHistory without losing progress
+    if (!parsed.dailyHistory && typeof parsed.date === 'string' && legacyCompleted > 0) {
+      parsedHistory[parsed.date] = {
+        reviewed: legacyCompleted,
+        scheduled: legacyScheduled,
+        newWords: legacyNew,
+        extraNew: Math.max(0, legacyNew - fallbackGoal),
+        goalAtTime: fallbackGoal,
+        mastered: legacyMastered,
+      };
+    }
+
+    const prunedHistory = pruneDailyHistory(parsedHistory, today);
+
     if (parsed.date === today) {
+      const todayRec = prunedHistory[today];
+      const newStudiedToday = Math.max(legacyNew, todayRec?.newWords ?? 0);
+      const scheduledReviewedToday = Math.max(legacyScheduled, todayRec?.scheduled ?? 0);
+      const completedToday = Math.max(legacyCompleted, todayRec?.reviewed ?? 0);
+      const masteredToday = Math.max(legacyMastered, todayRec?.mastered ?? 0);
+
+      if (completedToday > 0 && !prunedHistory[today]) {
+        prunedHistory[today] = {
+          reviewed: completedToday,
+          scheduled: scheduledReviewedToday,
+          newWords: newStudiedToday,
+          extraNew: Math.max(0, newStudiedToday - fallbackGoal),
+          goalAtTime: fallbackGoal,
+          mastered: masteredToday,
+        };
+      }
+
       return {
         date: today,
-        completedToday:
-          typeof parsed.completedToday === 'number'
-            ? Math.max(0, Math.floor(parsed.completedToday))
-            : 0,
+        completedToday,
+        newStudiedToday,
+        scheduledReviewedToday,
+        masteredToday,
         streak: storedStreak,
         lastActiveDate: lastActive,
+        dailyHistory: prunedHistory,
       };
     }
 
@@ -279,27 +463,82 @@ export function loadStudyStats(uid: string | null): UserStudyStats {
     return {
       date: today,
       completedToday: 0,
+      newStudiedToday: 0,
+      scheduledReviewedToday: 0,
+      masteredToday: 0,
       streak: streakAlive ? storedStreak : 0,
       lastActiveDate: lastActive,
+      dailyHistory: prunedHistory,
     };
   } catch {
     return empty;
   }
 }
 
-export function recordCompletedReview(uid: string | null): UserStudyStats {
+export interface StudyActivityEvent {
+  isNew: boolean;
+  outcome: 'pass' | 'again' | 'known';
+  becameMastered: boolean;
+  newCardsPerDay: number;
+}
+
+export function recordStudyActivity(
+  uid: string | null,
+  event: StudyActivityEvent
+): UserStudyStats {
   const current = loadStudyStats(uid);
   const today = current.date;
+  const goalAtTime = Math.max(1, Math.floor(event.newCardsPerDay || DEFAULT_NEW_CARDS_PER_DAY));
+  const prevToday = current.dailyHistory[today] || {
+    reviewed: current.completedToday,
+    scheduled: current.scheduledReviewedToday,
+    newWords: current.newStudiedToday,
+    extraNew: Math.max(0, current.newStudiedToday - goalAtTime),
+    goalAtTime,
+    mastered: current.masteredToday,
+  };
+
+  const nextNewWords = event.isNew ? current.newStudiedToday + 1 : current.newStudiedToday;
+  const nextScheduled = event.isNew
+    ? current.scheduledReviewedToday
+    : current.scheduledReviewedToday + 1;
+  const nextCompleted = current.completedToday + 1;
+  const nextMastered = event.becameMastered
+    ? current.masteredToday + 1
+    : current.masteredToday;
+  const nextExtraNew = Math.max(0, nextNewWords - goalAtTime);
+
+  const nextHistory = pruneDailyHistory(
+    {
+      ...current.dailyHistory,
+      [today]: {
+        reviewed: Math.max(prevToday.reviewed + 1, nextCompleted),
+        scheduled: event.isNew ? prevToday.scheduled : Math.max(prevToday.scheduled + 1, nextScheduled),
+        newWords: event.isNew ? Math.max(prevToday.newWords + 1, nextNewWords) : nextNewWords,
+        extraNew: nextExtraNew,
+        goalAtTime,
+        mastered: event.becameMastered ? Math.max(prevToday.mastered + 1, nextMastered) : nextMastered,
+      },
+    },
+    today
+  );
+
   const nextStreak =
     current.lastActiveDate === today
       ? Math.max(1, current.streak)
       : current.streak + 1;
+
   const next: UserStudyStats = {
     date: today,
-    completedToday: current.completedToday + 1,
+    completedToday: nextCompleted,
+    newStudiedToday: nextNewWords,
+    scheduledReviewedToday: nextScheduled,
+    masteredToday: nextMastered,
     streak: nextStreak,
     lastActiveDate: today,
+    dailyHistory: nextHistory,
   };
+
   if (uid && typeof window !== 'undefined') {
     try {
       localStorage.setItem(`cardio_study_stats_${uid}`, JSON.stringify(next));
@@ -308,6 +547,15 @@ export function recordCompletedReview(uid: string | null): UserStudyStats {
     }
   }
   return next;
+}
+
+export function recordCompletedReview(uid: string | null): UserStudyStats {
+  return recordStudyActivity(uid, {
+    isNew: false,
+    outcome: 'pass',
+    becameMastered: false,
+    newCardsPerDay: loadNewCardsPerDay(),
+  });
 }
 
 async function fetchJsonWithTimeout<T>(url: string, timeoutMs = 4500): Promise<T | null> {
@@ -599,6 +847,22 @@ export function calculateSrsReviewUpdate(
     nextReviewAt: now + intervalDays * DAY_MS,
     updatedAt: now,
   };
+}
+
+export function isCardNew(
+  card: Pick<VocabCard, 'mastered' | 'nextReviewAt'>
+): boolean {
+  return !card.mastered && card.nextReviewAt == null;
+}
+
+export function isCardScheduledDue(
+  card: Pick<VocabCard, 'mastered' | 'nextReviewAt'>,
+  now = Date.now()
+): boolean {
+  if (card.mastered) {
+    return false;
+  }
+  return card.nextReviewAt != null && card.nextReviewAt <= now;
 }
 
 export function isCardDueForReview(

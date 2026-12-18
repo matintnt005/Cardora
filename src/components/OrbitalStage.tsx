@@ -310,7 +310,9 @@ interface OrbitalStageProps {
   activeCards: VocabCard[];
   masteredCards: VocabCard[];
   masteredCount: number;
-  dueCount: number;
+  scheduledDueCount: number;
+  remainingNewTodayCount: number;
+  heroDismissedToday: boolean;
   selectedCardId: string | null;
   onSelectCard: (cardId: string) => void;
   onMarkReviewed: (card: VocabCard) => Promise<void>;
@@ -331,7 +333,9 @@ export const OrbitalStage = memo(function OrbitalStage({
   activeCards,
   masteredCards,
   masteredCount,
-  dueCount,
+  scheduledDueCount,
+  remainingNewTodayCount,
+  heroDismissedToday,
   selectedCardId,
   onSelectCard,
   onMarkReviewed,
@@ -369,6 +373,16 @@ export const OrbitalStage = memo(function OrbitalStage({
   const [stageFilter, setStageFilter] = useState<number | null>(null);
   const [reviewingBusy, setReviewingBusy] = useState(false);
   const [graduatingCard, setGraduatingCard] = useState(false);
+  const [ctaExiting, setCtaExiting] = useState(false);
+  const ctaTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (ctaTimerRef.current !== null) {
+        window.clearTimeout(ctaTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     pausedRef.current = isPaused;
@@ -1033,23 +1047,38 @@ export const OrbitalStage = memo(function OrbitalStage({
             <em className="italic text-[#fef08a]/95">mind</em>
           </h1>
 
-          {/* Quick-Start Study Access: jump straight into today's review on mobile/tablet */}
-          {(activeCards.length > 0 || masteredCards.length > 0) && (
-            <div className="pointer-events-auto mt-3.5 flex flex-wrap items-center justify-center gap-2">
-              <button
-                type="button"
-                onClick={onStartDueReview}
-                className="inline-flex min-h-[42px] items-center gap-2 rounded-full bg-gradient-to-r from-[#fef08a] via-[#facc15] to-[#f59e0b] px-5 py-2 text-xs font-bold text-black shadow-[0_8px_28px_rgba(250,204,21,0.35)] hover:brightness-105 active:scale-[0.98] transition-all cursor-pointer sm:text-[13px]"
+          {/* Quick-Start Study Access: calm daily count, dismisses for the rest of today on first click */}
+          {!heroDismissedToday &&
+            (scheduledDueCount > 0 || remainingNewTodayCount > 0) &&
+            (activeCards.length > 0 || masteredCards.length > 0) && (
+              <div
+                className={`mt-3.5 flex flex-wrap items-center justify-center gap-2 transition-all duration-300 ${
+                  ctaExiting
+                    ? 'pointer-events-none -translate-y-2 opacity-0'
+                    : 'pointer-events-auto translate-y-0 opacity-100'
+                }`}
               >
-                <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-                <span>
-                  {dueCount > 0
-                    ? t.startTodaysReview(dueCount)
-                    : t.reviewDeckBtn}
-                </span>
-              </button>
-            </div>
-          )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (ctaExiting) return;
+                    setCtaExiting(true);
+                    if (ctaTimerRef.current !== null) {
+                      window.clearTimeout(ctaTimerRef.current);
+                    }
+                    ctaTimerRef.current = window.setTimeout(() => {
+                      onStartDueReview();
+                    }, 260);
+                  }}
+                  className="inline-flex min-h-[42px] items-center gap-2 rounded-full bg-gradient-to-r from-[#fef08a] via-[#facc15] to-[#f59e0b] px-5 py-2 text-xs font-bold text-black shadow-[0_8px_28px_rgba(250,204,21,0.35)] hover:brightness-105 active:scale-[0.98] transition-all cursor-pointer sm:text-[13px]"
+                >
+                  <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                  <span className="font-mono-nums">
+                    {t.startTodaysReviewSmart(scheduledDueCount, remainingNewTodayCount)}
+                  </span>
+                </button>
+              </div>
+            )}
 
           {/* Compact Empty State CTA kept high above the head when user has 0 active & 0 mastered cards */}
           {activeCards.length === 0 && masteredCards.length === 0 && (

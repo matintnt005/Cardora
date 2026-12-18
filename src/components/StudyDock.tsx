@@ -2,18 +2,23 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import {
+  BarChart3,
   Check,
+  CheckCheck,
   ChevronLeft,
   ChevronRight,
   Flame,
   HelpCircle,
   Keyboard,
+  Layers,
   ListChecks,
   Plus,
   RotateCcw,
@@ -26,20 +31,42 @@ import {
 import { MASTERY_THRESHOLD, type Lang, type VocabCard } from '../types/vocab';
 import { formatCategoryName, translations } from '../lib/i18n';
 import {
+  NEW_CARDS_PER_DAY_OPTIONS,
   categoryHue,
   highlightWordInExample,
-  isCardDueForReview,
+  isCardNew,
+  isCardScheduledDue,
   speakWord,
+  type NewCardsPerDay,
   type UserStudyStats,
 } from '../lib/speechAndUtils';
 import { getYellowStageStyle } from './OrbitalStage';
+import { ProgressChart } from './ProgressChart';
 
 export type QueueMode = 'due' | 'hardest' | 'all';
 export type StudyMode = 'flashcard' | 'reverse' | 'quiz';
 export type QuizSubMode = 'typing' | 'choices';
-export type DailyGoal = 10 | 20 | 30;
 export type SpeechAccent = 'US' | 'UK';
 export type SpeechRate = 1 | 0.75;
+type DeckPhase = 'closed' | 'tucking' | 'open' | 'closing';
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
+  );
+}
+
+const HARDEST_EMBERS = [
+  { left: '8%', size: '3px', color: '#fefce8', dx: '-7px', dur: '1.75s', delay: '0s' },
+  { left: '20%', size: '2.5px', color: '#fef08a', dx: '8px', dur: '2.1s', delay: '0.35s' },
+  { left: '34%', size: '3.5px', color: '#fb923c', dx: '-5px', dur: '1.85s', delay: '0.8s' },
+  { left: '47%', size: '2.5px', color: '#fefce8', dx: '9px', dur: '1.65s', delay: '0.15s' },
+  { left: '61%', size: '3px', color: '#f97316', dx: '-8px', dur: '2.2s', delay: '0.55s' },
+  { left: '74%', size: '2.5px', color: '#fef08a', dx: '6px', dur: '1.9s', delay: '1.05s' },
+  { left: '85%', size: '3px', color: '#fb923c', dx: '-6px', dur: '1.7s', delay: '0.45s' },
+  { left: '93%', size: '2px', color: '#fefce8', dx: '5px', dur: '2.05s', delay: '0.9s' },
+] as const;
 
 interface StudyDockProps {
   lang: Lang;
@@ -52,7 +79,12 @@ interface StudyDockProps {
   selectedCardId: string | null;
   onSelectCardId: (cardId: string | null) => void;
   onSrsReview: (card: VocabCard, outcome: 'pass' | 'again') => Promise<void>;
+  onAlreadyKnow: (card: VocabCard) => Promise<void>;
   studyStats: UserStudyStats;
+  newCardsPerDay: NewCardsPerDay;
+  onChangeNewCardsPerDay: (value: NewCardsPerDay) => void;
+  bonusNewQuota: number;
+  onLearnMoreNew: (delta?: number) => void;
   dueQueueRequestTick: number;
   focusRequest: { cardId: string; tick: number } | null;
 }
@@ -64,12 +96,6 @@ function hashNumber(str: string): number {
     h = Math.imul(h, 16777619);
   }
   return h >>> 0;
-}
-
-function readStoredGoal(): DailyGoal {
-  if (typeof window === 'undefined') return 20;
-  const raw = Number(localStorage.getItem('cardio_daily_goal'));
-  return raw === 10 || raw === 30 ? raw : 20;
 }
 
 function readStoredAccent(): SpeechAccent {
@@ -98,24 +124,70 @@ export const StudyDock = memo(function StudyDock({
   selectedCardId,
   onSelectCardId,
   onSrsReview,
+  onAlreadyKnow,
   studyStats,
+  newCardsPerDay,
+  onChangeNewCardsPerDay,
+  bonusNewQuota,
+  onLearnMoreNew,
   dueQueueRequestTick,
   focusRequest,
 }: StudyDockProps) {
   const t = translations[lang];
   const isRtl = lang === 'fa';
 
-  // Category UI
+  // Category UI (sequential Pasoor / Hokm card-deck choreography)
+  const [deckPhase, setDeckPhase] = useState<DeckPhase>('closed');
+  const [categoriesReemerging, setCategoriesReemerging] = useState(false);
+  const [allBump, setAllBump] = useState(false);
   const [manageMode, setManageMode] = useState(false);
   const [addingCat, setAddingCat] = useState(false);
   const [newCatName, setNewCatName] = useState('');
   const newCatInputRef = useRef<HTMLInputElement | null>(null);
+  const allBtnRef = useRef<HTMLButtonElement | null>(null);
+  const triggerBtnRef = useRef<HTMLButtonElement | null>(null);
+  const cardItemRefs = useRef<Map<string, HTMLElement>>(new Map());
+  const deckTimersRef = useRef<number[]>([]);
+  const deckRafsRef = useRef<number[]>([]);
+  const hasDealtOnceRef = useRef<boolean>(false);
+  const categoriesOpen = deckPhase === 'open';
+
+  const setCardRef = useCallback((key: string) => {
+    return (el: HTMLElement | null) => {
+      if (el) {
+        cardItemRefs.current.set(key, el);
+      } else {
+        cardItemRefs.current.delete(key);
+      }
+    };
+  }, []);
+
+  const clearDeckAnim = useCallback(() => {
+    deckTimersRef.current.forEach((id) => window.clearTimeout(id));
+    deckTimersRef.current = [];
+    deckRafsRef.current.forEach((id) => window.cancelAnimationFrame(id));
+    deckRafsRef.current = [];
+  }, []);
+
+  const scheduleDeckTimeout = useCallback((fn: () => void, ms: number) => {
+    const id = window.setTimeout(fn, ms);
+    deckTimersRef.current.push(id);
+    return id;
+  }, []);
+
+  const scheduleDeckRaf = useCallback((fn: () => void) => {
+    const id = window.requestAnimationFrame(fn);
+    deckRafsRef.current.push(id);
+    return id;
+  }, []);
+
+  useEffect(() => clearDeckAnim, [clearDeckAnim]);
+
+  // Progress Chart toggle
+  const [showProgress, setShowProgress] = useState(false);
 
   // Queue & Session State
   const [queueMode, setQueueMode] = useState<QueueMode>('due');
-  const [dailyGoal, setDailyGoal] = useState<DailyGoal>(readStoredGoal);
-  const [sessionLimit, setSessionLimit] = useState<number>(readStoredGoal);
-  const [sessionCompletedCount, setSessionCompletedCount] = useState<number>(0);
   const [sessionQueueIds, setSessionQueueIds] = useState<string[]>([]);
   const [queueCursor, setQueueCursor] = useState<number>(0);
   const [sessionNow, setSessionNow] = useState<number>(() => Date.now());
@@ -124,6 +196,7 @@ export const StudyDock = memo(function StudyDock({
   const prevQueueKeyRef = useRef<string>(`${'due'}::${activeCategory}`);
   const sessionQueueIdsRef = useRef<string[]>(sessionQueueIds);
   sessionQueueIdsRef.current = sessionQueueIds;
+  const requeuedDueIdsRef = useRef<Set<string>>(new Set());
 
   // Study Mode & Audio Preferences
   const [studyMode, setStudyMode] = useState<StudyMode>('flashcard');
@@ -160,11 +233,7 @@ export const StudyDock = memo(function StudyDock({
     didDrag: false,
   });
 
-  // Persist audio & daily goal preferences
-  useEffect(() => {
-    localStorage.setItem('cardio_daily_goal', String(dailyGoal));
-  }, [dailyGoal]);
-
+  // Persist audio preferences
   useEffect(() => {
     localStorage.setItem('cardio_audio_accent', accent);
   }, [accent]);
@@ -180,17 +249,16 @@ export const StudyDock = memo(function StudyDock({
   // Honor Hero "Start Today's Review" CTA
   useEffect(() => {
     if (dueQueueRequestTick === 0) return;
+    requeuedDueIdsRef.current.clear();
     setSessionNow(Date.now());
     setQueueMode('due');
-    setSessionCompletedCount(0);
-    setSessionLimit(dailyGoal);
     setQueueCursor(0);
     setFlipped(false);
     setTypedAnswer('');
     setHintStep(0);
     setTypingStatus('idle');
     setQuizChosenMeaning(null);
-  }, [dueQueueRequestTick, dailyGoal]);
+  }, [dueQueueRequestTick]);
 
   // One-shot focus request from OrbitalStage or Library (never bounces out of Hardest Words)
   useEffect(() => {
@@ -222,10 +290,22 @@ export const StudyDock = memo(function StudyDock({
     () => cards.filter((c) => !c.mastered),
     [cards]
   );
-  const dueAllCount = useMemo(
-    () => activeAllCards.filter((c) => isCardDueForReview(c, sessionNow)).length,
+  const scheduledDueAllCount = useMemo(
+    () => activeAllCards.filter((c) => isCardScheduledDue(c, sessionNow)).length,
     [activeAllCards, sessionNow]
   );
+  const backlogNewAllCount = useMemo(
+    () => activeAllCards.filter((c) => isCardNew(c)).length,
+    [activeAllCards]
+  );
+  const remainingNewQuota = Math.max(
+    0,
+    newCardsPerDay + bonusNewQuota - studyStats.newStudiedToday
+  );
+  const remainingNewAllTodayCount = Math.min(remainingNewQuota, backlogNewAllCount);
+  const dueAllCount = scheduledDueAllCount + remainingNewAllTodayCount;
+  const extraNewToday = Math.max(0, studyStats.newStudiedToday - newCardsPerDay);
+
   const hardestAllCount = useMemo(
     () => cards.filter((c) => (c.lapseCount || 0) > 0).length,
     [cards]
@@ -234,6 +314,276 @@ export const StudyDock = memo(function StudyDock({
     () => activeAllCards.filter((c) => !c.category).length,
     [activeAllCards]
   );
+
+  const deckCardKeys = useMemo(() => {
+    const keys: string[] = categories.map((c) => `cat:${c}`);
+    if (uncatCount > 0) keys.push('__nocat__');
+    keys.push('__add__');
+    keys.push('__manage__');
+    keys.push('__collapse__');
+    return keys;
+  }, [categories, uncatCount]);
+
+  const deckCardKeysRef = useRef<string[]>(deckCardKeys);
+  deckCardKeysRef.current = deckCardKeys;
+
+  const openDeck = useCallback(() => {
+    clearDeckAnim();
+    setCategoriesReemerging(false);
+    setAllBump(false);
+    if (prefersReducedMotion()) {
+      hasDealtOnceRef.current = true;
+      setDeckPhase('open');
+      return;
+    }
+    setDeckPhase('tucking');
+  }, [clearDeckAnim]);
+
+  const closeDeck = useCallback(() => {
+    clearDeckAnim();
+    setAddingCat(false);
+    setNewCatName('');
+    setManageMode(false);
+    setAllBump(false);
+    if (prefersReducedMotion()) {
+      hasDealtOnceRef.current = false;
+      setCategoriesReemerging(false);
+      setDeckPhase('closed');
+      return;
+    }
+    setDeckPhase('closing');
+  }, [clearDeckAnim]);
+
+  // Phase 1: Slide `Categories` horizontally straight underneath `All`
+  useLayoutEffect(() => {
+    if (deckPhase !== 'tucking') return;
+    const trigEl = triggerBtnRef.current;
+    const allEl = allBtnRef.current;
+    if (!trigEl) {
+      hasDealtOnceRef.current = false;
+      setDeckPhase('open');
+      return;
+    }
+
+    const allRect = allEl?.getBoundingClientRect();
+    const trigRect = trigEl.getBoundingClientRect();
+    const dx =
+      allRect && trigRect
+        ? allRect.left + allRect.width / 2 - (trigRect.left + trigRect.width / 2)
+        : isRtl
+        ? 105
+        : -105;
+    const rot = isRtl ? 4 : -4;
+
+    trigEl.style.transition = 'none';
+    trigEl.style.transform = 'translate3d(0, 0, 0) scale(1) rotate(0deg)';
+    trigEl.style.opacity = '1';
+    trigEl.style.filter = 'brightness(1)';
+    trigEl.style.zIndex = '10';
+
+    scheduleDeckRaf(() => {
+      scheduleDeckRaf(() => {
+        if (!triggerBtnRef.current) return;
+        const el = triggerBtnRef.current;
+        el.style.transition =
+          'transform 245ms cubic-bezier(0.32, 0.04, 0.25, 1), opacity 130ms ease 110ms, filter 220ms ease';
+        el.style.transform = `translate3d(${dx.toFixed(1)}px, 0, 0) scale(0.9) rotate(${rot}deg)`;
+        el.style.opacity = '0';
+        el.style.filter = 'brightness(0.55)';
+      });
+    });
+
+    scheduleDeckTimeout(() => {
+      setAllBump(true);
+      scheduleDeckTimeout(() => setAllBump(false), 210);
+    }, 130);
+
+    scheduleDeckTimeout(() => {
+      hasDealtOnceRef.current = false;
+      setDeckPhase('open');
+    }, 265);
+  }, [deckPhase, isRtl, scheduleDeckRaf, scheduleDeckTimeout]);
+
+  // Phase 2: Sequential Pasoor / Hokm deal out from directly underneath `All`
+  useLayoutEffect(() => {
+    if (deckPhase !== 'open') return;
+    const keys = deckCardKeysRef.current;
+
+    const resetAllCards = () => {
+      for (const key of deckCardKeysRef.current) {
+        const el = cardItemRefs.current.get(key);
+        if (!el) continue;
+        el.style.transition = '';
+        el.style.transform = '';
+        el.style.opacity = '';
+        el.style.zIndex = '';
+        el.style.boxShadow = '';
+      }
+    };
+
+    if (prefersReducedMotion() || hasDealtOnceRef.current) {
+      resetAllCards();
+      hasDealtOnceRef.current = true;
+      return;
+    }
+
+    const allRect = allBtnRef.current?.getBoundingClientRect();
+    if (!allRect) {
+      resetAllCards();
+      hasDealtOnceRef.current = true;
+      return;
+    }
+
+    const allCenterX = allRect.left + allRect.width / 2;
+    const allCenterY = allRect.top + allRect.height / 2;
+    const rot = isRtl ? 3.5 : -3.5;
+
+    for (let idx = 0; idx < keys.length; idx++) {
+      const el = cardItemRefs.current.get(keys[idx]);
+      if (!el) continue;
+      const rect = el.getBoundingClientRect();
+      const dx = allCenterX - (rect.left + rect.width / 2);
+      const dy = allCenterY - (rect.top + rect.height / 2);
+      el.style.transition = 'none';
+      el.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0) scale(0.88) rotate(${rot}deg)`;
+      el.style.opacity = '0';
+      el.style.zIndex = String(Math.max(1, 28 - idx));
+      el.style.boxShadow = '0 10px 26px rgba(0, 0, 0, 0.55)';
+    }
+
+    scheduleDeckRaf(() => {
+      scheduleDeckRaf(() => {
+        for (let idx = 0; idx < keys.length; idx++) {
+          const el = cardItemRefs.current.get(keys[idx]);
+          if (!el) continue;
+          const delay = Math.min(idx, 12) * 48;
+          el.style.transition = `transform 340ms cubic-bezier(0.22, 1, 0.36, 1) ${delay}ms, opacity 120ms ease ${delay}ms, box-shadow 340ms ease ${delay}ms`;
+          el.style.transform = 'translate3d(0, 0, 0) scale(1) rotate(0deg)';
+          el.style.opacity = '1';
+          el.style.boxShadow = '0 0 0 rgba(0, 0, 0, 0)';
+        }
+      });
+    });
+
+    const totalMs = Math.min(Math.max(keys.length - 1, 0), 12) * 48 + 380;
+    scheduleDeckTimeout(() => {
+      resetAllCards();
+      hasDealtOnceRef.current = true;
+    }, totalMs);
+  }, [deckPhase, isRtl, scheduleDeckRaf, scheduleDeckTimeout]);
+
+  // Phase 3: Reverse gather back underneath `All` (last card first)
+  useLayoutEffect(() => {
+    if (deckPhase !== 'closing') return;
+    const keys = deckCardKeysRef.current;
+    const total = keys.length;
+    const allRect = allBtnRef.current?.getBoundingClientRect();
+
+    if (!allRect || total === 0) {
+      hasDealtOnceRef.current = false;
+      setCategoriesReemerging(true);
+      setDeckPhase('closed');
+      return;
+    }
+
+    const allCenterX = allRect.left + allRect.width / 2;
+    const allCenterY = allRect.top + allRect.height / 2;
+    const rot = isRtl ? 3.5 : -3.5;
+
+    const offsets: Array<{ el: HTMLElement; dx: number; dy: number; idx: number }> = [];
+    for (let idx = 0; idx < total; idx++) {
+      const el = cardItemRefs.current.get(keys[idx]);
+      if (!el) continue;
+      el.style.transition = 'none';
+      el.style.transform = 'translate3d(0, 0, 0) scale(1) rotate(0deg)';
+      el.style.opacity = '1';
+      el.style.zIndex = String(Math.max(1, 28 - idx));
+      el.style.boxShadow = '0 10px 24px rgba(0, 0, 0, 0.5)';
+      const rect = el.getBoundingClientRect();
+      offsets.push({
+        el,
+        dx: allCenterX - (rect.left + rect.width / 2),
+        dy: allCenterY - (rect.top + rect.height / 2),
+        idx,
+      });
+    }
+
+    scheduleDeckRaf(() => {
+      scheduleDeckRaf(() => {
+        for (const item of offsets) {
+          const revIdx = total - 1 - item.idx;
+          const delay = Math.min(revIdx, 14) * 32;
+          item.el.style.transition = `transform 250ms cubic-bezier(0.4, 0, 0.2, 1) ${delay}ms, opacity 90ms ease ${delay + 160}ms`;
+          item.el.style.transform = `translate3d(${item.dx.toFixed(1)}px, ${item.dy.toFixed(1)}px, 0) scale(0.86) rotate(${rot}deg)`;
+          item.el.style.opacity = '0';
+        }
+      });
+    });
+
+    const totalMs = Math.min(Math.max(total - 1, 0), 14) * 32 + 275;
+    scheduleDeckTimeout(() => {
+      hasDealtOnceRef.current = false;
+      setCategoriesReemerging(true);
+      setDeckPhase('closed');
+    }, totalMs);
+  }, [deckPhase, isRtl, scheduleDeckRaf, scheduleDeckTimeout]);
+
+  // Phase 4: Re-emerge `Categories` trigger from underneath `All`
+  useLayoutEffect(() => {
+    if (deckPhase !== 'closed' || !categoriesReemerging) return;
+    const trigEl = triggerBtnRef.current;
+    const allEl = allBtnRef.current;
+    if (!trigEl || prefersReducedMotion()) {
+      if (trigEl) {
+        trigEl.style.transition = '';
+        trigEl.style.transform = '';
+        trigEl.style.opacity = '';
+        trigEl.style.filter = '';
+        trigEl.style.zIndex = '';
+      }
+      setCategoriesReemerging(false);
+      return;
+    }
+
+    const allRect = allEl?.getBoundingClientRect();
+    const trigRect = trigEl.getBoundingClientRect();
+    const dx =
+      allRect && trigRect
+        ? allRect.left + allRect.width / 2 - (trigRect.left + trigRect.width / 2)
+        : isRtl
+        ? 105
+        : -105;
+    const rot = isRtl ? 4 : -4;
+
+    trigEl.style.transition = 'none';
+    trigEl.style.transform = `translate3d(${dx.toFixed(1)}px, 0, 0) scale(0.9) rotate(${rot}deg)`;
+    trigEl.style.opacity = '0';
+    trigEl.style.filter = 'brightness(0.75)';
+    trigEl.style.zIndex = '10';
+
+    scheduleDeckRaf(() => {
+      scheduleDeckRaf(() => {
+        if (!triggerBtnRef.current) return;
+        const el = triggerBtnRef.current;
+        el.style.transition =
+          'transform 280ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease, filter 240ms ease';
+        el.style.transform = 'translate3d(0, 0, 0) scale(1) rotate(0deg)';
+        el.style.opacity = '1';
+        el.style.filter = 'brightness(1)';
+      });
+    });
+
+    scheduleDeckTimeout(() => {
+      if (triggerBtnRef.current) {
+        triggerBtnRef.current.style.transition = '';
+        triggerBtnRef.current.style.transform = '';
+        triggerBtnRef.current.style.opacity = '';
+        triggerBtnRef.current.style.filter = '';
+        triggerBtnRef.current.style.zIndex = '';
+      }
+      setCategoriesReemerging(false);
+    }, 305);
+  }, [deckPhase, categoriesReemerging, isRtl, scheduleDeckRaf, scheduleDeckTimeout]);
 
   // Cards matching the selected category + queueMode
   const categoryMatchedCards = useMemo(() => {
@@ -246,14 +596,26 @@ export const StudyDock = memo(function StudyDock({
 
   const poolCards = useMemo(() => {
     if (queueMode === 'due') {
-      return categoryMatchedCards
-        .filter((c) => !c.mastered && isCardDueForReview(c, sessionNow))
+      const scheduled = categoryMatchedCards
+        .filter(
+          (c) =>
+            isCardScheduledDue(c, sessionNow) ||
+            (!c.mastered && requeuedDueIdsRef.current.has(c.id))
+        )
         .sort((a, b) => {
           const aNext = a.nextReviewAt ?? 0;
           const bNext = b.nextReviewAt ?? 0;
           if (aNext !== bNext) return aNext - bNext;
           return (a.reviewCount || 0) - (b.reviewCount || 0);
         });
+      const scheduledIds = new Set(scheduled.map((c) => c.id));
+      const newSlice =
+        remainingNewQuota > 0
+          ? categoryMatchedCards
+              .filter((c) => isCardNew(c) && !scheduledIds.has(c.id))
+              .slice(0, remainingNewQuota)
+          : [];
+      return [...scheduled, ...newSlice];
     }
     if (queueMode === 'hardest') {
       return categoryMatchedCards
@@ -265,7 +627,7 @@ export const StudyDock = memo(function StudyDock({
         );
     }
     return categoryMatchedCards.filter((c) => !c.mastered);
-  }, [categoryMatchedCards, queueMode, sessionNow]);
+  }, [categoryMatchedCards, queueMode, sessionNow, remainingNewQuota]);
 
   // Single consolidated queue synchronization effect
   useEffect(() => {
@@ -275,6 +637,7 @@ export const StudyDock = memo(function StudyDock({
 
     if (modeOrCategoryChanged) {
       prevQueueKeyRef.current = nextQueueKey;
+      requeuedDueIdsRef.current.clear();
       setSessionNow(Date.now());
       setSessionQueueIds(poolIds);
       const pendingId = pendingFocusCardIdRef.current;
@@ -335,9 +698,7 @@ export const StudyDock = memo(function StudyDock({
   const currentCard = orderedCards[safeCursor] || null;
 
   const isSessionGoalReached =
-    queueMode === 'due' &&
-    sessionCompletedCount >= sessionLimit &&
-    orderedCards.length > 0;
+    queueMode === 'due' && orderedCards.length === 0 && activeAllCards.length > 0;
 
   // Keep parent OrbitalStage selection synced with current review card
   useEffect(() => {
@@ -422,9 +783,12 @@ export const StudyDock = memo(function StudyDock({
     if (!currentCard || busyReview) return;
     setBusyReview(true);
     try {
+      const targetId = currentCard.id;
+      if (queueMode === 'due') {
+        requeuedDueIdsRef.current.add(targetId);
+      }
       await onSrsReview(currentCard, 'again');
       // Re-queue current card 3-5 positions later in this session
-      const targetId = currentCard.id;
       setSessionQueueIds((prev) => {
         if (prev.length <= 1) return prev;
         const idx = prev.indexOf(targetId);
@@ -445,7 +809,7 @@ export const StudyDock = memo(function StudyDock({
     } finally {
       setBusyReview(false);
     }
-  }, [currentCard, busyReview, onSrsReview, orderedCards.length, resetCardInteractiveState]);
+  }, [currentCard, busyReview, onSrsReview, queueMode, orderedCards.length, resetCardInteractiveState]);
 
   const handleGotIt = useCallback(async () => {
     if (!currentCard || busyReview) return;
@@ -458,8 +822,8 @@ export const StudyDock = memo(function StudyDock({
     }
     try {
       const cardId = currentCard.id;
+      requeuedDueIdsRef.current.delete(cardId);
       await onSrsReview(currentCard, 'pass');
-      setSessionCompletedCount((c) => c + 1);
       if (queueMode === 'due' || willMaster) {
         // Card leaves Due / active queue smoothly
         setSessionQueueIds((prev) => prev.filter((id) => id !== cardId));
@@ -483,6 +847,26 @@ export const StudyDock = memo(function StudyDock({
     orderedCards.length,
     resetCardInteractiveState,
   ]);
+
+  const handleAlreadyKnowClick = useCallback(async () => {
+    if (!currentCard || busyReview || currentCard.mastered) return;
+    const cardId = currentCard.id;
+    setBusyReview(true);
+    setGraduating(true);
+    await new Promise((r) => setTimeout(r, 420));
+    setGraduating(false);
+    try {
+      requeuedDueIdsRef.current.delete(cardId);
+      await onAlreadyKnow(currentCard);
+      setSessionQueueIds((prev) => prev.filter((id) => id !== cardId));
+      setQueueCursor((c) =>
+        orderedCards.length <= 1 ? 0 : Math.min(c, orderedCards.length - 2)
+      );
+      resetCardInteractiveState();
+    } finally {
+      setBusyReview(false);
+    }
+  }, [currentCard, busyReview, onAlreadyKnow, orderedCards.length, resetCardInteractiveState]);
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -647,7 +1031,13 @@ export const StudyDock = memo(function StudyDock({
 
   const reviewCount = currentCard?.reviewCount || 0;
   const stageStyle = getYellowStageStyle(reviewCount);
-  const effectiveGoalTarget = Math.max(1, sessionLimit);
+  const totalCategoryBadgeCount = categories.length + (uncatCount > 0 ? 1 : 0);
+  const activeFilterLabel =
+    activeCategory === '__all__'
+      ? null
+      : activeCategory === '__nocat__'
+      ? t.noCategory
+      : formatCategoryName(activeCategory, lang);
 
   const renderRichBackDetails = (card: VocabCard) => (
     <div className="mt-2.5 w-full space-y-2 text-center">
@@ -723,128 +1113,222 @@ export const StudyDock = memo(function StudyDock({
       className="relative scroll-mt-24 border-t border-white/[0.08] bg-black py-10 sm:py-14"
     >
       <div className="mx-auto max-w-4xl px-4 sm:px-8">
-        {/* Compact Unboxed Study Stats Strip */}
-        <div className="mb-6 flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-4 text-xs">
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-white/80">
-            <span className="inline-flex items-center gap-1.5">
-              <span className="text-white/55">{t.statDueToday}:</span>
-              <span className="font-mono-nums font-semibold text-[#fde047]">
-                {dueAllCount}
+        {/* Smart Daily Pacing Stats Strip */}
+        <div className="mb-4 space-y-2.5 border-b border-white/[0.08] pb-4 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-white/80">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="text-white/55">{t.statDueToday}:</span>
+                <span className="font-mono-nums font-semibold text-[#fde047]">
+                  {dueAllCount}
+                </span>
               </span>
-            </span>
-            <span aria-hidden="true" className="text-white/25">
-              ·
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="text-white/55">{t.statCompletedToday}:</span>
-              <span className="font-mono-nums font-semibold text-white">
-                {studyStats.completedToday}
+              <span aria-hidden="true" className="text-white/25">
+                ·
               </span>
-            </span>
-            <span aria-hidden="true" className="text-white/25">
-              ·
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <Flame className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
-              <span className="text-white/55">{t.statStreak}:</span>
-              <span className="font-mono-nums font-semibold text-white">
-                {t.streakDays(studyStats.streak)}
+              <span className="inline-flex items-center gap-1.5">
+                <span className="text-white/55">{t.statCompletedToday}:</span>
+                <span className="font-mono-nums font-semibold text-white">
+                  {studyStats.completedToday}
+                </span>
               </span>
-            </span>
-            <span aria-hidden="true" className="text-white/25">
-              ·
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="text-white/55">{t.statHardest}:</span>
-              <span className="font-mono-nums font-semibold text-rose-300">
-                {hardestAllCount}
+              <span aria-hidden="true" className="text-white/25">
+                ·
               </span>
-            </span>
+              <span className="inline-flex items-center gap-1.5">
+                <Flame className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
+                <span className="text-white/55">{t.statStreak}:</span>
+                <span className="font-mono-nums font-semibold text-white">
+                  {t.streakDays(studyStats.streak)}
+                </span>
+              </span>
+              <span aria-hidden="true" className="text-white/25">
+                ·
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="text-white/55">{t.statHardest}:</span>
+                <span className="font-mono-nums font-semibold text-amber-300">
+                  {hardestAllCount}
+                </span>
+              </span>
+            </div>
+
+            {/* New / Day Pacing Selector + Progress Chart Toggle */}
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[11px] text-white/60 whitespace-nowrap">
+                  {t.newPerDayLabel}:
+                </span>
+                <div className="inline-flex rounded-lg border border-white/15 bg-white/[0.04] p-0.5">
+                  {NEW_CARDS_PER_DAY_OPTIONS.map((opt) => (
+                    <button
+                      key={opt}
+                      type="button"
+                      onClick={() => onChangeNewCardsPerDay(opt)}
+                      className={`rounded-md px-2 py-1 text-[11px] font-mono-nums font-medium transition-colors cursor-pointer ${
+                        newCardsPerDay === opt
+                          ? 'bg-[#facc15] font-bold text-black'
+                          : 'text-white/75 hover:text-white'
+                      }`}
+                    >
+                      {opt}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                aria-expanded={showProgress}
+                onClick={() => setShowProgress((v) => !v)}
+                className={`inline-flex min-h-[30px] items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  showProgress
+                    ? 'border-[#fde047]/55 bg-[#fde047]/15 text-[#fef08a]'
+                    : 'border-white/15 bg-white/[0.04] text-white/80 hover:bg-white/[0.09] hover:text-white'
+                }`}
+              >
+                <BarChart3 className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{t.progressToggleLabel}</span>
+              </button>
+            </div>
           </div>
 
-          {/* Session Goal Selector (10 / 20 / 30) */}
-          <div className="flex items-center gap-2">
-            <span className="text-[11px] text-white/60">{t.dailyGoalLabel}:</span>
-            <div className="inline-flex rounded-lg border border-white/15 bg-white/[0.04] p-0.5">
-              {([10, 20, 30] as DailyGoal[]).map((goal) => (
-                <button
-                  key={goal}
-                  type="button"
-                  onClick={() => {
-                    setDailyGoal(goal);
-                    setSessionLimit(goal);
-                  }}
-                  className={`rounded-md px-2 py-1 text-[11px] font-mono-nums font-medium transition-colors cursor-pointer ${
-                    dailyGoal === goal
-                      ? 'bg-[#facc15] font-bold text-black'
-                      : 'text-white/75 hover:text-white'
+          {/* Secondary Pacing Metadata: New Today (with Extra glow badge) + Backlog */}
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <div className="flex flex-wrap items-center gap-2">
+              {(studyStats.newStudiedToday > 0 || extraNewToday > 0) && (
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono-nums font-medium ${
+                    extraNewToday > 0
+                      ? 'border-emerald-400/45 bg-emerald-500/12 text-emerald-200 shadow-[0_0_12px_rgba(52,211,153,0.22)]'
+                      : 'border-[#fde047]/30 bg-[#facc15]/10 text-[#fef08a]'
                   }`}
                 >
-                  {goal}
-                </button>
-              ))}
+                  <span>{t.newTodayLabel(studyStats.newStudiedToday, newCardsPerDay)}</span>
+                  {extraNewToday > 0 && (
+                    <span className="font-bold text-[#fef08a]">
+                      ({t.extraNewBadge(extraNewToday)}!)
+                    </span>
+                  )}
+                </span>
+              )}
             </div>
-            {queueMode === 'due' && (
-              <span className="font-mono-nums text-[11px] font-semibold text-[#fde047]">
-                {t.sessionProgressLabel(
-                  Math.min(sessionCompletedCount, effectiveGoalTarget),
-                  effectiveGoalTarget
-                )}
-              </span>
-            )}
+            <span className="font-mono-nums text-white/55">
+              {t.backlogSummary(scheduledDueAllCount, backlogNewAllCount)}
+            </span>
           </div>
         </div>
 
-        {/* Queue Filter Bar + Pronunciation Control Bar */}
-        <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          {/* Queue Tabs */}
-          <div className="inline-flex flex-wrap gap-1.5 rounded-xl border border-white/15 bg-white/[0.03] p-1">
-            <button
-              type="button"
-              onClick={() => {
-                setQueueMode('due');
-                setSessionCompletedCount(0);
-                setSessionLimit(dailyGoal);
-              }}
-              className={`min-h-[36px] rounded-lg px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                queueMode === 'due'
-                  ? 'bg-[#facc15] font-bold text-black'
-                  : 'text-white/80 hover:bg-white/[0.07] hover:text-white'
-              }`}
-            >
-              {t.queueDueToday}{' '}
-              <span className="font-mono-nums opacity-75">({dueAllCount})</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setQueueMode('hardest')}
-              className={`min-h-[36px] rounded-lg px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                queueMode === 'hardest'
-                  ? 'bg-rose-400 font-bold text-black'
-                  : 'text-white/80 hover:bg-white/[0.07] hover:text-white'
-              }`}
-            >
-              {t.queueHardest}{' '}
-              <span className="font-mono-nums opacity-75">({hardestAllCount})</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setQueueMode('all')}
-              className={`min-h-[36px] rounded-lg px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                queueMode === 'all'
-                  ? 'bg-white font-bold text-black'
-                  : 'text-white/80 hover:bg-white/[0.07] hover:text-white'
-              }`}
-            >
-              {t.queueBrowseAll}{' '}
-              <span className="font-mono-nums opacity-75">
-                ({activeAllCards.length})
-              </span>
-            </button>
+        {/* Collapsible Weekly / Monthly Pure-SVG Progress Chart */}
+        {showProgress && (
+          <ProgressChart
+            lang={lang}
+            dailyHistory={studyStats.dailyHistory}
+            newCardsPerDay={newCardsPerDay}
+          />
+        )}
+
+        {/* Compact Smoked-Glass Queue Dock beside Audio Controls */}
+        <div className="mb-5 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="relative w-full overflow-visible lg:w-auto lg:min-w-[445px] lg:max-w-[505px]">
+            <div className="relative overflow-visible rounded-2xl border border-white/[0.07] bg-white/[0.025] p-1 backdrop-blur-md shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+              <div className="grid w-full grid-cols-[1.45fr_1.2fr_0.95fr] items-stretch gap-1.5 overflow-visible sm:grid-cols-[1.75fr_1.3fr_1fr] sm:gap-2">
+                {/* Due Today */}
+                <div className="relative overflow-visible">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      requeuedDueIdsRef.current.clear();
+                      setSessionNow(Date.now());
+                      setQueueMode('due');
+                    }}
+                    className={`relative inline-flex min-h-[40px] w-full items-center justify-center gap-1 rounded-xl border px-1.5 py-1.5 text-[10.5px] tracking-[-0.01em] whitespace-nowrap transition-all duration-200 cursor-pointer sm:px-3 sm:text-xs sm:tracking-normal ${
+                      queueMode === 'due'
+                        ? 'border-[#fef08a]/70 bg-[#facc15] font-bold text-black shadow-[0_4px_16px_rgba(250,204,21,0.3)]'
+                        : 'border-white/[0.11] bg-white/[0.035] font-medium text-white/85 backdrop-blur-md shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] hover:border-white/20 hover:bg-white/[0.08] hover:text-white'
+                    }`}
+                  >
+                    <span>{t.queueDueToday}</span>
+                    <span className="font-mono-nums opacity-75">({dueAllCount})</span>
+                  </button>
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-2 bottom-2 -end-[3.5px] w-px rounded-full bg-gradient-to-b from-transparent via-white/15 to-transparent sm:-end-[4.5px]"
+                  />
+                </div>
+
+                {/* Hardest Words (fiery yellow-to-orange with unclipped rising embers) */}
+                <div className="relative overflow-visible">
+                  <button
+                    type="button"
+                    onClick={() => setQueueMode('hardest')}
+                    className={`relative inline-flex min-h-[40px] w-full items-center justify-center gap-1 overflow-visible rounded-xl border px-1.5 py-1.5 text-[10.5px] tracking-[-0.01em] whitespace-nowrap transition-all duration-200 cursor-pointer sm:px-3 sm:text-xs sm:tracking-normal ${
+                      queueMode === 'hardest'
+                        ? 'border-[#fef08a]/80 bg-gradient-to-r from-[#fef08a] via-[#facc15] via-60% to-[#f97316] font-bold text-black shadow-[0_0_20px_rgba(250,204,21,0.55),0_0_36px_rgba(249,115,22,0.38)]'
+                        : 'border-white/[0.11] bg-white/[0.035] font-medium text-white/85 backdrop-blur-md shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] hover:border-white/20 hover:bg-white/[0.08] hover:text-white'
+                    }`}
+                  >
+                    {queueMode === 'hardest' && (
+                      <>
+                        <span
+                          aria-hidden="true"
+                          className="hardest-flame-edge absolute inset-x-1 -bottom-[2px] h-1.5 rounded-full bg-gradient-to-r from-transparent via-[#fb923c]/90 to-transparent blur-[2px]"
+                        />
+                        {HARDEST_EMBERS.map((em, i) => (
+                          <span
+                            key={i}
+                            aria-hidden="true"
+                            style={
+                              {
+                                left: em.left,
+                                width: em.size,
+                                height: em.size,
+                                backgroundColor: em.color,
+                                boxShadow: `0 0 6px ${em.color}`,
+                                '--ember-dx': em.dx,
+                                '--ember-dur': em.dur,
+                                '--ember-delay': em.delay,
+                              } as CSSProperties
+                            }
+                            className="hardest-ember"
+                          />
+                        ))}
+                      </>
+                    )}
+                    <span className="relative z-10">{t.queueHardest}</span>
+                    <span className="relative z-10 font-mono-nums opacity-75">
+                      ({hardestAllCount})
+                    </span>
+                  </button>
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-2 bottom-2 -end-[3.5px] w-px rounded-full bg-gradient-to-b from-transparent via-white/15 to-transparent sm:-end-[4.5px]"
+                  />
+                </div>
+
+                {/* Browse All */}
+                <div className="relative overflow-visible">
+                  <button
+                    type="button"
+                    onClick={() => setQueueMode('all')}
+                    className={`relative inline-flex min-h-[40px] w-full items-center justify-center gap-1 rounded-xl border px-1.5 py-1.5 text-[10.5px] tracking-[-0.01em] whitespace-nowrap transition-all duration-200 cursor-pointer sm:px-3 sm:text-xs sm:tracking-normal ${
+                      queueMode === 'all'
+                        ? 'border-white/80 bg-white font-bold text-black shadow-[0_4px_14px_rgba(255,255,255,0.18)]'
+                        : 'border-white/[0.11] bg-white/[0.035] font-medium text-white/85 backdrop-blur-md shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] hover:border-white/20 hover:bg-white/[0.08] hover:text-white'
+                    }`}
+                  >
+                    <span>{t.queueBrowseAll}</span>
+                    <span className="font-mono-nums opacity-75">
+                      ({activeAllCards.length})
+                    </span>
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
 
           {/* Audio Accent, Speed & Auto-Speak Controls */}
-          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px] lg:justify-end">
             <div className="inline-flex rounded-lg border border-white/15 bg-white/[0.03] p-0.5">
               {(['US', 'UK'] as SpeechAccent[]).map((ac) => (
                 <button
@@ -895,163 +1379,328 @@ export const StudyDock = memo(function StudyDock({
           </div>
         </div>
 
-        {/* Category Filter Bar */}
-        <div className="mb-6">
-          <div className="mb-2.5 flex items-center justify-between text-xs text-white/65">
-            <span className="font-medium text-white/85">{t.categoriesLabel}</span>
+        {/* Sequential Playing-Card (Pasoor / Hokm) Categories Deck */}
+        <div className="mb-6 overflow-visible">
+          <div className="relative flex flex-wrap items-center gap-2 overflow-visible">
+            {/* Anchor Card: `All` (always stays at z-30) */}
             <button
+              ref={allBtnRef}
               type="button"
-              onClick={() => setManageMode((m) => !m)}
-              aria-label={t.manageCategoriesAria}
-              aria-pressed={manageMode}
-              className={`inline-flex items-center gap-1.5 rounded-md px-2 py-1 transition-colors cursor-pointer ${
-                manageMode
-                  ? 'bg-[#f87171]/15 text-[#fca5a5]'
-                  : 'text-white/65 hover:text-white'
-              }`}
-            >
-              <Settings2 className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => onSelectCategory('__all__')}
-              className={`inline-flex min-h-[36px] items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-medium transition-all whitespace-nowrap cursor-pointer ${
+              onClick={() => {
+                if (deckPhase === 'tucking') {
+                  clearDeckAnim();
+                  setAllBump(false);
+                  setCategoriesReemerging(false);
+                  setDeckPhase('closed');
+                  return;
+                }
+                if (deckPhase === 'open') {
+                  if (activeCategory !== '__all__') {
+                    onSelectCategory('__all__');
+                  } else {
+                    closeDeck();
+                  }
+                  return;
+                }
+                onSelectCategory('__all__');
+              }}
+              className={`relative z-30 inline-flex min-h-[36px] shrink-0 items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                allBump ? 'deck-all-bump' : ''
+              } ${
                 activeCategory === '__all__'
-                  ? 'bg-white font-semibold text-[#070812]'
-                  : 'border border-white/15 bg-white/[0.04] text-white/80 hover:bg-white/[0.09]'
+                  ? 'bg-white font-semibold text-[#070812] shadow-[0_6px_20px_rgba(255,255,255,0.16)]'
+                  : 'border border-white/15 bg-[#0e111a] text-white/85 hover:bg-white/[0.09]'
               }`}
             >
               <span>{t.all}</span>
               <span className="font-mono-nums opacity-70">{activeAllCards.length}</span>
+              {activeFilterLabel && deckPhase === 'closed' && (
+                <span
+                  aria-hidden="true"
+                  className="h-2 w-2 rounded-full bg-[#facc15] shadow-[0_0_8px_#facc15]"
+                />
+              )}
             </button>
 
-            {categories.map((cat) => {
-              const hue = categoryHue(cat);
-              const count = activeAllCards.filter((c) => c.category === cat).length;
-              const isSelected = activeCategory === cat;
-              return (
-                <span key={cat} className="relative inline-flex items-center">
-                  <button
-                    type="button"
-                    onClick={() => onSelectCategory(cat)}
-                    style={
-                      !isSelected
-                        ? {
-                            borderColor: `hsla(${hue}, 65%, 65%, 0.35)`,
-                            backgroundColor: `hsla(${hue}, 55%, 52%, 0.12)`,
-                            color: `hsl(${hue}, 78%, 84%)`,
-                          }
-                        : undefined
-                    }
-                    className={`inline-flex min-h-[36px] items-center gap-2 rounded-lg border px-3.5 py-1.5 text-xs font-medium transition-all whitespace-nowrap cursor-pointer ${
-                      isSelected
-                        ? 'border-transparent bg-gradient-to-r from-[#fde047] to-[#f59e0b] font-semibold text-black'
-                        : 'hover:brightness-115'
+            {/* Closed / Tucking: `Categories` Trigger sits on the exact same axis */}
+            {(deckPhase === 'closed' || deckPhase === 'tucking') && (
+              <>
+                <button
+                  ref={triggerBtnRef}
+                  type="button"
+                  aria-expanded={false}
+                  disabled={deckPhase === 'tucking'}
+                  onClick={openDeck}
+                  className={`relative z-20 inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-white/85 hover:border-[#fde047]/45 hover:bg-white/[0.08] hover:text-white whitespace-nowrap cursor-pointer ${
+                    deckPhase === 'tucking' ? 'pointer-events-none' : ''
+                  } ${
+                    activeFilterLabel && deckPhase === 'closed'
+                      ? 'border-[#fde047]/35 ring-1 ring-[#fde047]/20'
+                      : ''
+                  }`}
+                >
+                  <Layers className="h-3.5 w-3.5 text-[#fde047]/85" aria-hidden="true" />
+                  <span>{t.categoriesToggleLabel}</span>
+                  {totalCategoryBadgeCount > 0 && (
+                    <span className="rounded-md bg-white/10 px-1.5 py-0.5 font-mono-nums text-[10px] text-white/90">
+                      {t.categoriesCountBadge(totalCategoryBadgeCount)}
+                    </span>
+                  )}
+                  {isRtl ? (
+                    <ChevronLeft className="h-3.5 w-3.5 opacity-70" aria-hidden="true" />
+                  ) : (
+                    <ChevronRight className="h-3.5 w-3.5 opacity-70" aria-hidden="true" />
+                  )}
+                </button>
+
+                {activeFilterLabel && (
+                  <span
+                    className={`rounded-full border border-[#fde047]/35 bg-[#facc15]/10 px-2.5 py-1 text-[11px] font-medium text-[#fef08a] transition-opacity duration-150 ${
+                      deckPhase === 'tucking' ? 'opacity-0' : 'opacity-100'
                     }`}
                   >
-                    <span>{formatCategoryName(cat, lang)}</span>
-                    <span className="font-mono-nums opacity-80">{count}</span>
+                    {t.activeFilterHint(activeFilterLabel)}
+                  </span>
+                )}
+              </>
+            )}
+
+            {/* Open / Closing: Sequentially Dealt Category Hand */}
+            {(deckPhase === 'open' || deckPhase === 'closing') && (
+              <>
+                {categories.map((cat) => {
+                  const key = `cat:${cat}`;
+                  const hue = categoryHue(cat);
+                  const count = activeAllCards.filter((c) => c.category === cat).length;
+                  const isSelected = activeCategory === cat;
+                  const interactive = deckPhase === 'open';
+                  return (
+                    <span
+                      key={cat}
+                      ref={setCardRef(key)}
+                      aria-hidden={!interactive}
+                      className={`relative inline-flex items-center ${
+                        interactive ? '' : 'pointer-events-none'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        tabIndex={interactive ? 0 : -1}
+                        onClick={() => onSelectCategory(cat)}
+                        style={
+                          !isSelected
+                            ? {
+                                borderColor: `hsla(${hue}, 65%, 65%, 0.35)`,
+                                backgroundColor: `hsla(${hue}, 55%, 52%, 0.12)`,
+                                color: `hsl(${hue}, 78%, 84%)`,
+                              }
+                            : undefined
+                        }
+                        className={`inline-flex min-h-[36px] items-center gap-2 rounded-lg border px-3.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                          isSelected
+                            ? 'border-transparent bg-gradient-to-r from-[#fde047] to-[#f59e0b] font-semibold text-black'
+                            : 'hover:brightness-115'
+                        }`}
+                      >
+                        <span>{formatCategoryName(cat, lang)}</span>
+                        <span className="font-mono-nums opacity-80">{count}</span>
+                      </button>
+                      {manageMode && (
+                        <button
+                          type="button"
+                          tabIndex={interactive ? 0 : -1}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void onRemoveCategory(cat);
+                          }}
+                          aria-label={t.removeCatAria}
+                          className="absolute -top-2 end-[-6px] flex h-5 w-5 items-center justify-center rounded-full border border-[#f87171] bg-[#1c1018] text-[#fca5a5] hover:bg-[#f87171] hover:text-black transition-colors cursor-pointer"
+                        >
+                          <X className="h-3 w-3" aria-hidden="true" />
+                        </button>
+                      )}
+                    </span>
+                  );
+                })}
+
+                {uncatCount > 0 && (
+                  <button
+                    ref={setCardRef('__nocat__')}
+                    type="button"
+                    tabIndex={deckPhase === 'open' ? 0 : -1}
+                    aria-hidden={deckPhase !== 'open'}
+                    onClick={() => onSelectCategory('__nocat__')}
+                    className={`inline-flex min-h-[36px] items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-medium whitespace-nowrap cursor-pointer ${
+                      deckPhase === 'open' ? '' : 'pointer-events-none'
+                    } ${
+                      activeCategory === '__nocat__'
+                        ? 'bg-white font-semibold text-[#070812]'
+                        : 'border border-white/15 bg-white/[0.04] text-white/80 hover:bg-white/[0.09]'
+                    }`}
+                  >
+                    <span>{t.noCategory}</span>
+                    <span className="font-mono-nums opacity-70">{uncatCount}</span>
                   </button>
-                  {manageMode && (
+                )}
+
+                <span
+                  ref={setCardRef('__add__')}
+                  aria-hidden={deckPhase !== 'open'}
+                  className={`relative inline-flex items-center ${
+                    deckPhase === 'open' ? '' : 'pointer-events-none'
+                  }`}
+                >
+                  {addingCat ? (
+                    <span className="inline-flex items-center gap-1.5">
+                      <input
+                        ref={newCatInputRef}
+                        type="text"
+                        tabIndex={deckPhase === 'open' ? 0 : -1}
+                        value={newCatName}
+                        onChange={(e) => setNewCatName(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') void commitNewCategory();
+                          if (e.key === 'Escape') {
+                            setAddingCat(false);
+                            setNewCatName('');
+                          }
+                        }}
+                        placeholder={t.newCategoryPlaceholder}
+                        className="w-36 rounded-lg border border-[#facc15] bg-black/50 px-3 py-1.5 text-xs text-white placeholder:text-white/50 focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        tabIndex={deckPhase === 'open' ? 0 : -1}
+                        onClick={() => void commitNewCategory()}
+                        aria-label={t.save}
+                        className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#facc15] text-black hover:brightness-105 cursor-pointer"
+                      >
+                        <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    </span>
+                  ) : (
                     <button
                       type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void onRemoveCategory(cat);
-                      }}
-                      aria-label={t.removeCatAria}
-                      className="absolute -top-2 end-[-6px] flex h-5 w-5 items-center justify-center rounded-full border border-[#f87171] bg-[#1c1018] text-[#fca5a5] hover:bg-[#f87171] hover:text-black transition-colors cursor-pointer"
+                      tabIndex={deckPhase === 'open' ? 0 : -1}
+                      onClick={() => setAddingCat(true)}
+                      aria-label={t.newCategoryPlaceholder}
+                      className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-dashed border-white/25 bg-white/[0.02] px-3 py-1.5 text-xs text-white/75 hover:border-white/45 hover:text-white transition-colors cursor-pointer"
                     >
-                      <X className="h-3 w-3" aria-hidden="true" />
+                      <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>
                   )}
                 </span>
-              );
-            })}
 
-            {uncatCount > 0 && (
-              <button
-                type="button"
-                onClick={() => onSelectCategory('__nocat__')}
-                className={`inline-flex min-h-[36px] items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-medium transition-all whitespace-nowrap cursor-pointer ${
-                  activeCategory === '__nocat__'
-                    ? 'bg-white font-semibold text-[#070812]'
-                    : 'border border-white/15 bg-white/[0.04] text-white/80 hover:bg-white/[0.09]'
-                }`}
-              >
-                <span>{t.noCategory}</span>
-                <span className="font-mono-nums opacity-70">{uncatCount}</span>
-              </button>
-            )}
-
-            {addingCat ? (
-              <span className="inline-flex items-center gap-1.5">
-                <input
-                  ref={newCatInputRef}
-                  type="text"
-                  value={newCatName}
-                  onChange={(e) => setNewCatName(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') void commitNewCategory();
-                    if (e.key === 'Escape') {
-                      setAddingCat(false);
-                      setNewCatName('');
-                    }
-                  }}
-                  placeholder={t.newCategoryPlaceholder}
-                  className="w-36 rounded-lg border border-[#facc15] bg-black/50 px-3 py-1.5 text-xs text-white placeholder:text-white/50 focus:outline-none"
-                />
                 <button
+                  ref={setCardRef('__manage__')}
                   type="button"
-                  onClick={() => void commitNewCategory()}
-                  aria-label={t.save}
-                  className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#facc15] text-black hover:brightness-105 cursor-pointer"
+                  tabIndex={deckPhase === 'open' ? 0 : -1}
+                  aria-hidden={deckPhase !== 'open'}
+                  onClick={() => setManageMode((m) => !m)}
+                  aria-label={t.manageCategoriesAria}
+                  aria-pressed={manageMode}
+                  className={`inline-flex min-h-[36px] w-9 items-center justify-center rounded-lg border transition-colors cursor-pointer ${
+                    deckPhase === 'open' ? '' : 'pointer-events-none'
+                  } ${
+                    manageMode
+                      ? 'border-[#f87171]/50 bg-[#f87171]/15 text-[#fca5a5]'
+                      : 'border-white/15 bg-white/[0.03] text-white/65 hover:text-white'
+                  }`}
                 >
-                  <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                  <Settings2 className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
-              </span>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setAddingCat(true)}
-                aria-label={t.newCategoryPlaceholder}
-                className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-dashed border-white/25 bg-white/[0.02] px-3 py-1.5 text-xs text-white/75 hover:border-white/45 hover:text-white transition-colors cursor-pointer"
-              >
-                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
+
+                {/* Compact Collapse Card at the end of the dealt hand */}
+                <button
+                  ref={setCardRef('__collapse__')}
+                  type="button"
+                  tabIndex={deckPhase === 'open' ? 0 : -1}
+                  aria-hidden={deckPhase !== 'open'}
+                  onClick={closeDeck}
+                  aria-label={t.collapseCategoriesAria}
+                  title={t.collapseCategoriesAria}
+                  className={`inline-flex min-h-[36px] items-center justify-center gap-1 rounded-lg border border-[#fde047]/35 bg-[#facc15]/10 px-2.5 py-1.5 text-xs font-medium text-[#fef08a] hover:border-[#fde047]/60 hover:bg-[#facc15]/20 transition-colors cursor-pointer ${
+                    deckPhase === 'open' ? '' : 'pointer-events-none'
+                  }`}
+                >
+                  {isRtl ? (
+                    <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                  ) : (
+                    <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+                  )}
+                </button>
+              </>
             )}
           </div>
         </div>
 
-        {/* 3 Active Recall Study Mode Tabs */}
-        <div className="mx-auto mb-5 flex max-w-xl flex-wrap items-center justify-between gap-2">
-          <div className="grid w-full grid-cols-3 gap-1.5 rounded-xl border border-white/15 bg-white/[0.03] p-1">
-            {(
-              [
-                { id: 'flashcard', label: t.modeFlashcard },
-                { id: 'reverse', label: t.modeReverse },
-                { id: 'quiz', label: t.modeQuiz },
-              ] as Array<{ id: StudyMode; label: string }>
-            ).map((m) => (
+        {/* Study Mode Tabs: 50% Joined Pair (Flashcard | Reverse) + 50% Separated Soft-Gold Typing / Quiz */}
+        <div className="mx-auto mb-5 flex max-w-xl flex-col gap-2">
+          <div className="grid w-full grid-cols-2 items-stretch gap-3 sm:gap-4">
+            {/* First 50% half: joined pair, zero gap */}
+            <div className="grid grid-cols-2 gap-0 overflow-hidden rounded-xl border border-white/15 bg-white/[0.03] p-0.5 sm:p-1">
               <button
-                key={m.id}
                 type="button"
                 onClick={() => {
-                  setStudyMode(m.id);
+                  setStudyMode('flashcard');
                   resetCardInteractiveState();
                 }}
-                className={`min-h-[38px] rounded-lg px-2 py-1.5 text-[11px] sm:text-xs font-medium transition-colors cursor-pointer ${
-                  studyMode === m.id
+                className={`flex min-h-[42px] flex-col items-center justify-center rounded-lg px-1 py-1 leading-tight transition-colors cursor-pointer ${
+                  studyMode === 'flashcard'
                     ? 'bg-white font-semibold text-black'
                     : 'text-white/80 hover:bg-white/[0.06] hover:text-white'
                 }`}
               >
-                {m.label}
+                <span className="text-[11px] sm:text-xs">{t.modeFlashcardShort}</span>
+                <span
+                  dir="ltr"
+                  className={`text-[9px] sm:text-[10px] ${
+                    studyMode === 'flashcard' ? 'text-black/65' : 'text-white/45'
+                  }`}
+                >
+                  {t.modeFlashcardDir}
+                </span>
               </button>
-            ))}
+              <button
+                type="button"
+                onClick={() => {
+                  setStudyMode('reverse');
+                  resetCardInteractiveState();
+                }}
+                className={`flex min-h-[42px] flex-col items-center justify-center rounded-lg px-1 py-1 leading-tight transition-colors cursor-pointer ${
+                  studyMode === 'reverse'
+                    ? 'bg-white font-semibold text-black'
+                    : 'text-white/80 hover:bg-white/[0.06] hover:text-white'
+                }`}
+              >
+                <span className="text-[11px] sm:text-xs">{t.modeReverseShort}</span>
+                <span
+                  dir="ltr"
+                  className={`text-[9px] sm:text-[10px] ${
+                    studyMode === 'reverse' ? 'text-black/65' : 'text-white/45'
+                  }`}
+                >
+                  {t.modeReverseDir}
+                </span>
+              </button>
+            </div>
+
+            {/* Second 50% half: standalone softer-gold Typing / Quiz */}
+            <button
+              type="button"
+              onClick={() => {
+                setStudyMode('quiz');
+                resetCardInteractiveState();
+              }}
+              className={`flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border px-3 py-2.5 text-xs sm:text-sm transition-all cursor-pointer whitespace-nowrap ${
+                studyMode === 'quiz'
+                  ? 'border-[#fef08a]/70 bg-gradient-to-r from-[#fef08a]/90 via-[#fde047]/88 to-[#f59e0b]/82 font-bold text-black shadow-[0_0_18px_rgba(250,204,21,0.28)]'
+                  : 'border-[#fde047]/35 bg-[#facc15]/[0.12] font-semibold text-[#fef08a] hover:border-[#fde047]/55 hover:bg-[#facc15]/[0.20]'
+              }`}
+            >
+              <Keyboard className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>{t.modeQuiz}</span>
+            </button>
           </div>
 
           {studyMode === 'quiz' && (
@@ -1105,13 +1754,19 @@ export const StudyDock = memo(function StudyDock({
                 {t.dueCompleteSub}
               </p>
               <div className="mt-5 flex flex-wrap justify-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => setSessionLimit((l) => l + dailyGoal)}
-                  className="min-h-[44px] rounded-full bg-gradient-to-r from-[#fef08a] via-[#facc15] to-[#f59e0b] px-6 py-2.5 text-xs font-bold text-black hover:brightness-105 cursor-pointer"
-                >
-                  {t.continueStudying}
-                </button>
+                {backlogNewAllCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      requeuedDueIdsRef.current.clear();
+                      onLearnMoreNew(10);
+                      setSessionNow(Date.now());
+                    }}
+                    className="min-h-[44px] rounded-full bg-gradient-to-r from-[#fef08a] via-[#facc15] to-[#f59e0b] px-6 py-2.5 text-xs font-bold text-black hover:brightness-105 cursor-pointer"
+                  >
+                    {t.learnMoreNewBtn(Math.min(10, backlogNewAllCount))}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setQueueMode('all')}
@@ -1540,6 +2195,20 @@ export const StudyDock = memo(function StudyDock({
                   <span>{t.gotItLabel(reviewCount, MASTERY_THRESHOLD)}</span>
                 </button>
               </div>
+
+              {!currentCard.mastered && (
+                <div className="flex justify-center">
+                  <button
+                    type="button"
+                    disabled={busyReview}
+                    onClick={() => void handleAlreadyKnowClick()}
+                    className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-sky-400/25 bg-sky-500/[0.06] px-4 py-1 text-xs font-medium text-sky-200/90 hover:border-sky-300/45 hover:bg-sky-500/[0.14] hover:text-white disabled:opacity-45 transition-all cursor-pointer"
+                  >
+                    <CheckCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{t.alreadyKnowBtn}</span>
+                  </button>
+                </div>
+              )}
 
               <div className="grid grid-cols-3 gap-2.5">
                 <button

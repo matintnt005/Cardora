@@ -23,10 +23,18 @@ import {
 } from './lib/api';
 import type { CardMutableFields } from './lib/offlineDb';
 import {
+  addBonusNewQuota,
   calculateSrsReviewUpdate,
-  isCardDueForReview,
+  dismissHeroCtaToday,
+  isCardNew,
+  isCardScheduledDue,
+  loadBonusNewQuota,
+  loadHeroCtaDismissedToday,
+  loadNewCardsPerDay,
   loadStudyStats,
-  recordCompletedReview,
+  recordStudyActivity,
+  saveNewCardsPerDay,
+  type NewCardsPerDay,
   type UserStudyStats,
 } from './lib/speechAndUtils';
 import { TopBar } from './components/TopBar';
@@ -70,6 +78,11 @@ export default function App() {
   const [studyStats, setStudyStats] = useState<UserStudyStats>(() =>
     loadStudyStats(null)
   );
+  const [newCardsPerDay, setNewCardsPerDay] = useState<NewCardsPerDay>(() =>
+    loadNewCardsPerDay()
+  );
+  const [bonusNewQuota, setBonusNewQuota] = useState<number>(0);
+  const [heroDismissedToday, setHeroDismissedToday] = useState<boolean>(false);
   const [dueQueueRequestTick, setDueQueueRequestTick] = useState(0);
   const [focusRequest, setFocusRequest] = useState<{
     cardId: string;
@@ -91,6 +104,8 @@ export default function App() {
     setActiveCategory('__all__');
     setSelectedCardId(null);
     setStudyStats(loadStudyStats(ws.user.uid));
+    setBonusNewQuota(loadBonusNewQuota(ws.user.uid));
+    setHeroDismissedToday(loadHeroCtaDismissedToday(ws.user.uid));
   }, []);
 
   // Sync HTML lang and dir attributes
@@ -178,10 +193,19 @@ export default function App() {
     [cards]
   );
   const masteredCount = masteredCards.length;
-  const dueCount = useMemo(
-    () => cards.filter((c) => !c.mastered && isCardDueForReview(c)).length,
+  const scheduledDueCount = useMemo(
+    () => cards.filter((c) => isCardScheduledDue(c)).length,
     [cards]
   );
+  const backlogNewCount = useMemo(
+    () => cards.filter((c) => isCardNew(c)).length,
+    [cards]
+  );
+  const remainingNewQuota = Math.max(
+    0,
+    newCardsPerDay + bonusNewQuota - studyStats.newStudiedToday
+  );
+  const remainingNewTodayCount = Math.min(remainingNewQuota, backlogNewCount);
 
   const handleToggleLang = useCallback(() => {
     setLang((prev) => (prev === 'fa' ? 'en' : 'fa'));
@@ -197,6 +221,8 @@ export default function App() {
     setActiveCategory('__all__');
     setMasteredOpen(false);
     setStudyStats(loadStudyStats(null));
+    setBonusNewQuota(0);
+    setHeroDismissedToday(false);
   }, []);
 
   const handleChangeGender = useCallback(
@@ -237,9 +263,27 @@ export default function App() {
   );
 
   const handleStartDueReview = useCallback(() => {
+    if (uid) {
+      dismissHeroCtaToday(uid);
+      setHeroDismissedToday(true);
+    }
     setDueQueueRequestTick((n) => n + 1);
     document.getElementById('study-section')?.scrollIntoView({ behavior: 'smooth' });
+  }, [uid]);
+
+  const handleChangeNewCardsPerDay = useCallback((value: NewCardsPerDay) => {
+    setNewCardsPerDay(value);
+    saveNewCardsPerDay(value);
   }, []);
+
+  const handleLearnMoreNew = useCallback(
+    (delta = 10) => {
+      if (!uid) return;
+      const next = addBonusNewQuota(uid, delta);
+      setBonusNewQuota(next);
+    },
+    [uid]
+  );
 
   const handleOpenMastered = useCallback(() => setMasteredOpen(true), []);
   const handleCloseMastered = useCallback(() => setMasteredOpen(false), []);
@@ -251,6 +295,7 @@ export default function App() {
   const handleSrsReview = useCallback(
     async (card: VocabCard, outcome: 'pass' | 'again') => {
       if (!uid) return;
+      const wasNew = isCardNew(card);
       const patch = calculateSrsReviewUpdate(card, outcome);
       const updated = await updateVocabCardSingle(card.id, patch);
       const nextCards = cardsRef.current.map((c) =>
@@ -259,14 +304,55 @@ export default function App() {
       setCards((prev) =>
         prev.map((c) => (c.id === updated.id ? updated : c))
       );
-      if (outcome === 'pass') {
-        setStudyStats(recordCompletedReview(uid));
-        if (patch.mastered && nextCards.filter((c) => !c.mastered).length === 0) {
-          setCelebrating(true);
-        }
+      const becameMastered = outcome === 'pass' && Boolean(patch.mastered && !card.mastered);
+      setStudyStats(
+        recordStudyActivity(uid, {
+          isNew: wasNew,
+          outcome,
+          becameMastered,
+          newCardsPerDay,
+        })
+      );
+      if (becameMastered && nextCards.filter((c) => !c.mastered).length === 0) {
+        setCelebrating(true);
       }
     },
-    [uid]
+    [uid, newCardsPerDay]
+  );
+
+  const handleAlreadyKnow = useCallback(
+    async (card: VocabCard) => {
+      if (!uid) return;
+      const wasNew = isCardNew(card);
+      const now = Date.now();
+      const patch: CardMutableFields = {
+        mastered: true,
+        reviewCount: 5,
+        intervalDays: 30,
+        nextReviewAt: now + 30 * 24 * 60 * 60 * 1000,
+        lastReviewedAt: now,
+        updatedAt: now,
+      };
+      const updated = await updateVocabCardSingle(card.id, patch);
+      const nextCards = cardsRef.current.map((c) =>
+        c.id === updated.id ? updated : c
+      );
+      setCards((prev) =>
+        prev.map((c) => (c.id === updated.id ? updated : c))
+      );
+      setStudyStats(
+        recordStudyActivity(uid, {
+          isNew: wasNew,
+          outcome: 'known',
+          becameMastered: !card.mastered,
+          newCardsPerDay,
+        })
+      );
+      if (nextCards.filter((c) => !c.mastered).length === 0) {
+        setCelebrating(true);
+      }
+    },
+    [uid, newCardsPerDay]
   );
 
   const handleOrbitMarkReviewed = useCallback(
@@ -501,7 +587,9 @@ export default function App() {
             activeCards={filteredActiveCards}
             masteredCards={masteredCards}
             masteredCount={masteredCount}
-            dueCount={dueCount}
+            scheduledDueCount={scheduledDueCount}
+            remainingNewTodayCount={remainingNewTodayCount}
+            heroDismissedToday={heroDismissedToday}
             selectedCardId={selectedCardId}
             onSelectCard={handleFocusCardInDeck}
             onMarkReviewed={handleOrbitMarkReviewed}
@@ -523,7 +611,12 @@ export default function App() {
             selectedCardId={selectedCardId}
             onSelectCardId={setSelectedCardId}
             onSrsReview={handleSrsReview}
+            onAlreadyKnow={handleAlreadyKnow}
             studyStats={studyStats}
+            newCardsPerDay={newCardsPerDay}
+            onChangeNewCardsPerDay={handleChangeNewCardsPerDay}
+            bonusNewQuota={bonusNewQuota}
+            onLearnMoreNew={handleLearnMoreNew}
             dueQueueRequestTick={dueQueueRequestTick}
             focusRequest={focusRequest}
           />
