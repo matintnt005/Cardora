@@ -4,16 +4,29 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#000000" />
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('cardora_theme');
+          var theme = saved === 'light' ? 'light' : 'dark';
+          var root = document.documentElement;
+          root.dataset.theme = theme;
+          root.classList.toggle('dark', theme === 'dark');
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', theme === 'light' ? '#F7F4EE' : '#000000');
+        } catch (e) {}
+      })();
+    </script>
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="Cardio Vocab" />
+    <meta name="apple-mobile-web-app-title" content="Cardora" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
-    <title>Cardio Vocab — Keep WORDS in here and in your mind</title>
-    <meta name="description" content="Cardio Vocab — interactive mind-stream vocabulary studio with synced accounts, offline storage, 5-stage golden mastery particles, dictionary lookup, and PDF export." />
-    <meta property="og:title" content="Cardio Vocab" />
-    <meta property="og:description" content="Keep WORDS in here and in your mind — interactive vocabulary flashcards with offline sync and 5-stage mastery." />
+    <title>Cardora — Keep WORDS in here and in your mind</title>
+    <meta name="description" content="Cardora — interactive mind-stream vocabulary studio with synced accounts, offline storage, 5-stage golden mastery particles, dictionary lookup, and PDF export." />
+    <meta property="og:title" content="Cardora" />
+    <meta property="og:description" content="Cardora — keep WORDS in here and in your mind. Interactive vocabulary flashcards with offline sync and 5-stage mastery." />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -23,7 +36,7 @@
       rel="stylesheet"
     />
   </head>
-  <body class="bg-black text-[#f5f4f0] antialiased selection:bg-[#facc15]/30 selection:text-white">
+  <body class="bg-[#F7F4EE] text-[#1A1715] dark:bg-black dark:text-[#f5f4f0] antialiased selection:bg-[#facc15]/35 selection:text-[#1A1715] dark:selection:text-white">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

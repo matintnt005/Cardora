@@ -58,14 +58,14 @@ export const MasteredModal = memo(function MasteredModal({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 px-4 pt-[calc(1rem+env(safe-area-inset-top))] pb-[calc(1rem+env(safe-area-inset-bottom))] backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#1A1715]/45 dark:bg-black/80 px-4 pt-[calc(1rem+env(safe-area-inset-top))] pb-[calc(1rem+env(safe-area-inset-bottom))] backdrop-blur-sm"
     >
-      <div className="liquid-glass flex max-h-[80vh] w-full max-w-md flex-col overflow-hidden rounded-3xl bg-[#07090e]/95 shadow-2xl">
-        <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-4">
-          <div className="flex items-center gap-2 font-semibold text-white">
-            <GraduationCap className="h-4 w-4 text-[#fde047]" aria-hidden="true" />
+      <div className="liquid-glass flex max-h-[80vh] w-full max-w-md flex-col overflow-hidden rounded-3xl bg-[#FFFDF9]/98 dark:bg-[#07090e]/95 shadow-2xl">
+        <div className="flex items-center justify-between border-b border-[#1A1715]/10 dark:border-white/[0.08] px-5 py-4">
+          <div className="flex items-center gap-2 font-semibold text-[#1A1715] dark:text-white">
+            <GraduationCap className="h-4 w-4 text-[#B45309] dark:text-[#fde047]" aria-hidden="true" />
             <span>{t.masteredTitle}</span>
-            <span className="font-mono-nums text-xs text-white/65">
+            <span className="font-mono-nums text-xs text-[#625B54] dark:text-white/65">
               ({masteredCards.length})
             </span>
           </div>
@@ -73,7 +73,7 @@ export const MasteredModal = memo(function MasteredModal({
             type="button"
             onClick={onClose}
             aria-label={t.cancel}
-            className="rounded-lg p-1.5 text-white/65 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
+            className="tactile-btn-sm rounded-lg p-1.5 text-[#625B54] hover:bg-[#1A1715]/[0.06] hover:text-[#1A1715] dark:text-white/65 dark:hover:bg-white/[0.08] dark:hover:text-white cursor-pointer"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -81,12 +81,12 @@ export const MasteredModal = memo(function MasteredModal({
 
         <div className="overflow-y-auto px-5 py-3">
           {masteredCards.length === 0 ? (
-            <p className="py-10 text-center text-sm text-white/65">
+            <p className="py-10 text-center text-sm text-[#625B54] dark:text-white/65">
               {t.masteredEmpty}
             </p>
           ) : (
             <>
-              <div className="divide-y divide-white/[0.07]">
+              <div className="divide-y divide-[#1A1715]/[0.08] dark:divide-white/[0.07]">
                 {visibleCards.map((c) => {
                   const isBusy = busyId === c.id;
                   return (
@@ -95,10 +95,10 @@ export const MasteredModal = memo(function MasteredModal({
                       className="flex items-center justify-between gap-3 py-3"
                     >
                       <div className="min-w-0">
-                        <span dir="ltr" className="font-semibold text-white text-sm">
+                        <span dir="ltr" className="font-semibold text-[#1A1715] dark:text-white text-sm">
                           {c.word}
                         </span>{' '}
-                        <span dir="auto" className="text-xs text-white/80">
+                        <span dir="auto" className="text-xs text-[#625B54] dark:text-white/80">
                           — {c.meaning}
                         </span>
                       </div>
@@ -107,7 +107,7 @@ export const MasteredModal = memo(function MasteredModal({
                         disabled={isBusy}
                         onClick={() => void handleUnmaster(c.id)}
                         aria-label={t.unmasterAria}
-                        className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-white/15 bg-white/[0.06] px-2.5 py-1.5 text-xs text-white/85 hover:bg-white/[0.14] hover:text-white disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                        className="tactile-btn-sm inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#1A1715]/15 bg-[#F1ECE1]/70 px-2.5 py-1.5 text-xs text-[#1A1715] hover:bg-[#E7DFCE] dark:border-white/15 dark:bg-white/[0.06] dark:text-white/85 dark:hover:bg-white/[0.14] dark:hover:text-white disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
                       >
                         <RotateCcw
                           className={`h-3.5 w-3.5 ${isBusy ? 'animate-spin' : ''}`}
@@ -120,18 +120,18 @@ export const MasteredModal = memo(function MasteredModal({
               </div>
 
               {remaining > 0 && (
-                <div className="mt-3 flex flex-wrap items-center justify-center gap-2 border-t border-white/[0.07] pt-3">
+                <div className="mt-3 flex flex-wrap items-center justify-center gap-2 border-t border-[#1A1715]/[0.08] dark:border-white/[0.07] pt-3">
                   <button
                     type="button"
                     onClick={() => setVisibleCount((prev) => prev + INITIAL_VISIBLE)}
-                    className="rounded-xl border border-white/15 bg-white/[0.06] px-3.5 py-2 text-xs font-medium text-white/85 hover:bg-white/[0.12] transition-colors cursor-pointer"
+                    className="tactile-btn rounded-xl border border-[#1A1715]/15 bg-[#F1ECE1]/80 px-3.5 py-2 text-xs font-medium text-[#1A1715] hover:bg-[#E7DFCE] dark:border-white/15 dark:bg-white/[0.06] dark:text-white/85 dark:hover:bg-white/[0.12] cursor-pointer"
                   >
                     {t.showMoreRemaining(remaining)}
                   </button>
                   <button
                     type="button"
                     onClick={() => setVisibleCount(masteredCards.length)}
-                    className="rounded-xl border border-white/12 bg-transparent px-3 py-2 text-xs text-white/65 hover:text-white transition-colors cursor-pointer"
+                    className="tactile-btn-sm rounded-xl border border-[#1A1715]/12 bg-transparent px-3 py-2 text-xs text-[#625B54] hover:text-[#1A1715] dark:border-white/12 dark:text-white/65 dark:hover:text-white cursor-pointer"
                   >
                     {t.showAllBtn}
                   </button>

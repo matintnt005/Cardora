@@ -12,6 +12,9 @@ import {
   TransparentPortrait,
   type PortraitExpression,
 } from './TransparentPortrait';
+import { AccountRecoveryModal, PostSignupKeyModal } from './AuthRecoveryModals';
+
+const LOGIN_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 interface AuthViewProps {
   lang: Lang;
@@ -111,6 +114,12 @@ export function AuthView({
   const [password, setPassword] = useState('');
   const [passwordFocused, setPasswordFocused] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [recoveryOpen, setRecoveryOpen] = useState(false);
+  const [pendingSignup, setPendingSignup] = useState<{
+    workspace: WorkspaceSnapshot;
+    recoveryKey: string;
+    password: string;
+  } | null>(null);
 
   // Slingshot transition state machine
   const [slingshotPhase, setSlingshotPhase] = useState<SlingshotPhase>('idle');
@@ -432,7 +441,10 @@ export function AuthView({
       if (!prefersReduced) angle += 0.2 * dt;
 
       const stageW = stageRef.current?.clientWidth || 500;
-      const rx = Math.min(stageW * 0.43, 255);
+      const stageH = stageRef.current?.clientHeight || 380;
+      const safeHalfX = Math.max(70, stageW / 2 - 62 * 0.96 - 16);
+      const rx = Math.min(safeHalfX / 1.05, 195);
+      const maxY = Math.max(75, stageH / 2 - 36);
       const count = PREVIEW_ORBIT_WORDS.length;
 
       PREVIEW_ORBIT_WORDS.forEach((item, i) => {
@@ -444,10 +456,14 @@ export function AuthView({
         const sinT = Math.sin(theta);
 
         const x = cosT * rx * (layer === 1 ? 1.05 : 0.92);
-        const bandY = layer === 0 ? -96 : layer === 1 ? -12 : 76;
+        const bandY =
+          layer === 0 ? -0.24 * stageH : layer === 1 ? -0.03 * stageH : 0.19 * stageH;
         const centerPush =
-          Math.max(0, sinT) * Math.max(0, 1 - Math.abs(cosT) * 1.45) * 46;
-        const y = bandY + sinT * 20 + centerPush;
+          Math.max(0, sinT) *
+          Math.max(0, 1 - Math.abs(cosT) * 1.45) *
+          Math.min(46, stageH * 0.11);
+        const rawY = bandY + sinT * Math.min(20, stageH * 0.05) + centerPush;
+        const y = Math.max(-maxY, Math.min(maxY, rawY));
         const depthNorm = (sinT + 1) / 2;
         const scale = 0.62 + depthNorm * 0.34;
         const rotY = -cosT * 34;
@@ -521,7 +537,14 @@ export function AuthView({
       setError(t.needUsername);
       return;
     }
-    if (!/^[a-zA-Z0-9_.-]{3,30}$/.test(trimmed)) {
+    if (mode === 'login') {
+      const validEmail = trimmed.includes('@') && trimmed.length <= 120 && LOGIN_EMAIL_REGEX.test(trimmed);
+      const validUser = /^[a-zA-Z0-9_.-]{3,30}$/.test(trimmed);
+      if (!validEmail && !validUser) {
+        setError(t.invalidUsername);
+        return;
+      }
+    } else if (!/^[a-zA-Z0-9_.-]{3,30}$/.test(trimmed)) {
       setError(t.invalidUsername);
       return;
     }
@@ -745,7 +768,14 @@ export function AuthView({
       setError(t.needBothAuth);
       return;
     }
-    if (!/^[a-zA-Z0-9_.-]{3,30}$/.test(trimmed)) {
+    if (mode === 'login') {
+      const validEmail = trimmed.includes('@') && trimmed.length <= 120 && LOGIN_EMAIL_REGEX.test(trimmed);
+      const validUser = /^[a-zA-Z0-9_.-]{3,30}$/.test(trimmed);
+      if (!validEmail && !validUser) {
+        setError(t.invalidUsername);
+        return;
+      }
+    } else if (!/^[a-zA-Z0-9_.-]{3,30}$/.test(trimmed)) {
       setError(t.invalidUsername);
       return;
     }
@@ -756,22 +786,46 @@ export function AuthView({
 
     setSubmitting(true);
     try {
-      const workspace =
+      const result =
         mode === 'signup'
           ? await signUpWithUsername(trimmed, password, gender)
           : await signInWithUsername(trimmed, password);
+      const recoveryKey =
+        mode === 'signup' && 'recoveryKey' in result && typeof result.recoveryKey === 'string'
+          ? result.recoveryKey
+          : null;
+      const workspace: WorkspaceSnapshot = {
+        user: result.user,
+        cards: result.cards,
+        studyDailyHistory: result.studyDailyHistory,
+        studyPrefs: result.studyPrefs,
+      };
+      const usedPassword = password;
       setUsername('');
       prevUsernameLenRef.current = 0;
       setPassword('');
       setBlurredChars([]);
       setIsPasswordBlurred(true);
       setFlipped(false);
-      onAuthenticated(workspace);
+
+      if (recoveryKey) {
+        setPendingSignup({
+          workspace,
+          recoveryKey,
+          password: usedPassword,
+        });
+      } else {
+        onAuthenticated(workspace);
+      }
     } catch (err: unknown) {
       const firebaseErr = err as { code?: string; message?: string };
       const code = firebaseErr?.code || '';
       if (code === 'auth/email-already-in-use') {
         setError(t.usernameTaken);
+      } else if (code === 'auth/email-already-taken') {
+        setError(t.emailAlreadyTakenErr);
+      } else if (code === 'auth/invalid-email') {
+        setError(t.invalidEmailErr);
       } else if (
         [
           'auth/wrong-password',
@@ -799,11 +853,16 @@ export function AuthView({
   const slingshotActive = slingshotPhase === 'dropping' || slingshotPhase === 'stretching';
 
   return (
-    <main className="relative min-h-screen overflow-hidden bg-black pt-[calc(6rem+env(safe-area-inset-top))] pb-[calc(2.5rem+env(safe-area-inset-bottom))] sm:pt-[calc(7rem+env(safe-area-inset-top))] sm:pb-[calc(3.5rem+env(safe-area-inset-bottom))]">
-      {/* Celestial golden-yellow & deep starry-blue atmospheric glow */}
+    <main className="relative min-h-screen overflow-hidden bg-[#F7F4EE] pt-[calc(6rem+env(safe-area-inset-top))] pb-[calc(2.5rem+env(safe-area-inset-bottom))] sm:pt-[calc(7rem+env(safe-area-inset-top))] sm:pb-[calc(3.5rem+env(safe-area-inset-bottom))] dark:bg-black">
+      {/* Subtle warm antique-gold wash in Light Mode */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 bottom-0 h-[62%] bg-[radial-gradient(ellipse_55%_55%_at_34%_96%,rgba(250,204,21,0.22)_0%,transparent_70%),radial-gradient(ellipse_60%_55%_at_68%_96%,rgba(14,116,144,0.28)_0%,rgba(29,78,216,0.14)_45%,transparent_76%)]"
+        className="pointer-events-none absolute inset-x-0 bottom-0 h-[55%] bg-[radial-gradient(ellipse_60%_55%_at_32%_96%,rgba(217,119,6,0.09)_0%,transparent_70%),radial-gradient(ellipse_55%_50%_at_72%_96%,rgba(3,105,161,0.06)_0%,transparent_72%)] dark:hidden"
+      />
+      {/* Celestial golden-yellow & deep starry-blue atmospheric glow (Dark Mode) */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 bottom-0 hidden h-[62%] bg-[radial-gradient(ellipse_55%_55%_at_34%_96%,rgba(250,204,21,0.22)_0%,transparent_70%),radial-gradient(ellipse_60%_55%_at_68%_96%,rgba(14,116,144,0.28)_0%,rgba(29,78,216,0.14)_45%,transparent_76%)] dark:block"
       />
 
       <div className="relative z-10 mx-auto grid max-w-6xl grid-cols-1 items-center gap-10 px-5 sm:px-8 lg:grid-cols-12 lg:gap-12">
@@ -812,19 +871,19 @@ export function AuthView({
           <div className="mx-auto max-w-xl text-center">
             <h1
               dir="ltr"
-              className="font-instrument text-balance text-4xl leading-[1.06] tracking-tight text-white sm:text-5xl md:text-6xl"
+              className="font-instrument text-balance text-4xl leading-[1.06] tracking-tight text-[#1A1715] sm:text-5xl md:text-6xl dark:text-white"
             >
               Keep WORDS in here and in your{' '}
-              <em className="italic text-[#fef08a]">mind</em>
+              <em className="italic text-[#B45309] dark:text-[#fef08a]">mind</em>
             </h1>
-            <p className="mt-3 text-sm leading-relaxed text-white/60">
+            <p className="mt-3 text-sm leading-relaxed text-[#625B54] dark:text-white/60">
               {t.authHeroSubtitle}
             </p>
           </div>
 
           <div
             ref={stageRef}
-            className="relative mt-4 flex h-[340px] w-full max-w-[560px] items-center justify-center sm:h-[400px]"
+            className="dark-gallery-frame relative mt-5 flex h-[340px] w-full max-w-[560px] items-center justify-center overflow-hidden rounded-[32px] bg-[#05070e] shadow-[0_24px_60px_rgba(26,23,21,0.18)] ring-1 ring-[#1A1715]/10 sm:h-[400px] dark:mt-4 dark:overflow-hidden dark:rounded-none dark:bg-transparent dark:shadow-none dark:ring-0"
           >
             {/* Soft dual gold-and-blue cosmic halo behind the transparent portrait */}
             <div
@@ -861,21 +920,21 @@ export function AuthView({
           </div>
 
           {/* Gender Switcher right beneath portrait */}
-          <div className="mt-2 flex items-center gap-3 text-xs text-white/65">
+          <div className="mt-3 flex items-center gap-3 text-xs text-[#625B54] dark:mt-2 dark:text-white/65">
             <span>{t.genderLabel}</span>
             <div
               role="group"
               aria-label={t.genderLabel}
-              className="inline-flex items-center rounded-lg border border-white/10 bg-white/[0.04] p-0.5"
+              className="inline-flex items-center rounded-lg border border-[#1A1715]/12 bg-[#1A1715]/[0.04] p-0.5 dark:border-white/10 dark:bg-white/[0.04]"
             >
               <button
                 type="button"
                 onClick={() => onChangeGender('female')}
                 aria-pressed={gender === 'female'}
-                className={`rounded-md px-3.5 py-1.5 text-xs font-medium transition-all cursor-pointer ${
+                className={`tactile-btn-sm rounded-md px-3.5 py-1.5 text-xs font-medium cursor-pointer ${
                   gender === 'female'
-                    ? 'bg-white text-[#070812] shadow-sm'
-                    : 'text-white/65 hover:text-white'
+                    ? 'bg-[#1A1715] text-[#FFFDF9] shadow-sm dark:bg-white dark:text-[#070812]'
+                    : 'text-[#625B54] hover:text-[#1A1715] dark:text-white/65 dark:hover:text-white'
                 }`}
               >
                 {t.genderFemale}
@@ -884,10 +943,10 @@ export function AuthView({
                 type="button"
                 onClick={() => onChangeGender('male')}
                 aria-pressed={gender === 'male'}
-                className={`rounded-md px-3.5 py-1.5 text-xs font-medium transition-all cursor-pointer ${
+                className={`tactile-btn-sm rounded-md px-3.5 py-1.5 text-xs font-medium cursor-pointer ${
                   gender === 'male'
-                    ? 'bg-white text-[#070812] shadow-sm'
-                    : 'text-white/65 hover:text-white'
+                    ? 'bg-[#1A1715] text-[#FFFDF9] shadow-sm dark:bg-white dark:text-[#070812]'
+                    : 'text-[#625B54] hover:text-[#1A1715] dark:text-white/65 dark:hover:text-white'
                 }`}
               >
                 {t.genderMale}
@@ -898,19 +957,19 @@ export function AuthView({
 
         {/* Right Column: 3D Flip Auth Card (Weighted Username -> Eye-Sweep Password) */}
         <div className="mx-auto w-full max-w-md lg:col-span-5">
-          <div className="liquid-glass rounded-3xl bg-[#07090e]/85 p-6 backdrop-blur-xl sm:p-7">
-            <h2 className="text-lg font-semibold text-white">{t.appTitle}</h2>
-            <p className="mt-1 text-xs text-white/55">{t.authSub}</p>
+          <div className="liquid-glass rounded-3xl bg-[#FFFDF9]/95 p-6 backdrop-blur-xl sm:p-7 dark:bg-[#07090e]/85">
+            <h2 className="text-lg font-semibold text-[#1A1715] dark:text-white">{t.appTitle}</h2>
+            <p className="mt-1 text-xs text-[#625B54] dark:text-white/55">{t.authSub}</p>
 
             {/* Login / Sign Up segmented tabs */}
-            <div className="mt-5 grid grid-cols-2 gap-1.5 rounded-xl bg-white/[0.04] p-1 border border-white/[0.06]">
+            <div className="mt-5 grid grid-cols-2 gap-1.5 rounded-xl border border-[#1A1715]/10 bg-[#1A1715]/[0.04] p-1 dark:border-white/[0.06] dark:bg-white/[0.04]">
               <button
                 type="button"
                 onClick={() => switchMode('login')}
-                className={`rounded-lg py-2 text-sm font-medium transition-all cursor-pointer ${
+                className={`tactile-btn-sm rounded-lg py-2 text-sm font-medium cursor-pointer ${
                   mode === 'login'
-                    ? 'bg-white text-[#070812] shadow-sm'
-                    : 'text-white/60 hover:text-white'
+                    ? 'bg-[#1A1715] text-[#FFFDF9] shadow-sm dark:bg-white dark:text-[#070812]'
+                    : 'text-[#625B54] hover:text-[#1A1715] dark:text-white/60 dark:hover:text-white'
                 }`}
               >
                 {t.login}
@@ -918,10 +977,10 @@ export function AuthView({
               <button
                 type="button"
                 onClick={() => switchMode('signup')}
-                className={`rounded-lg py-2 text-sm font-medium transition-all cursor-pointer ${
+                className={`tactile-btn-sm rounded-lg py-2 text-sm font-medium cursor-pointer ${
                   mode === 'signup'
-                    ? 'bg-white text-[#070812] shadow-sm'
-                    : 'text-white/60 hover:text-white'
+                    ? 'bg-[#1A1715] text-[#FFFDF9] shadow-sm dark:bg-white dark:text-[#070812]'
+                    : 'text-[#625B54] hover:text-[#1A1715] dark:text-white/60 dark:hover:text-white'
                 }`}
               >
                 {t.signup}
@@ -931,7 +990,7 @@ export function AuthView({
             {error && (
               <div
                 role="alert"
-                className="mt-4 rounded-xl border border-[#eb6052]/40 bg-[#eb6052]/10 px-3.5 py-2.5 text-xs leading-relaxed text-[#fca5a5]"
+                className="mt-4 rounded-xl border border-[#dc2626]/30 bg-[#fef2f2] px-3.5 py-2.5 text-xs leading-relaxed text-[#991b1b] dark:border-[#eb6052]/40 dark:bg-[#eb6052]/10 dark:text-[#fca5a5]"
               >
                 {error}
               </div>
@@ -967,9 +1026,9 @@ export function AuthView({
                 >
                   <label
                     htmlFor="auth-username-input"
-                    className="absolute top-3.5 end-4 text-[11px] text-white/55"
+                    className="absolute top-3.5 end-4 text-[11px] text-[#8A8177] dark:text-white/55"
                   >
-                    {t.usernameLabel}
+                    {mode === 'login' ? t.usernameOrEmailLabel : t.usernameLabel}
                   </label>
 
                   {/* Weighted centered input + dynamically growing sagging elastic SVG rope */}
@@ -984,7 +1043,7 @@ export function AuthView({
                       dir="ltr"
                       className="invisible pointer-events-none absolute top-0 left-0 whitespace-pre text-[18px] font-medium tracking-wide"
                     >
-                      {username || t.usernameLabel}
+                      {username || (mode === 'login' ? t.usernameOrEmailLabel : t.usernameLabel)}
                     </span>
 
                     <input
@@ -992,7 +1051,7 @@ export function AuthView({
                       name="username"
                       type="text"
                       dir="ltr"
-                      maxLength={30}
+                      maxLength={mode === 'login' ? 120 : 30}
                       autoComplete="username"
                       autoCapitalize="off"
                       autoCorrect="off"
@@ -1001,13 +1060,13 @@ export function AuthView({
                       tabIndex={flipped || slingshotPhase !== 'idle' ? -1 : 0}
                       value={username}
                       onChange={(e) => handleUsernameChange(e.target.value)}
-                      placeholder={t.usernameLabel}
+                      placeholder={mode === 'login' ? t.usernameOrEmailPlaceholder : t.usernameLabel}
                       style={{
                         width: `${inputWidth}px`,
                         fontSize: `${adaptiveFontSize.toFixed(2)}px`,
                         transform: `translateY(${textDropY.toFixed(1)}px)`,
                       }}
-                      className={`auth-autofill-transparent relative z-10 max-w-full bg-transparent text-center font-medium leading-tight tracking-wide text-white placeholder:text-white/40 focus:outline-none transition-[transform,opacity] duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] ${
+                      className={`auth-autofill-transparent relative z-10 max-w-full bg-transparent text-center font-medium leading-tight tracking-wide text-[#1A1715] placeholder:text-[#8A8177]/75 caret-[#B45309] focus:outline-none transition-[transform,opacity] duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] dark:text-white dark:placeholder:text-white/40 dark:caret-[#fde047] ${
                         slingshotPhase !== 'idle'
                           ? 'opacity-0 pointer-events-none'
                           : 'opacity-100'
@@ -1041,8 +1100,8 @@ export function AuthView({
                               }}
                               className={`absolute font-medium leading-none tracking-wide whitespace-pre transition-colors duration-200 will-change-transform ${
                                 ropeTension > 0.72
-                                  ? 'text-[#fef08a] drop-shadow-[0_0_10px_rgba(249,115,22,0.85)]'
-                                  : 'text-white'
+                                  ? 'text-[#B45309] drop-shadow-[0_0_8px_rgba(234,88,12,0.55)] dark:text-[#fef08a] dark:drop-shadow-[0_0_10px_rgba(249,115,22,0.85)]'
+                                  : 'text-[#1A1715] dark:text-white'
                               }`}
                             >
                               {item.char}
@@ -1088,7 +1147,7 @@ export function AuthView({
                           stroke="url(#weighted-wire-grad)"
                           strokeWidth={username.length > 0 ? 5 : 2}
                           strokeLinecap="round"
-                          opacity={username.length > 0 ? 0.28 : 0.12}
+                          opacity={username.length > 0 ? 0.34 : 0.18}
                         />
 
                         {/* Main taut-to-heavy bending elastic line */}
@@ -1097,18 +1156,18 @@ export function AuthView({
                           d={`M 8 8 Q ${(ropeWidth / 2).toFixed(1)} ${restingMidY.toFixed(1)} ${(ropeWidth - 8).toFixed(1)} 8`}
                           fill="none"
                           stroke="url(#weighted-wire-grad)"
-                          strokeWidth="2.2"
+                          strokeWidth="2.4"
                           strokeLinecap="round"
                         />
 
                         {/* Left & Right circular anchor pins */}
-                        <circle cx={8} cy={8} r={2.5} fill="#fef08a" opacity="0.85" />
+                        <circle cx={8} cy={8} r={2.5} fill="#d97706" opacity="0.9" />
                         <circle
                           cx={ropeWidth - 8}
                           cy={8}
                           r={2.5}
-                          fill="#f59e0b"
-                          opacity="0.85"
+                          fill="#ea580c"
+                          opacity="0.9"
                         />
                       </svg>
                     </div>
@@ -1118,7 +1177,7 @@ export function AuthView({
                     type={flipped ? 'button' : 'submit'}
                     disabled={flipped || slingshotPhase !== 'idle'}
                     tabIndex={flipped || slingshotPhase !== 'idle' ? -1 : 0}
-                    className={`mt-2 inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-[#fef08a] via-[#facc15] to-[#f59e0b] px-6 py-2.5 text-sm font-bold text-black hover:brightness-105 active:scale-[0.98] transition-all duration-300 cursor-pointer ${
+                    className={`tactile-btn mt-2 inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-[#F59E0B] via-[#D97706] to-[#B45309] px-6 py-2.5 text-sm font-bold text-[#FFFDF9] hover:brightness-105 cursor-pointer dark:from-[#fef08a] dark:via-[#facc15] dark:to-[#f59e0b] dark:text-black ${
                       slingshotActive
                         ? 'opacity-20 translate-y-4 pointer-events-none'
                         : 'opacity-100 translate-y-0'
@@ -1145,7 +1204,7 @@ export function AuthView({
                 >
                   <label
                     htmlFor="auth-password-input"
-                    className="absolute top-3.5 end-4 text-[11px] text-white/55"
+                    className="absolute top-3.5 end-4 text-[11px] text-[#8A8177] dark:text-white/55"
                   >
                     {t.passwordLabel}
                   </label>
@@ -1153,7 +1212,7 @@ export function AuthView({
                   <div
                     ref={passwordFieldWrapRef}
                     dir="ltr"
-                    className="relative flex w-full items-center rounded-xl border border-white/15 bg-black/40 px-3.5 py-2.5 focus-within:border-[#facc15]/75"
+                    className="relative flex w-full items-center rounded-xl border border-[#1A1715]/15 bg-[#F1ECE1]/70 px-3.5 py-2.5 focus-within:border-[#B45309]/70 dark:border-white/15 dark:bg-black/40 dark:focus-within:border-[#facc15]/75"
                   >
                     {/* Layered native input + per-character blur renderer */}
                     <div className="relative flex-1 overflow-hidden py-0.5">
@@ -1168,7 +1227,7 @@ export function AuthView({
                         }`}
                       >
                         {password.length === 0 ? (
-                          <span className="font-sans tracking-normal text-sm text-white/35">
+                          <span className="font-sans tracking-normal text-sm text-[#8A8177]/75 dark:text-white/35">
                             {t.passwordLabel}
                           </span>
                         ) : (
@@ -1191,10 +1250,10 @@ export function AuthView({
                                 }}
                                 className={`inline-block transition-[filter,transform,color,opacity] duration-300 ${
                                   isUnderEye
-                                    ? 'text-[#fef08a] opacity-100'
+                                    ? 'text-[#B45309] opacity-100 dark:text-[#fef08a]'
                                     : isCharBlurred
-                                    ? 'text-[#7dd3fc]/85 opacity-80'
-                                    : 'text-white opacity-100'
+                                    ? 'text-[#0369A1]/80 opacity-80 dark:text-[#7dd3fc]/85'
+                                    : 'text-[#1A1715] opacity-100 dark:text-white'
                                 }`}
                               >
                                 {ch}
@@ -1233,9 +1292,9 @@ export function AuthView({
                           }
                         }}
                         onChange={(e) => handlePasswordChange(e.target.value)}
-                        className={`absolute inset-0 w-full bg-transparent font-mono-nums text-[15px] tracking-[0.14em] caret-[#fde047] selection:bg-[#38bdf8]/30 focus:outline-none ${
+                        className={`absolute inset-0 w-full bg-transparent font-mono-nums text-[15px] tracking-[0.14em] caret-[#B45309] selection:bg-[#0369A1]/20 focus:outline-none dark:caret-[#fde047] dark:selection:bg-[#38bdf8]/30 ${
                           isPasswordBlurred && !travellingEye.active && password.length > 0
-                            ? 'auth-autofill-password-masked text-white'
+                            ? 'auth-autofill-password-masked text-[#1A1715] dark:text-white'
                             : 'auth-autofill-password-overlay text-transparent'
                         }`}
                       />
@@ -1252,12 +1311,12 @@ export function AuthView({
                         isPasswordBlurred ? t.revealPasswordAria : t.blurPasswordAria
                       }
                       aria-pressed={isPasswordBlurred}
-                      className={`ms-2 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white/70 hover:bg-white/[0.08] hover:text-white transition-all cursor-pointer ${
+                      className={`tactile-btn-sm ms-2 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#625B54] hover:bg-[#1A1715]/[0.08] hover:text-[#1A1715] cursor-pointer dark:text-white/70 dark:hover:bg-white/[0.08] dark:hover:text-white ${
                         travellingEye.active ? 'opacity-20 scale-90' : 'opacity-100 scale-100'
                       }`}
                     >
                       {isPasswordBlurred ? (
-                        <EyeOff className="h-4 w-4 text-[#fde047]" aria-hidden="true" />
+                        <EyeOff className="h-4 w-4 text-[#B45309] dark:text-[#fde047]" aria-hidden="true" />
                       ) : (
                         <Eye className="h-4 w-4" aria-hidden="true" />
                       )}
@@ -1272,7 +1331,7 @@ export function AuthView({
                           top: `${travellingEye.y}px`,
                           transitionDuration: `${travellingEye.durationMs}ms`,
                         }}
-                        className="pointer-events-none absolute z-30 -translate-x-1/2 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded-full border border-[#fde047]/80 bg-[#081224]/95 text-[#fef08a] shadow-[0_0_20px_rgba(250,204,21,0.75),0_0_12px_rgba(56,189,248,0.65)] transition-[left,top] ease-[cubic-bezier(0.22,1,0.36,1)]"
+                        className="pointer-events-none absolute z-30 -translate-x-1/2 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded-full border border-[#B45309]/70 bg-[#FFFDF9] text-[#B45309] shadow-[0_0_16px_rgba(217,119,6,0.45),0_0_10px_rgba(3,105,161,0.28)] transition-[left,top] ease-[cubic-bezier(0.22,1,0.36,1)] dark:border-[#fde047]/80 dark:bg-[#081224]/95 dark:text-[#fef08a] dark:shadow-[0_0_20px_rgba(250,204,21,0.75),0_0_12px_rgba(56,189,248,0.65)]"
                       >
                         {travellingEye.targetBlur ? (
                           <EyeOff className="h-3.5 w-3.5" />
@@ -1287,7 +1346,7 @@ export function AuthView({
                     type={flipped ? 'submit' : 'button'}
                     disabled={!flipped || submitting}
                     tabIndex={flipped ? 0 : -1}
-                    className="mt-4 inline-flex items-center justify-center rounded-full bg-gradient-to-r from-[#fef08a] via-[#facc15] to-[#f59e0b] px-6 py-2.5 text-sm font-bold text-black hover:brightness-105 disabled:opacity-50 active:scale-[0.98] transition-all cursor-pointer"
+                    className="tactile-btn mt-4 inline-flex items-center justify-center rounded-full bg-gradient-to-r from-[#F59E0B] via-[#D97706] to-[#B45309] px-6 py-2.5 text-sm font-bold text-[#FFFDF9] hover:brightness-105 disabled:opacity-50 cursor-pointer dark:from-[#fef08a] dark:via-[#facc15] dark:to-[#f59e0b] dark:text-black"
                   >
                     {submitting
                       ? '...'
@@ -1311,7 +1370,7 @@ export function AuthView({
                       setPasswordFocused(false);
                       setError(null);
                     }}
-                    className="mt-3 text-xs text-white/60 underline underline-offset-4 hover:text-white cursor-pointer"
+                    className="mt-3 text-xs text-[#625B54] underline underline-offset-4 hover:text-[#1A1715] cursor-pointer dark:text-white/60 dark:hover:text-white"
                   >
                     {t.editUsername}
                   </button>
@@ -1319,12 +1378,66 @@ export function AuthView({
               </div>
             </form>
 
-            <p className="mt-5 text-center text-[11px] font-medium tracking-[0.14em] text-white/55">
+            <div className="mt-4 text-center">
+              <button
+                type="button"
+                onClick={() => setRecoveryOpen(true)}
+                className="min-h-[36px] inline-flex items-center justify-center rounded-full px-3 text-xs text-[#625B54] hover:text-[#B45309] transition-colors underline decoration-[#1A1715]/20 underline-offset-4 hover:decoration-[#B45309]/60 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B45309] dark:text-white/55 dark:hover:text-[#fef08a] dark:decoration-white/20 dark:hover:decoration-[#fef08a]/60 dark:focus-visible:ring-[#facc15]"
+              >
+                {t.forgotCredentialsLink}
+              </button>
+            </div>
+
+            <p className="mt-3 text-center text-[11px] font-medium tracking-[0.14em] text-[#8A8177] dark:text-white/55">
               LearN MorE
             </p>
           </div>
         </div>
       </div>
+
+      <AccountRecoveryModal
+        open={recoveryOpen}
+        onClose={() => setRecoveryOpen(false)}
+        lang={lang}
+        onFillUsername={(recoveredUsername) => {
+          setMode('login');
+          cancelSlingshot();
+          setFlipped(false);
+          setPassword('');
+          setBlurredChars([]);
+          setIsPasswordBlurred(true);
+          setError(null);
+          handleUsernameChange(recoveredUsername);
+        }}
+      />
+
+      {pendingSignup && (
+        <PostSignupKeyModal
+          open={Boolean(pendingSignup)}
+          lang={lang}
+          username={pendingSignup.workspace.user.username}
+          recoveryKey={pendingSignup.recoveryKey}
+          accountPassword={pendingSignup.password}
+          onEmailLinked={(linkedEmail) => {
+            setPendingSignup((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    workspace: {
+                      ...prev.workspace,
+                      user: { ...prev.workspace.user, email: linkedEmail },
+                    },
+                  }
+                : null
+            );
+          }}
+          onContinue={() => {
+            const ws = pendingSignup.workspace;
+            setPendingSignup(null);
+            onAuthenticated(ws);
+          }}
+        />
+      )}
 
       {/* Viewport Portal Overlay for unclipped 3D slingshot face-launch letters */}
       {typeof document !== 'undefined' &&

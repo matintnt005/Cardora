@@ -252,11 +252,75 @@ export interface Translations {
   modeReverseDir: string;
   activeFilterHint: TranslationFn1Str;
   collapseCategoriesAria: string;
+  usernameOrEmailLabel: string;
+  usernameOrEmailPlaceholder: string;
+  forgotCredentialsLink: string;
+  recoveryModalTitle: string;
+  recoveryModalSub: string;
+  recoveryTabReset: string;
+  recoveryTabFindUser: string;
+  recoveryKeyLabel: string;
+  recoveryKeyPlaceholder: string;
+  optionalIdentifierLabel: string;
+  optionalIdentifierPlaceholder: string;
+  newPasswordLabel: string;
+  currentPasswordLabel: string;
+  confirmPasswordLabel: string;
+  resetPasswordButton: string;
+  findUsernameButton: string;
+  foundUsernameTitle: string;
+  fillUsernameAndLogin: string;
+  alsoResetPassword: string;
+  findUserEmailHint: TranslationFn1Str;
+  resetSuccessTitle: string;
+  resetSuccessSub: string;
+  loginNowButton: string;
+  copyKey: string;
+  keyCopied: string;
+  downloadBackupTxt: string;
+  signupKeyTitle: string;
+  signupKeySub: string;
+  signupKeyWarning: string;
+  optionalLinkEmailLabel: string;
+  optionalLinkEmailPlaceholder: string;
+  linkEmailNowButton: string;
+  emailLinkedConfirm: string;
+  savedKeyEnterApp: string;
+  securitySettingsTitle: string;
+  securitySettingsSub: string;
+  securitySettingsAria: string;
+  securityStatusProtected: string;
+  securityStatusMissing: string;
+  securityTabKey: string;
+  securityTabEmail: string;
+  securityTabPassword: string;
+  generateKeyButton: string;
+  regenerateKeyButton: string;
+  recoveryKeyHint: string;
+  recoveryKeyRegenWarning: string;
+  recoveryKeyShownOnce: string;
+  emailLinkedLabel: string;
+  emailNotLinkedLabel: string;
+  accountEmailHint: string;
+  saveEmailButton: string;
+  removeEmailButton: string;
+  emailSavedMsg: string;
+  emailRemovedMsg: string;
+  changePasswordButton: string;
+  passwordChangedMsg: string;
+  invalidEmailErr: string;
+  emailAlreadyTakenErr: string;
+  invalidRecoveryKeyErr: string;
+  wrongCurrentPasswordErr: string;
+  weakNewPasswordErr: string;
+  passwordMismatchErr: string;
+  tooManyAttemptsErr: string;
+  genericRecoveryErr: string;
 }
 
 export const translations: Record<Lang, Translations> = {
   fa: {
-    brandName: 'Cardio Vocab',
+    brandName: 'Cardora',
     navOrbit: 'جریان ذهن',
     navStudy: 'مرور کارت',
     navAdd: 'افزودن',
@@ -266,7 +330,7 @@ export const translations: Record<Lang, Translations> = {
     heroTitleEnd: '.',
     heroSubtitle: 'هر ذره‌ی طلایی که از ذهن برمی‌خیزد یک واژه‌ی واقعی از مجموعه توست — روی هر ذره بزن تا به‌شکل کارت ثابت باز شود.',
     authHeroSubtitle: 'وارد حساب کاربری شو یا حساب بساز تا واژگان شخصی تو ذخیره و در جریان زنده ذهنت روشن شوند.',
-    appTitle: 'Cardio Vocab',
+    appTitle: 'Cardora',
     authSub: 'برای ذخیره‌ی کارت‌هات وارد شو یا حساب بساز',
     login: 'ورود',
     signup: 'ثبت‌نام',
@@ -508,9 +572,73 @@ export const translations: Record<Lang, Translations> = {
     modeReverseDir: 'FA → EN',
     activeFilterHint: (name) => `فیلتر فعال: ${name}`,
     collapseCategoriesAria: 'بستن دسته‌ها',
+    usernameOrEmailLabel: 'یوزرنیم یا ایمیل',
+    usernameOrEmailPlaceholder: 'username یا email',
+    forgotCredentialsLink: 'یوزرنیم یا رمزتان را فراموش کردید؟',
+    recoveryModalTitle: 'بازیابی حساب کاربری',
+    recoveryModalSub: 'با کلید بازیابی، بدون نیاز به ایمیل یا پیامک دوباره وارد شوید.',
+    recoveryTabReset: 'بازنشانی رمز عبور',
+    recoveryTabFindUser: 'یافتن یوزرنیم',
+    recoveryKeyLabel: 'کلید بازیابی',
+    recoveryKeyPlaceholder: 'CV-XXXX-XXXX-XXXX-XXXX',
+    optionalIdentifierLabel: 'یوزرنیم یا ایمیل (اختیاری)',
+    optionalIdentifierPlaceholder: 'برای بررسی بیشتر',
+    newPasswordLabel: 'رمز عبور جدید (حداقل 6 کاراکتر)',
+    currentPasswordLabel: 'رمز عبور فعلی',
+    confirmPasswordLabel: 'تکرار رمز عبور جدید',
+    resetPasswordButton: 'بازنشانی رمز عبور',
+    findUsernameButton: 'پیدا کردن یوزرنیم',
+    foundUsernameTitle: 'یوزرنیم حساب شما',
+    fillUsernameAndLogin: 'درج یوزرنیم و ورود',
+    alsoResetPassword: 'بازنشانی رمز عبور',
+    findUserEmailHint: (masked) => `ایمیل متصل: ${masked}`,
+    resetSuccessTitle: 'رمز عبور تغییر کرد',
+    resetSuccessSub: 'کلید بازیابی قبلی باطل شد. کلید جدید زیر را همین حالا ذخیره کنید.',
+    loginNowButton: 'ورود به حساب',
+    copyKey: 'کپی کلید',
+    keyCopied: 'کپی شد',
+    downloadBackupTxt: 'دانلود بکاپ (.txt)',
+    signupKeyTitle: 'کلید بازیابی شما آماده است',
+    signupKeySub: 'اگر روزی یوزرنیم یا رمز عبور خود را فراموش کنید، تنها راه بازیابی رایگان شما همین کلید است.',
+    signupKeyWarning: 'این کلید فقط یک‌بار نمایش داده می‌شود و در سرور به صورت متن ساده ذخیره نمی‌شود.',
+    optionalLinkEmailLabel: 'اتصال ایمیل برای ورود آسان (اختیاری)',
+    optionalLinkEmailPlaceholder: 'you@example.com',
+    linkEmailNowButton: 'ذخیره ایمیل',
+    emailLinkedConfirm: 'ایمیل با موفقیت متصل شد.',
+    savedKeyEnterApp: 'ذخیره کردم — ورود به Cardora',
+    securitySettingsTitle: 'امنیت حساب کاربری',
+    securitySettingsSub: 'مدیریت کلید بازیابی، ایمیل ورود و رمز عبور.',
+    securitySettingsAria: 'تنظیمات امنیت حساب',
+    securityStatusProtected: 'محافظت‌شده',
+    securityStatusMissing: 'تنظیم نشده',
+    securityTabKey: 'کلید بازیابی',
+    securityTabEmail: 'ایمیل ورود (اختیاری)',
+    securityTabPassword: 'تغییر رمز',
+    generateKeyButton: 'ساخت کلید بازیابی',
+    regenerateKeyButton: 'تولید کلید جدید',
+    recoveryKeyHint: 'با این کلید می‌توانید بدون نیاز به ایمیل، یوزرنیم خود را ببینید یا رمزتان را عوض کنید.',
+    recoveryKeyRegenWarning: 'تولید کلید جدید، کلید قبلی را بلافاصله باطل می‌کند.',
+    recoveryKeyShownOnce: 'این کلید فقط همین یک‌بار نمایش داده می‌شود. آن را کپی یا دانلود کنید.',
+    emailLinkedLabel: 'ایمیل متصل',
+    emailNotLinkedLabel: 'ایمیلی متصل نیست',
+    accountEmailHint: 'از ایمیل فقط می‌توانید به جای یوزرنیم هنگام ورود استفاده کنید (ایمیلی ارسال نمی‌شود).',
+    saveEmailButton: 'ذخیره ایمیل',
+    removeEmailButton: 'حذف ایمیل',
+    emailSavedMsg: 'ایمیل حساب ذخیره شد.',
+    emailRemovedMsg: 'ایمیل از حساب حذف شد.',
+    changePasswordButton: 'به‌روزرسانی رمز عبور',
+    passwordChangedMsg: 'رمز عبور تغییر کرد و سایر دستگاه‌ها خارج شدند.',
+    invalidEmailErr: 'فرمت ایمیل معتبر نیست.',
+    emailAlreadyTakenErr: 'این ایمیل قبلا برای حساب دیگری ثبت شده است.',
+    invalidRecoveryKeyErr: 'کلید بازیابی یا مشخصات حساب نامعتبر است.',
+    wrongCurrentPasswordErr: 'رمز عبور فعلی اشتباه است.',
+    weakNewPasswordErr: 'رمز عبور جدید باید بین 6 تا 128 کاراکتر باشد.',
+    passwordMismatchErr: 'تکرار رمز عبور مطابقت ندارد.',
+    tooManyAttemptsErr: 'تعداد تلاش‌ها زیاد است. لطفا چند دقیقه بعد دوباره امتحان کنید.',
+    genericRecoveryErr: 'عملیات انجام نشد. لطفا دوباره تلاش کنید.',
   },
   en: {
-    brandName: 'Cardio Vocab',
+    brandName: 'Cardora',
     navOrbit: 'Mind Stream',
     navStudy: 'Review',
     navAdd: 'Add Words',
@@ -520,7 +648,7 @@ export const translations: Record<Lang, Translations> = {
     heroTitleEnd: '.',
     heroSubtitle: 'Each golden particle rising from the mind is a real word from your deck — click any spark to open it as a stationary card.',
     authHeroSubtitle: 'Sign in or create an account to save your personal vocabulary and watch every word illuminate your mind stream.',
-    appTitle: 'Cardio Vocab',
+    appTitle: 'Cardora',
     authSub: 'Log in or create an account to save your cards',
     login: 'Log in',
     signup: 'Sign up',
@@ -762,6 +890,70 @@ export const translations: Record<Lang, Translations> = {
     modeReverseDir: 'FA → EN',
     activeFilterHint: (name) => `Filter: ${name}`,
     collapseCategoriesAria: 'Collapse categories',
+    usernameOrEmailLabel: 'Username or Email',
+    usernameOrEmailPlaceholder: 'username or email',
+    forgotCredentialsLink: 'Forgot username or password?',
+    recoveryModalTitle: 'Account Recovery',
+    recoveryModalSub: 'Regain access instantly using your Recovery Key — no email required.',
+    recoveryTabReset: 'Reset Password',
+    recoveryTabFindUser: 'Find Username',
+    recoveryKeyLabel: 'Recovery Key',
+    recoveryKeyPlaceholder: 'CV-XXXX-XXXX-XXXX-XXXX',
+    optionalIdentifierLabel: 'Username or Email (Optional)',
+    optionalIdentifierPlaceholder: 'Extra verification',
+    newPasswordLabel: 'New Password (min 6 characters)',
+    currentPasswordLabel: 'Current Password',
+    confirmPasswordLabel: 'Confirm New Password',
+    resetPasswordButton: 'Reset Password',
+    findUsernameButton: 'Find Username',
+    foundUsernameTitle: 'Your Account Username',
+    fillUsernameAndLogin: 'Fill Username & Log in',
+    alsoResetPassword: 'Also reset password',
+    findUserEmailHint: (masked) => `Linked email: ${masked}`,
+    resetSuccessTitle: 'Password Updated',
+    resetSuccessSub: 'Your previous key has been retired. Save this brand-new Recovery Key now.',
+    loginNowButton: 'Log in now',
+    copyKey: 'Copy Key',
+    keyCopied: 'Copied',
+    downloadBackupTxt: 'Download Backup (.txt)',
+    signupKeyTitle: 'Save Your Recovery Key',
+    signupKeySub: 'This key lets you find your username or reset your password anytime — no email needed.',
+    signupKeyWarning: 'Shown only once. We never store your plain Recovery Key on the server.',
+    optionalLinkEmailLabel: 'Link Login Email (Optional)',
+    optionalLinkEmailPlaceholder: 'you@example.com',
+    linkEmailNowButton: 'Link Email',
+    emailLinkedConfirm: 'Email linked to your account.',
+    savedKeyEnterApp: 'I saved my key — Enter Cardora',
+    securitySettingsTitle: 'Account Security',
+    securitySettingsSub: 'Manage your Recovery Key, optional login email, and password.',
+    securitySettingsAria: 'Account security settings',
+    securityStatusProtected: 'Protected',
+    securityStatusMissing: 'Not set yet',
+    securityTabKey: 'Recovery Key',
+    securityTabEmail: 'Login Email (Optional)',
+    securityTabPassword: 'Change Password',
+    generateKeyButton: 'Generate Recovery Key',
+    regenerateKeyButton: 'Regenerate Key',
+    recoveryKeyHint: 'Use this key on the login screen to reveal your username or reset your password.',
+    recoveryKeyRegenWarning: 'Generating a new key immediately invalidates your previous key.',
+    recoveryKeyShownOnce: 'This key is shown only once. Copy or download it before closing.',
+    emailLinkedLabel: 'Linked email',
+    emailNotLinkedLabel: 'No email linked',
+    accountEmailHint: 'Sign in with this email instead of your username anytime (no emails are sent).',
+    saveEmailButton: 'Save Email',
+    removeEmailButton: 'Remove Email',
+    emailSavedMsg: 'Login email updated.',
+    emailRemovedMsg: 'Login email removed.',
+    changePasswordButton: 'Update Password',
+    passwordChangedMsg: 'Password updated and other sessions were signed out.',
+    invalidEmailErr: 'Please enter a valid email address.',
+    emailAlreadyTakenErr: 'That email is already linked to another account.',
+    invalidRecoveryKeyErr: 'Invalid recovery key or account identifier.',
+    wrongCurrentPasswordErr: 'Your current password is incorrect.',
+    weakNewPasswordErr: 'New password must be between 6 and 128 characters.',
+    passwordMismatchErr: 'Passwords do not match.',
+    tooManyAttemptsErr: 'Too many attempts. Please wait a few minutes and try again.',
+    genericRecoveryErr: 'Something went wrong. Please try again.',
   },
 };
 

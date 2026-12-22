@@ -7,6 +7,7 @@ import portraitMaleSmirk from '../assets/images/portrait_male_glasses_smirk_1797
 
 export type Lang = 'fa' | 'en';
 export type Gender = 'female' | 'male';
+export type Theme = 'dark' | 'light';
 
 export interface VocabCard {
   id: string;
@@ -47,13 +48,45 @@ export interface DictionaryResult {
 export interface WorkspaceUser {
   uid: string;
   username: string;
+  email?: string | null;
+  hasRecoveryKey?: boolean;
   gender: Gender;
   categories: string[];
+}
+
+export interface DailyStudyRecord {
+  reviewed: number;
+  scheduled: number;
+  newWords: number;
+  extraNew: number;
+  goalAtTime: number;
+  mastered: number;
+  updatedAt?: number;
+}
+
+export interface DailyStudyMergeInput {
+  dateKey: string;
+  reviewed: number;
+  scheduled: number;
+  newWords: number;
+  extraNew: number;
+  goalAtTime: number;
+  mastered: number;
+  updatedAt: number;
+}
+
+export interface StudyPrefs {
+  newCardsPerDay?: number;
+  bonusNewDate?: string | null;
+  bonusNewQuota?: number;
+  heroDismissedDate?: string | null;
 }
 
 export interface WorkspaceSnapshot {
   user: WorkspaceUser;
   cards: VocabCard[];
+  studyDailyHistory?: Record<string, DailyStudyRecord>;
+  studyPrefs?: StudyPrefs;
 }
 
 export const MASTERY_THRESHOLD = 5;

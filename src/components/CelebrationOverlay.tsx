@@ -60,14 +60,14 @@ export const CelebrationOverlay = memo(function CelebrationOverlay({ visible, la
   if (!visible) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/80 backdrop-blur-sm">
+    <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#F7F4EE]/82 dark:bg-black/80 backdrop-blur-sm">
       <div className="relative flex h-48 w-48 items-center justify-center perspective-1400">
         <div
-          className={`orbit-card-surface-active preserve-3d flex h-36 w-28 items-center justify-center rounded-2xl text-white ${
+          className={`orbit-card-surface-active preserve-3d flex h-36 w-28 items-center justify-center rounded-2xl text-[#1A1715] dark:text-white ${
             phase === 'normal' ? 'animate-spin-normal' : 'animate-spin-fast'
           }`}
         >
-          <Sparkles className="h-10 w-10 text-[#fde047]" aria-hidden="true" />
+          <Sparkles className="h-10 w-10 text-[#D97706] dark:text-[#fde047]" aria-hidden="true" />
         </div>
 
         {confetti.map((piece) => (
@@ -86,7 +86,7 @@ export const CelebrationOverlay = memo(function CelebrationOverlay({ visible, la
           />
         ))}
       </div>
-      <p className="mt-2 text-sm font-semibold text-white">{t.deckCompleted}</p>
+      <p className="mt-2 text-sm font-semibold text-[#1A1715] dark:text-white">{t.deckCompleted}</p>
     </div>
   );
 });

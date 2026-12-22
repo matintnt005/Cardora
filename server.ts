@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { Pool, type PoolConfig } from 'pg';
 
@@ -51,15 +52,50 @@ type CardPatch = Partial<
   >
 >;
 
+interface DailyStudyRecord {
+  reviewed: number;
+  scheduled: number;
+  newWords: number;
+  extraNew: number;
+  goalAtTime: number;
+  mastered: number;
+  updatedAt?: number;
+}
+
+interface DailyStudyMergeInput {
+  dateKey: string;
+  reviewed: number;
+  scheduled: number;
+  newWords: number;
+  extraNew: number;
+  goalAtTime: number;
+  mastered: number;
+  updatedAt: number;
+}
+
+interface StudyPrefs {
+  newCardsPerDay?: number;
+  bonusNewDate?: string | null;
+  bonusNewQuota?: number;
+  heroDismissedDate?: string | null;
+}
+
 interface StoredUser {
   uid: string;
   username: string;
   usernameLower: string;
+  email: string | null;
+  emailLower: string | null;
+  recoveryKeyLookup: string | null;
+  recoveryKeySalt: string | null;
+  recoveryKeyHash: string | null;
   passwordSalt: string;
   passwordHash: string;
   gender: Gender;
   categories: string[];
   cards: StoredCard[];
+  studyDailyHistory: Record<string, DailyStudyRecord>;
+  studyPrefs: StudyPrefs;
   createdAt: number;
 }
 
@@ -79,6 +115,8 @@ const DATABASE_URL = (process.env.DATABASE_URL || '').trim();
 const SESSION_COOKIE = 'auria_session';
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 30; // 30 days
 const USERNAME_REGEX = /^[a-zA-Z0-9_.-]{3,30}$/;
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const RECOVERY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 const DATA_DIR = path.resolve(process.cwd(), '.data');
 const DATA_FILE = path.resolve(DATA_DIR, 'vocab-store.json');
@@ -117,7 +155,7 @@ if (typeof authPruneTimer.unref === 'function') {
   authPruneTimer.unref();
 }
 
-function isRateLimited(key: string): boolean {
+function isRateLimited(key: string, maxAttempts = RATE_MAX_ATTEMPTS): boolean {
   const now = Date.now();
   if (authAttempts.size > 500) {
     pruneAuthAttempts(now);
@@ -125,7 +163,7 @@ function isRateLimited(key: string): boolean {
   const prev = (authAttempts.get(key) || []).filter((ts) => now - ts < RATE_WINDOW_MS);
   prev.push(now);
   authAttempts.set(key, prev);
-  return prev.length > RATE_MAX_ATTEMPTS;
+  return prev.length > maxAttempts;
 }
 
 // ============================================================================
@@ -137,14 +175,37 @@ interface StorageBackend {
   kind: 'postgres' | 'local-json';
   init(): Promise<void>;
   findUserByUsernameLower(usernameLower: string): Promise<StoredUser | null>;
+  findUserByEmailLower(emailLower: string): Promise<StoredUser | null>;
+  findUserByRecoveryKeyLookup(lookup: string): Promise<StoredUser | null>;
   findUserByUid(uid: string): Promise<StoredUser | null>;
-  createUser(user: Omit<StoredUser, 'cards'>): Promise<StoredUser>;
+  createUser(
+    user: Omit<StoredUser, 'cards' | 'studyDailyHistory' | 'studyPrefs'>
+  ): Promise<StoredUser>;
   createSession(uid: string): Promise<string>;
   getSession(sessionId: string): Promise<StoredSession | null>;
   deleteSession(sessionId: string): Promise<void>;
+  deleteUserSessions(uid: string, keepSessionId?: string): Promise<void>;
   updateUserGender(uid: string, gender: Gender): Promise<void>;
+  updateUserEmail(uid: string, email: string | null, emailLower: string | null): Promise<void>;
+  updateUserRecoveryKey(
+    uid: string,
+    lookup: string,
+    salt: string,
+    hash: string
+  ): Promise<void>;
+  updateUserPassword(
+    uid: string,
+    salt: string,
+    hash: string,
+    keepSessionId?: string
+  ): Promise<void>;
   addUserCategories(uid: string, names: string[]): Promise<string[]>;
   removeUserCategory(uid: string, name: string): Promise<StoredUser | null>;
+  mergeStudyStats(
+    uid: string,
+    days: DailyStudyMergeInput[],
+    prefs?: StudyPrefs
+  ): Promise<{ studyDailyHistory: Record<string, DailyStudyRecord>; studyPrefs: StudyPrefs }>;
   addCard(uid: string, card: StoredCard, skipList?: boolean): Promise<StoredCard[]>;
   bulkAddCards(uid: string, cards: StoredCard[]): Promise<StoredCard[]>;
   updateCard(
@@ -216,6 +277,149 @@ function parseOptionalNullableTimestamp(val: unknown): number | null | undefined
     return Math.min(8640000000000000, Math.floor(val));
   }
   return undefined;
+}
+
+const DATE_KEY_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+const VALID_NEW_PER_DAY = new Set([5, 10, 15, 20, 30]);
+const MAX_DAILY_STAT_COUNT = 100000;
+
+function clampInt(val: unknown, min: number, max: number, fallback = 0): number {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return fallback;
+  return Math.max(min, Math.min(max, Math.floor(val)));
+}
+
+function sanitizeStudyPrefs(raw: unknown): StudyPrefs {
+  if (!raw || typeof raw !== 'object') return {};
+  const obj = raw as Record<string, unknown>;
+  const out: StudyPrefs = {};
+  if (typeof obj.newCardsPerDay === 'number' && VALID_NEW_PER_DAY.has(obj.newCardsPerDay)) {
+    out.newCardsPerDay = obj.newCardsPerDay;
+  }
+  if (obj.bonusNewDate === null) {
+    out.bonusNewDate = null;
+  } else if (typeof obj.bonusNewDate === 'string' && DATE_KEY_REGEX.test(obj.bonusNewDate)) {
+    out.bonusNewDate = obj.bonusNewDate;
+  }
+  if (typeof obj.bonusNewQuota === 'number' && Number.isFinite(obj.bonusNewQuota)) {
+    out.bonusNewQuota = clampInt(obj.bonusNewQuota, 0, 500, 0);
+  }
+  if (obj.heroDismissedDate === null) {
+    out.heroDismissedDate = null;
+  } else if (
+    typeof obj.heroDismissedDate === 'string' &&
+    DATE_KEY_REGEX.test(obj.heroDismissedDate)
+  ) {
+    out.heroDismissedDate = obj.heroDismissedDate;
+  }
+  return out;
+}
+
+function mergeStudyPrefsObjects(existing: StudyPrefs, incoming: StudyPrefs): StudyPrefs {
+  const next: StudyPrefs = { ...existing };
+
+  if (
+    typeof incoming.newCardsPerDay === 'number' &&
+    VALID_NEW_PER_DAY.has(incoming.newCardsPerDay)
+  ) {
+    next.newCardsPerDay = incoming.newCardsPerDay;
+  }
+
+  if (incoming.bonusNewDate !== undefined) {
+    if (incoming.bonusNewDate === null) {
+      if (!existing.bonusNewDate) {
+        next.bonusNewDate = null;
+        next.bonusNewQuota = 0;
+      }
+    } else if (DATE_KEY_REGEX.test(incoming.bonusNewDate)) {
+      const incQuota = clampInt(incoming.bonusNewQuota, 0, 500, 0);
+      if (!existing.bonusNewDate || incoming.bonusNewDate > existing.bonusNewDate) {
+        next.bonusNewDate = incoming.bonusNewDate;
+        next.bonusNewQuota = incQuota;
+      } else if (incoming.bonusNewDate === existing.bonusNewDate) {
+        next.bonusNewDate = existing.bonusNewDate;
+        next.bonusNewQuota = Math.max(clampInt(existing.bonusNewQuota, 0, 500, 0), incQuota);
+      }
+    }
+  } else if (typeof incoming.bonusNewQuota === 'number') {
+    next.bonusNewQuota = Math.max(
+      clampInt(existing.bonusNewQuota, 0, 500, 0),
+      clampInt(incoming.bonusNewQuota, 0, 500, 0)
+    );
+  }
+
+  if (incoming.heroDismissedDate !== undefined) {
+    if (incoming.heroDismissedDate === null) {
+      if (!existing.heroDismissedDate) {
+        next.heroDismissedDate = null;
+      }
+    } else if (DATE_KEY_REGEX.test(incoming.heroDismissedDate)) {
+      if (!existing.heroDismissedDate || incoming.heroDismissedDate > existing.heroDismissedDate) {
+        next.heroDismissedDate = incoming.heroDismissedDate;
+      }
+    }
+  }
+
+  return next;
+}
+
+function sanitizeDailyMergeDays(raw: unknown): DailyStudyMergeInput[] {
+  if (!Array.isArray(raw)) return [];
+  const byDate = new Map<string, DailyStudyMergeInput>();
+  const slice = raw.slice(0, 120);
+  for (const item of slice) {
+    if (!item || typeof item !== 'object') continue;
+    const r = item as Record<string, unknown>;
+    const dateKey = typeof r.dateKey === 'string' ? r.dateKey.trim() : '';
+    if (!DATE_KEY_REGEX.test(dateKey)) continue;
+
+    const goalAtTime = clampInt(r.goalAtTime, 1, 500, 15);
+    const scheduled = clampInt(r.scheduled, 0, MAX_DAILY_STAT_COUNT, 0);
+    const newWords = clampInt(r.newWords, 0, MAX_DAILY_STAT_COUNT, 0);
+    const reviewed = Math.max(
+      clampInt(r.reviewed, 0, MAX_DAILY_STAT_COUNT, 0),
+      scheduled + newWords
+    );
+    const mastered = clampInt(r.mastered, 0, MAX_DAILY_STAT_COUNT, 0);
+    const extraNew = Math.max(0, newWords - goalAtTime);
+    const updatedAt = clampInt(r.updatedAt, 0, 8640000000000000, Date.now());
+
+    const prev = byDate.get(dateKey);
+    if (!prev) {
+      byDate.set(dateKey, {
+        dateKey,
+        reviewed,
+        scheduled,
+        newWords,
+        extraNew,
+        goalAtTime,
+        mastered,
+        updatedAt,
+      });
+    } else {
+      const mergedNew = Math.max(prev.newWords, newWords);
+      const mergedGoal = updatedAt >= prev.updatedAt ? goalAtTime : prev.goalAtTime;
+      byDate.set(dateKey, {
+        dateKey,
+        reviewed: Math.max(prev.reviewed, reviewed),
+        scheduled: Math.max(prev.scheduled, scheduled),
+        newWords: mergedNew,
+        extraNew: Math.max(0, mergedNew - mergedGoal),
+        goalAtTime: mergedGoal,
+        mastered: Math.max(prev.mastered, mastered),
+        updatedAt: Math.max(prev.updatedAt, updatedAt),
+      });
+    }
+  }
+  return Array.from(byDate.values());
+}
+
+function getCutoffDateKey(daysAgo = 120): string {
+  const d = new Date();
+  d.setUTCDate(d.getUTCDate() - daysAgo);
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(d.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
 }
 
 function parseOptionalStringField(val: unknown, maxLen: number): string | null | undefined {
@@ -330,18 +534,55 @@ function createPostgresStorage(connectionString: string): StorageBackend {
     return res.rows.map(mapCardRow);
   }
 
+  async function fetchStudyDailyHistoryForUser(
+    uid: string
+  ): Promise<Record<string, DailyStudyRecord>> {
+    const cutoffKey = getCutoffDateKey(120);
+    const res = await pool.query(
+      `SELECT date_key, reviewed, scheduled, new_words, extra_new, goal_at_time, mastered, updated_at
+       FROM study_daily_stats
+       WHERE user_uid = $1 AND date_key >= $2
+       ORDER BY date_key ASC`,
+      [uid, cutoffKey]
+    );
+    const out: Record<string, DailyStudyRecord> = {};
+    for (const row of res.rows) {
+      const key = typeof row.date_key === 'string' ? row.date_key : '';
+      if (!DATE_KEY_REGEX.test(key)) continue;
+      const newWords = Number(row.new_words || 0);
+      const goalAtTime = Math.max(1, Number(row.goal_at_time || 15));
+      out[key] = {
+        reviewed: Number(row.reviewed || 0),
+        scheduled: Number(row.scheduled || 0),
+        newWords,
+        extraNew: Math.max(0, Number(row.extra_new ?? Math.max(0, newWords - goalAtTime))),
+        goalAtTime,
+        mastered: Number(row.mastered || 0),
+        updatedAt: Number(row.updated_at || 0),
+      };
+    }
+    return out;
+  }
+
   function mapUserRow(
     row: {
       uid: string;
       username: string;
       username_lower: string;
+      email?: string | null;
+      email_lower?: string | null;
+      recovery_key_lookup?: string | null;
+      recovery_key_salt?: string | null;
+      recovery_key_hash?: string | null;
       password_salt: string;
       password_hash: string;
       gender: string;
       categories: unknown;
+      study_prefs?: unknown;
       created_at: string | number;
     },
-    cards: StoredCard[]
+    cards: StoredCard[],
+    studyDailyHistory: Record<string, DailyStudyRecord> = {}
   ): StoredUser {
     const cats = Array.isArray(row.categories)
       ? row.categories.filter((c): c is string => typeof c === 'string')
@@ -350,11 +591,30 @@ function createPostgresStorage(connectionString: string): StorageBackend {
       uid: row.uid,
       username: row.username,
       usernameLower: row.username_lower,
+      email: typeof row.email === 'string' && row.email.trim() ? row.email.trim() : null,
+      emailLower:
+        typeof row.email_lower === 'string' && row.email_lower.trim()
+          ? row.email_lower.trim()
+          : null,
+      recoveryKeyLookup:
+        typeof row.recovery_key_lookup === 'string' && row.recovery_key_lookup
+          ? row.recovery_key_lookup
+          : null,
+      recoveryKeySalt:
+        typeof row.recovery_key_salt === 'string' && row.recovery_key_salt
+          ? row.recovery_key_salt
+          : null,
+      recoveryKeyHash:
+        typeof row.recovery_key_hash === 'string' && row.recovery_key_hash
+          ? row.recovery_key_hash
+          : null,
       passwordSalt: row.password_salt,
       passwordHash: row.password_hash,
       gender: row.gender === 'male' ? 'male' : 'female',
       categories: cats,
       cards,
+      studyDailyHistory,
+      studyPrefs: sanitizeStudyPrefs(row.study_prefs),
       createdAt: Number(row.created_at || Date.now()),
     };
   }
@@ -389,6 +649,15 @@ function createPostgresStorage(connectionString: string): StorageBackend {
           created_at BIGINT NOT NULL
         );
 
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS study_prefs JSONB NOT NULL DEFAULT '{}'::jsonb;
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT DEFAULT NULL;
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS email_lower TEXT DEFAULT NULL;
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS recovery_key_lookup TEXT DEFAULT NULL;
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS recovery_key_salt TEXT DEFAULT NULL;
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS recovery_key_hash TEXT DEFAULT NULL;
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_lower_unique ON users(email_lower) WHERE email_lower IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_users_recovery_lookup ON users(recovery_key_lookup) WHERE recovery_key_lookup IS NOT NULL;
+
         CREATE TABLE IF NOT EXISTS cards (
           id TEXT PRIMARY KEY,
           user_uid TEXT NOT NULL REFERENCES users(uid) ON DELETE CASCADE,
@@ -415,6 +684,20 @@ function createPostgresStorage(connectionString: string): StorageBackend {
         CREATE INDEX IF NOT EXISTS idx_cards_user_created ON cards(user_uid, created_at ASC);
         CREATE INDEX IF NOT EXISTS idx_cards_user_next_review ON cards(user_uid, next_review_at);
 
+        CREATE TABLE IF NOT EXISTS study_daily_stats (
+          user_uid TEXT NOT NULL REFERENCES users(uid) ON DELETE CASCADE,
+          date_key TEXT NOT NULL,
+          reviewed INTEGER NOT NULL DEFAULT 0,
+          scheduled INTEGER NOT NULL DEFAULT 0,
+          new_words INTEGER NOT NULL DEFAULT 0,
+          extra_new INTEGER NOT NULL DEFAULT 0,
+          goal_at_time INTEGER NOT NULL DEFAULT 15,
+          mastered INTEGER NOT NULL DEFAULT 0,
+          updated_at BIGINT NOT NULL DEFAULT 0,
+          PRIMARY KEY (user_uid, date_key)
+        );
+        CREATE INDEX IF NOT EXISTS idx_study_daily_user_date ON study_daily_stats(user_uid, date_key DESC);
+
         CREATE TABLE IF NOT EXISTS sessions (
           session_id TEXT PRIMARY KEY,
           uid TEXT NOT NULL REFERENCES users(uid) ON DELETE CASCADE,
@@ -427,7 +710,8 @@ function createPostgresStorage(connectionString: string): StorageBackend {
 
     async findUserByUsernameLower(usernameLower: string): Promise<StoredUser | null> {
       const res = await pool.query(
-        `SELECT uid, username, username_lower, password_salt, password_hash, gender, categories, created_at
+        `SELECT uid, username, username_lower, email, email_lower, recovery_key_lookup, recovery_key_salt, recovery_key_hash,
+                password_salt, password_hash, gender, categories, study_prefs, created_at
          FROM users
          WHERE username_lower = $1
          LIMIT 1`,
@@ -435,13 +719,53 @@ function createPostgresStorage(connectionString: string): StorageBackend {
       );
       if (res.rows.length === 0) return null;
       const row = res.rows[0];
-      const cards = await fetchCardsForUser(row.uid);
-      return mapUserRow(row, cards);
+      const [cards, studyDailyHistory] = await Promise.all([
+        fetchCardsForUser(row.uid),
+        fetchStudyDailyHistoryForUser(row.uid),
+      ]);
+      return mapUserRow(row, cards, studyDailyHistory);
+    },
+
+    async findUserByEmailLower(emailLower: string): Promise<StoredUser | null> {
+      const res = await pool.query(
+        `SELECT uid, username, username_lower, email, email_lower, recovery_key_lookup, recovery_key_salt, recovery_key_hash,
+                password_salt, password_hash, gender, categories, study_prefs, created_at
+         FROM users
+         WHERE email_lower = $1
+         LIMIT 1`,
+        [emailLower]
+      );
+      if (res.rows.length === 0) return null;
+      const row = res.rows[0];
+      const [cards, studyDailyHistory] = await Promise.all([
+        fetchCardsForUser(row.uid),
+        fetchStudyDailyHistoryForUser(row.uid),
+      ]);
+      return mapUserRow(row, cards, studyDailyHistory);
+    },
+
+    async findUserByRecoveryKeyLookup(lookup: string): Promise<StoredUser | null> {
+      const res = await pool.query(
+        `SELECT uid, username, username_lower, email, email_lower, recovery_key_lookup, recovery_key_salt, recovery_key_hash,
+                password_salt, password_hash, gender, categories, study_prefs, created_at
+         FROM users
+         WHERE recovery_key_lookup = $1
+         LIMIT 1`,
+        [lookup]
+      );
+      if (res.rows.length === 0) return null;
+      const row = res.rows[0];
+      const [cards, studyDailyHistory] = await Promise.all([
+        fetchCardsForUser(row.uid),
+        fetchStudyDailyHistoryForUser(row.uid),
+      ]);
+      return mapUserRow(row, cards, studyDailyHistory);
     },
 
     async findUserByUid(uid: string): Promise<StoredUser | null> {
       const res = await pool.query(
-        `SELECT uid, username, username_lower, password_salt, password_hash, gender, categories, created_at
+        `SELECT uid, username, username_lower, email, email_lower, recovery_key_lookup, recovery_key_salt, recovery_key_hash,
+                password_salt, password_hash, gender, categories, study_prefs, created_at
          FROM users
          WHERE uid = $1
          LIMIT 1`,
@@ -449,18 +773,32 @@ function createPostgresStorage(connectionString: string): StorageBackend {
       );
       if (res.rows.length === 0) return null;
       const row = res.rows[0];
-      const cards = await fetchCardsForUser(row.uid);
-      return mapUserRow(row, cards);
+      const [cards, studyDailyHistory] = await Promise.all([
+        fetchCardsForUser(row.uid),
+        fetchStudyDailyHistoryForUser(row.uid),
+      ]);
+      return mapUserRow(row, cards, studyDailyHistory);
     },
 
-    async createUser(user: Omit<StoredUser, 'cards'>): Promise<StoredUser> {
+    async createUser(
+      user: Omit<StoredUser, 'cards' | 'studyDailyHistory' | 'studyPrefs'>
+    ): Promise<StoredUser> {
       await pool.query(
-        `INSERT INTO users (uid, username, username_lower, password_salt, password_hash, gender, categories, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8)`,
+        `INSERT INTO users (
+           uid, username, username_lower, email, email_lower,
+           recovery_key_lookup, recovery_key_salt, recovery_key_hash,
+           password_salt, password_hash, gender, categories, study_prefs, created_at
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, '{}'::jsonb, $13)`,
         [
           user.uid,
           user.username,
           user.usernameLower,
+          user.email,
+          user.emailLower,
+          user.recoveryKeyLookup,
+          user.recoveryKeySalt,
+          user.recoveryKeyHash,
           user.passwordSalt,
           user.passwordHash,
           user.gender,
@@ -468,7 +806,7 @@ function createPostgresStorage(connectionString: string): StorageBackend {
           user.createdAt,
         ]
       );
-      return { ...user, cards: [] };
+      return { ...user, cards: [], studyDailyHistory: {}, studyPrefs: {} };
     },
 
     async createSession(uid: string): Promise<string> {
@@ -498,8 +836,69 @@ function createPostgresStorage(connectionString: string): StorageBackend {
       await pool.query('DELETE FROM sessions WHERE session_id = $1', [sessionId]);
     },
 
+    async deleteUserSessions(uid: string, keepSessionId?: string): Promise<void> {
+      if (keepSessionId) {
+        await pool.query('DELETE FROM sessions WHERE uid = $1 AND session_id <> $2', [
+          uid,
+          keepSessionId,
+        ]);
+      } else {
+        await pool.query('DELETE FROM sessions WHERE uid = $1', [uid]);
+      }
+    },
+
     async updateUserGender(uid: string, gender: Gender): Promise<void> {
       await pool.query('UPDATE users SET gender = $1 WHERE uid = $2', [gender, uid]);
+    },
+
+    async updateUserEmail(uid: string, email: string | null, emailLower: string | null): Promise<void> {
+      await pool.query('UPDATE users SET email = $1, email_lower = $2 WHERE uid = $3', [
+        email,
+        emailLower,
+        uid,
+      ]);
+    },
+
+    async updateUserRecoveryKey(
+      uid: string,
+      lookup: string,
+      salt: string,
+      hash: string
+    ): Promise<void> {
+      await pool.query(
+        'UPDATE users SET recovery_key_lookup = $1, recovery_key_salt = $2, recovery_key_hash = $3 WHERE uid = $4',
+        [lookup, salt, hash, uid]
+      );
+    },
+
+    async updateUserPassword(
+      uid: string,
+      salt: string,
+      hash: string,
+      keepSessionId?: string
+    ): Promise<void> {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        await client.query(
+          'UPDATE users SET password_salt = $1, password_hash = $2 WHERE uid = $3',
+          [salt, hash, uid]
+        );
+        if (keepSessionId) {
+          await client.query('DELETE FROM sessions WHERE uid = $1 AND session_id <> $2', [
+            uid,
+            keepSessionId,
+          ]);
+        } else {
+          await client.query('DELETE FROM sessions WHERE uid = $1', [uid]);
+        }
+        await client.query('COMMIT');
+      } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+      } finally {
+        client.release();
+      }
     },
 
     async addUserCategories(uid: string, names: string[]): Promise<string[]> {
@@ -538,7 +937,7 @@ function createPostgresStorage(connectionString: string): StorageBackend {
       try {
         await client.query('BEGIN');
         const res = await client.query(
-          'SELECT uid, username, username_lower, password_salt, password_hash, gender, categories, created_at FROM users WHERE uid = $1 FOR UPDATE',
+          'SELECT uid, username, username_lower, email, email_lower, recovery_key_lookup, recovery_key_salt, recovery_key_hash, password_salt, password_hash, gender, categories, study_prefs, created_at FROM users WHERE uid = $1 FOR UPDATE',
           [uid]
         );
         if (res.rows.length === 0) {
@@ -561,8 +960,107 @@ function createPostgresStorage(connectionString: string): StorageBackend {
         );
         await client.query('COMMIT');
 
-        const cards = await fetchCardsForUser(uid);
-        return mapUserRow({ ...row, categories: nextCats }, cards);
+        const [cards, studyDailyHistory] = await Promise.all([
+          fetchCardsForUser(uid),
+          fetchStudyDailyHistoryForUser(uid),
+        ]);
+        return mapUserRow({ ...row, categories: nextCats }, cards, studyDailyHistory);
+      } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+      } finally {
+        client.release();
+      }
+    },
+
+    async mergeStudyStats(
+      uid: string,
+      days: DailyStudyMergeInput[],
+      prefs?: StudyPrefs
+    ): Promise<{ studyDailyHistory: Record<string, DailyStudyRecord>; studyPrefs: StudyPrefs }> {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+
+        for (const day of days) {
+          await client.query(
+            `INSERT INTO study_daily_stats (
+               user_uid, date_key, reviewed, scheduled, new_words, extra_new, goal_at_time, mastered, updated_at
+             )
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+             ON CONFLICT (user_uid, date_key) DO UPDATE SET
+               reviewed = GREATEST(study_daily_stats.reviewed, EXCLUDED.reviewed),
+               scheduled = GREATEST(study_daily_stats.scheduled, EXCLUDED.scheduled),
+               new_words = GREATEST(study_daily_stats.new_words, EXCLUDED.new_words),
+               goal_at_time = CASE
+                 WHEN EXCLUDED.updated_at >= study_daily_stats.updated_at THEN EXCLUDED.goal_at_time
+                 ELSE study_daily_stats.goal_at_time
+               END,
+               extra_new = GREATEST(
+                 0,
+                 GREATEST(study_daily_stats.new_words, EXCLUDED.new_words) -
+                 CASE
+                   WHEN EXCLUDED.updated_at >= study_daily_stats.updated_at THEN EXCLUDED.goal_at_time
+                   ELSE study_daily_stats.goal_at_time
+                 END
+               ),
+               mastered = GREATEST(study_daily_stats.mastered, EXCLUDED.mastered),
+               updated_at = GREATEST(study_daily_stats.updated_at, EXCLUDED.updated_at)`,
+            [
+              uid,
+              day.dateKey,
+              day.reviewed,
+              day.scheduled,
+              day.newWords,
+              day.extraNew,
+              day.goalAtTime,
+              day.mastered,
+              day.updatedAt,
+            ]
+          );
+        }
+
+        const userRes = await client.query(
+          'SELECT study_prefs FROM users WHERE uid = $1 FOR UPDATE',
+          [uid]
+        );
+        const existingPrefs = sanitizeStudyPrefs(userRes.rows[0]?.study_prefs);
+        const nextPrefs = prefs ? mergeStudyPrefsObjects(existingPrefs, prefs) : existingPrefs;
+
+        if (prefs) {
+          await client.query(
+            'UPDATE users SET study_prefs = $1::jsonb WHERE uid = $2',
+            [JSON.stringify(nextPrefs), uid]
+          );
+        }
+
+        const cutoffKey = getCutoffDateKey(120);
+        const historyRes = await client.query(
+          `SELECT date_key, reviewed, scheduled, new_words, extra_new, goal_at_time, mastered, updated_at
+           FROM study_daily_stats
+           WHERE user_uid = $1 AND date_key >= $2
+           ORDER BY date_key ASC`,
+          [uid, cutoffKey]
+        );
+        await client.query('COMMIT');
+
+        const studyDailyHistory: Record<string, DailyStudyRecord> = {};
+        for (const row of historyRes.rows) {
+          const key = typeof row.date_key === 'string' ? row.date_key : '';
+          if (!DATE_KEY_REGEX.test(key)) continue;
+          const newWords = Number(row.new_words || 0);
+          const goalAtTime = Math.max(1, Number(row.goal_at_time || 15));
+          studyDailyHistory[key] = {
+            reviewed: Number(row.reviewed || 0),
+            scheduled: Number(row.scheduled || 0),
+            newWords,
+            extraNew: Math.max(0, Number(row.extra_new ?? Math.max(0, newWords - goalAtTime))),
+            goalAtTime,
+            mastered: Number(row.mastered || 0),
+            updatedAt: Number(row.updated_at || 0),
+          };
+        }
+        return { studyDailyHistory, studyPrefs: nextPrefs };
       } catch (err) {
         await client.query('ROLLBACK');
         throw err;
@@ -956,19 +1454,78 @@ function createLocalJsonStorage(): StorageBackend {
       const user =
         Object.values(store.users).find((u) => u.usernameLower === usernameLower) || null;
       if (!user) return null;
+      user.email = user.email ?? null;
+      user.emailLower = user.emailLower ?? null;
+      user.recoveryKeyLookup = user.recoveryKeyLookup ?? null;
+      user.recoveryKeySalt = user.recoveryKeySalt ?? null;
+      user.recoveryKeyHash = user.recoveryKeyHash ?? null;
       user.cards = (user.cards || []).map((c) => normalizeCardDefaults(c));
+      if (!user.studyDailyHistory || typeof user.studyDailyHistory !== 'object') {
+        user.studyDailyHistory = {};
+      }
+      user.studyPrefs = sanitizeStudyPrefs(user.studyPrefs);
+      return user;
+    },
+
+    async findUserByEmailLower(emailLower: string): Promise<StoredUser | null> {
+      const user =
+        Object.values(store.users).find((u) => u.emailLower === emailLower) || null;
+      if (!user) return null;
+      user.email = user.email ?? null;
+      user.emailLower = user.emailLower ?? null;
+      user.recoveryKeyLookup = user.recoveryKeyLookup ?? null;
+      user.recoveryKeySalt = user.recoveryKeySalt ?? null;
+      user.recoveryKeyHash = user.recoveryKeyHash ?? null;
+      user.cards = (user.cards || []).map((c) => normalizeCardDefaults(c));
+      if (!user.studyDailyHistory || typeof user.studyDailyHistory !== 'object') {
+        user.studyDailyHistory = {};
+      }
+      user.studyPrefs = sanitizeStudyPrefs(user.studyPrefs);
+      return user;
+    },
+
+    async findUserByRecoveryKeyLookup(lookup: string): Promise<StoredUser | null> {
+      const user =
+        Object.values(store.users).find((u) => u.recoveryKeyLookup === lookup) || null;
+      if (!user) return null;
+      user.email = user.email ?? null;
+      user.emailLower = user.emailLower ?? null;
+      user.recoveryKeyLookup = user.recoveryKeyLookup ?? null;
+      user.recoveryKeySalt = user.recoveryKeySalt ?? null;
+      user.recoveryKeyHash = user.recoveryKeyHash ?? null;
+      user.cards = (user.cards || []).map((c) => normalizeCardDefaults(c));
+      if (!user.studyDailyHistory || typeof user.studyDailyHistory !== 'object') {
+        user.studyDailyHistory = {};
+      }
+      user.studyPrefs = sanitizeStudyPrefs(user.studyPrefs);
       return user;
     },
 
     async findUserByUid(uid: string): Promise<StoredUser | null> {
       const user = store.users[uid] || null;
       if (!user) return null;
+      user.email = user.email ?? null;
+      user.emailLower = user.emailLower ?? null;
+      user.recoveryKeyLookup = user.recoveryKeyLookup ?? null;
+      user.recoveryKeySalt = user.recoveryKeySalt ?? null;
+      user.recoveryKeyHash = user.recoveryKeyHash ?? null;
       user.cards = (user.cards || []).map((c) => normalizeCardDefaults(c));
+      if (!user.studyDailyHistory || typeof user.studyDailyHistory !== 'object') {
+        user.studyDailyHistory = {};
+      }
+      user.studyPrefs = sanitizeStudyPrefs(user.studyPrefs);
       return user;
     },
 
-    async createUser(user: Omit<StoredUser, 'cards'>): Promise<StoredUser> {
-      const created: StoredUser = { ...user, cards: [] };
+    async createUser(
+      user: Omit<StoredUser, 'cards' | 'studyDailyHistory' | 'studyPrefs'>
+    ): Promise<StoredUser> {
+      const created: StoredUser = {
+        ...user,
+        cards: [],
+        studyDailyHistory: {},
+        studyPrefs: {},
+      };
       store.users[created.uid] = created;
       saveStore();
       return created;
@@ -998,10 +1555,61 @@ function createLocalJsonStorage(): StorageBackend {
       }
     },
 
+    async deleteUserSessions(uid: string, keepSessionId?: string): Promise<void> {
+      let changed = false;
+      for (const [sid, sess] of Object.entries(store.sessions)) {
+        if (sess.uid === uid && (!keepSessionId || sid !== keepSessionId)) {
+          delete store.sessions[sid];
+          changed = true;
+        }
+      }
+      if (changed) saveStore();
+    },
+
     async updateUserGender(uid: string, gender: Gender): Promise<void> {
       const user = store.users[uid];
       if (!user) return;
       user.gender = gender;
+      saveStore();
+    },
+
+    async updateUserEmail(uid: string, email: string | null, emailLower: string | null): Promise<void> {
+      const user = store.users[uid];
+      if (!user) return;
+      user.email = email;
+      user.emailLower = emailLower;
+      saveStore();
+    },
+
+    async updateUserRecoveryKey(
+      uid: string,
+      lookup: string,
+      salt: string,
+      hash: string
+    ): Promise<void> {
+      const user = store.users[uid];
+      if (!user) return;
+      user.recoveryKeyLookup = lookup;
+      user.recoveryKeySalt = salt;
+      user.recoveryKeyHash = hash;
+      saveStore();
+    },
+
+    async updateUserPassword(
+      uid: string,
+      salt: string,
+      hash: string,
+      keepSessionId?: string
+    ): Promise<void> {
+      const user = store.users[uid];
+      if (!user) return;
+      user.passwordSalt = salt;
+      user.passwordHash = hash;
+      for (const [sid, sess] of Object.entries(store.sessions)) {
+        if (sess.uid === uid && (!keepSessionId || sid !== keepSessionId)) {
+          delete store.sessions[sid];
+        }
+      }
       saveStore();
     },
 
@@ -1030,6 +1638,67 @@ function createLocalJsonStorage(): StorageBackend {
       });
       saveStore();
       return user;
+    },
+
+    async mergeStudyStats(
+      uid: string,
+      days: DailyStudyMergeInput[],
+      prefs?: StudyPrefs
+    ): Promise<{ studyDailyHistory: Record<string, DailyStudyRecord>; studyPrefs: StudyPrefs }> {
+      const user = store.users[uid];
+      if (!user) return { studyDailyHistory: {}, studyPrefs: {} };
+      if (!user.studyDailyHistory || typeof user.studyDailyHistory !== 'object') {
+        user.studyDailyHistory = {};
+      }
+      let changed = false;
+
+      for (const day of days) {
+        const prev = user.studyDailyHistory[day.dateKey];
+        if (!prev) {
+          user.studyDailyHistory[day.dateKey] = {
+            reviewed: day.reviewed,
+            scheduled: day.scheduled,
+            newWords: day.newWords,
+            extraNew: day.extraNew,
+            goalAtTime: day.goalAtTime,
+            mastered: day.mastered,
+            updatedAt: day.updatedAt,
+          };
+          changed = true;
+        } else {
+          const prevUpdated = typeof prev.updatedAt === 'number' ? prev.updatedAt : 0;
+          const nextNew = Math.max(prev.newWords || 0, day.newWords);
+          const nextGoal = day.updatedAt >= prevUpdated ? day.goalAtTime : prev.goalAtTime || 15;
+          user.studyDailyHistory[day.dateKey] = {
+            reviewed: Math.max(prev.reviewed || 0, day.reviewed),
+            scheduled: Math.max(prev.scheduled || 0, day.scheduled),
+            newWords: nextNew,
+            extraNew: Math.max(0, nextNew - nextGoal),
+            goalAtTime: nextGoal,
+            mastered: Math.max(prev.mastered || 0, day.mastered),
+            updatedAt: Math.max(prevUpdated, day.updatedAt),
+          };
+          changed = true;
+        }
+      }
+
+      const existingPrefs = sanitizeStudyPrefs(user.studyPrefs);
+      const nextPrefs = prefs ? mergeStudyPrefsObjects(existingPrefs, prefs) : existingPrefs;
+      if (prefs) {
+        user.studyPrefs = nextPrefs;
+        changed = true;
+      }
+
+      if (changed) saveStore();
+
+      const cutoffKey = getCutoffDateKey(120);
+      const studyDailyHistory: Record<string, DailyStudyRecord> = {};
+      for (const [k, v] of Object.entries(user.studyDailyHistory)) {
+        if (DATE_KEY_REGEX.test(k) && k >= cutoffKey) {
+          studyDailyHistory[k] = v;
+        }
+      }
+      return { studyDailyHistory, studyPrefs: nextPrefs };
     },
 
     async addCard(uid: string, card: StoredCard, skipList = false): Promise<StoredCard[]> {
@@ -1182,6 +1851,40 @@ function verifyPassword(password: string, salt: string, expectedHashHex: string)
   return crypto.timingSafeEqual(derived, expected);
 }
 
+function generateRecoveryKey(): string {
+  const bytes = crypto.randomBytes(16);
+  let chars = '';
+  for (let i = 0; i < 16; i++) {
+    chars += RECOVERY_ALPHABET[bytes[i] % RECOVERY_ALPHABET.length];
+  }
+  return `CV-${chars.slice(0, 4)}-${chars.slice(4, 8)}-${chars.slice(8, 12)}-${chars.slice(12, 16)}`;
+}
+
+function normalizeRecoveryKey(raw: string): string | null {
+  const cleaned = raw.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+  if (cleaned.length === 18 && cleaned.startsWith('CV')) {
+    return cleaned;
+  }
+  if (cleaned.length === 16) {
+    return `CV${cleaned}`;
+  }
+  return null;
+}
+
+function hashRecoveryKeyLookup(normalizedKey: string): string {
+  return crypto.createHash('sha256').update(normalizedKey).digest('hex');
+}
+
+function maskEmail(email: string | null): string | null {
+  if (!email) return null;
+  const atIdx = email.indexOf('@');
+  if (atIdx <= 0) return null;
+  const local = email.slice(0, atIdx);
+  const domain = email.slice(atIdx + 1);
+  if (!domain) return null;
+  return `${local.slice(0, 1)}***@${domain}`;
+}
+
 function signToken(sessionId: string): string {
   const sig = crypto
     .createHmac('sha256', SESSION_SECRET)
@@ -1319,10 +2022,88 @@ function serializeUserWorkspace(user: StoredUser) {
     user: {
       uid: user.uid,
       username: user.username,
+      email: user.email || null,
+      hasRecoveryKey: Boolean(user.recoveryKeyHash),
       gender: user.gender,
       categories: user.categories,
     },
     cards: user.cards,
+    studyDailyHistory: user.studyDailyHistory || {},
+    studyPrefs: sanitizeStudyPrefs(user.studyPrefs),
+  };
+}
+
+const COMPRESSIBLE_MIME_REGEX =
+  /^(?:text\/|application\/(?:json|javascript|xml|xhtml\+xml|manifest\+json)|image\/svg\+xml)/i;
+
+function createCompressionMiddleware() {
+  return (req: Request, res: Response, next: NextFunction) => {
+    if (req.method === 'HEAD' || req.path === '/api/tts') {
+      next();
+      return;
+    }
+    const acceptEncoding = String(req.headers['accept-encoding'] || '');
+    const useBr = /\bbr\b/i.test(acceptEncoding);
+    const useGzip = /\bgzip\b/i.test(acceptEncoding);
+    if (!useBr && !useGzip) {
+      next();
+      return;
+    }
+
+    const originalSend = res.send.bind(res);
+    res.send = function compressedSend(body: unknown): Response {
+      if (res.headersSent || res.getHeader('Content-Encoding')) {
+        return originalSend(body);
+      }
+      const cacheControl = String(res.getHeader('Cache-Control') || '');
+      if (/\bno-transform\b/i.test(cacheControl)) {
+        return originalSend(body);
+      }
+
+      const isBuf = Buffer.isBuffer(body);
+      const isStr = typeof body === 'string';
+      if (!isBuf && !isStr) {
+        return originalSend(body);
+      }
+
+      let contentType = String(res.getHeader('Content-Type') || '');
+      if (!contentType) {
+        contentType = isStr
+          ? /^\s*</.test(body)
+            ? 'text/html'
+            : 'text/plain'
+          : '';
+      }
+      if (!COMPRESSIBLE_MIME_REGEX.test(contentType)) {
+        return originalSend(body);
+      }
+
+      const rawBuf = isBuf ? body : Buffer.from(body, 'utf8');
+      if (rawBuf.length < 1024) {
+        return originalSend(body);
+      }
+
+      try {
+        const encoded = useBr
+          ? zlib.brotliCompressSync(rawBuf, {
+              params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 },
+            })
+          : zlib.gzipSync(rawBuf, { level: 6 });
+
+        if (encoded.length >= rawBuf.length) {
+          return originalSend(body);
+        }
+
+        res.setHeader('Content-Encoding', useBr ? 'br' : 'gzip');
+        res.append('Vary', 'Accept-Encoding');
+        res.removeHeader('Content-Length');
+        return originalSend(encoded);
+      } catch {
+        return originalSend(body);
+      }
+    };
+
+    next();
   };
 }
 
@@ -1334,12 +2115,13 @@ async function startServer(): Promise<void> {
   await db.init();
   console.log(
     db.kind === 'postgres'
-      ? 'Cardio Vocab storage connected to PostgreSQL (DATABASE_URL).'
-      : 'Cardio Vocab storage running in local preview mode (set DATABASE_URL for PostgreSQL).'
+      ? 'Cardora storage connected to PostgreSQL (DATABASE_URL).'
+      : 'Cardora storage running in local preview mode (set DATABASE_URL for PostgreSQL).'
   );
 
   const app = express();
   app.set('trust proxy', 1);
+  app.use(createCompressionMiddleware());
   app.use(express.json({ limit: '256kb' }));
 
   // ---------- Auth Routes ----------
@@ -1352,6 +2134,7 @@ async function startServer(): Promise<void> {
       }
 
       const rawUsername = typeof req.body?.username === 'string' ? req.body.username.trim() : '';
+      const rawEmail = typeof req.body?.email === 'string' ? req.body.email.trim() : '';
       const password = typeof req.body?.password === 'string' ? req.body.password : '';
       const rawGender: Gender = req.body?.gender === 'male' ? 'male' : 'female';
 
@@ -1364,19 +2147,47 @@ async function startServer(): Promise<void> {
         return;
       }
 
+      let email: string | null = null;
+      let emailLower: string | null = null;
+      if (rawEmail) {
+        if (rawEmail.length > 120 || !EMAIL_REGEX.test(rawEmail)) {
+          res.status(400).json({ code: 'auth/invalid-email' });
+          return;
+        }
+        email = rawEmail;
+        emailLower = rawEmail.toLowerCase();
+      }
+
       const lower = rawUsername.toLowerCase();
       const existing = await db.findUserByUsernameLower(lower);
       if (existing) {
         res.status(409).json({ code: 'auth/email-already-in-use' });
         return;
       }
+      if (emailLower) {
+        const existingEmail = await db.findUserByEmailLower(emailLower);
+        if (existingEmail) {
+          res.status(409).json({ code: 'auth/email-already-taken' });
+          return;
+        }
+      }
 
       const uid = crypto.randomUUID();
       const { salt, hash } = hashPassword(password);
+      const recoveryKey = generateRecoveryKey();
+      const normalizedRecoveryKey = normalizeRecoveryKey(recoveryKey)!;
+      const recoveryKeyLookup = hashRecoveryKeyLookup(normalizedRecoveryKey);
+      const { salt: recoveryKeySalt, hash: recoveryKeyHash } = hashPassword(normalizedRecoveryKey);
+
       const createdUser = await db.createUser({
         uid,
         username: rawUsername,
         usernameLower: lower,
+        email,
+        emailLower,
+        recoveryKeyLookup,
+        recoveryKeySalt,
+        recoveryKeyHash,
         passwordSalt: salt,
         passwordHash: hash,
         gender: rawGender,
@@ -1388,12 +2199,17 @@ async function startServer(): Promise<void> {
 
       res.status(201).json({
         token,
+        recoveryKey,
         ...serializeUserWorkspace(createdUser),
       });
     } catch (err: unknown) {
-      const pgErr = err as { code?: string };
+      const pgErr = err as { code?: string; constraint?: string };
       if (pgErr?.code === '23505') {
-        res.status(409).json({ code: 'auth/email-already-in-use' });
+        const isEmailConstraint =
+          typeof pgErr.constraint === 'string' && pgErr.constraint.includes('email');
+        res
+          .status(409)
+          .json({ code: isEmailConstraint ? 'auth/email-already-taken' : 'auth/email-already-in-use' });
         return;
       }
       next(err);
@@ -1402,9 +2218,9 @@ async function startServer(): Promise<void> {
 
   app.post('/api/auth/login', requireCsrfHeader, async (req: Request, res: Response, next: NextFunction) => {
     try {
-      const rawUsername = typeof req.body?.username === 'string' ? req.body.username.trim() : '';
+      const rawIdentifier = typeof req.body?.username === 'string' ? req.body.username.trim() : '';
       const password = typeof req.body?.password === 'string' ? req.body.password : '';
-      const lower = rawUsername.toLowerCase();
+      const lower = rawIdentifier.toLowerCase();
 
       const clientIp = req.ip || 'unknown';
       if (isRateLimited(`login:${clientIp}:${lower}`)) {
@@ -1412,12 +2228,15 @@ async function startServer(): Promise<void> {
         return;
       }
 
-      if (!rawUsername || !password || password.length > 128) {
+      if (!rawIdentifier || rawIdentifier.length > 120 || !password || password.length > 128) {
         res.status(400).json({ code: 'auth/invalid-credential' });
         return;
       }
 
-      const user = await db.findUserByUsernameLower(lower);
+      const user = rawIdentifier.includes('@')
+        ? await db.findUserByEmailLower(lower)
+        : await db.findUserByUsernameLower(lower);
+
       if (!user || !verifyPassword(password, user.passwordSalt, user.passwordHash)) {
         res.status(401).json({ code: 'auth/invalid-credential' });
         return;
@@ -1451,10 +2270,272 @@ async function startServer(): Promise<void> {
     }
   });
 
+  // ---------- Public Account Recovery Routes (Zero SMTP / $0) ----------
+  app.post(
+    '/api/auth/recover-username',
+    requireCsrfHeader,
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const clientIp = req.ip || 'unknown';
+        if (isRateLimited(`recover-user:${clientIp}`, 8)) {
+          res.status(429).json({ code: 'auth/too-many-requests' });
+          return;
+        }
+
+        const rawKey = typeof req.body?.recoveryKey === 'string' ? req.body.recoveryKey.trim() : '';
+        const normalizedKey = normalizeRecoveryKey(rawKey);
+        if (!normalizedKey) {
+          res.status(401).json({ code: 'auth/invalid-recovery-key' });
+          return;
+        }
+
+        const lookup = hashRecoveryKeyLookup(normalizedKey);
+        const user = await db.findUserByRecoveryKeyLookup(lookup);
+        if (
+          !user ||
+          !user.recoveryKeySalt ||
+          !user.recoveryKeyHash ||
+          !verifyPassword(normalizedKey, user.recoveryKeySalt, user.recoveryKeyHash)
+        ) {
+          res.status(401).json({ code: 'auth/invalid-recovery-key' });
+          return;
+        }
+
+        res.json({
+          username: user.username,
+          maskedEmail: maskEmail(user.email),
+        });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  app.post(
+    '/api/auth/reset-password/key',
+    requireCsrfHeader,
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const clientIp = req.ip || 'unknown';
+        if (isRateLimited(`reset-key:${clientIp}`, 8)) {
+          res.status(429).json({ code: 'auth/too-many-requests' });
+          return;
+        }
+
+        const rawKey = typeof req.body?.recoveryKey === 'string' ? req.body.recoveryKey.trim() : '';
+        const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
+        const rawIdentifier =
+          typeof req.body?.identifier === 'string' ? req.body.identifier.trim() : '';
+
+        if (newPassword.length < 6 || newPassword.length > 128) {
+          res.status(400).json({ code: 'auth/weak-password' });
+          return;
+        }
+
+        const normalizedKey = normalizeRecoveryKey(rawKey);
+        if (!normalizedKey) {
+          res.status(401).json({ code: 'auth/invalid-recovery-key' });
+          return;
+        }
+
+        const lookup = hashRecoveryKeyLookup(normalizedKey);
+        const user = await db.findUserByRecoveryKeyLookup(lookup);
+        if (
+          !user ||
+          !user.recoveryKeySalt ||
+          !user.recoveryKeyHash ||
+          !verifyPassword(normalizedKey, user.recoveryKeySalt, user.recoveryKeyHash)
+        ) {
+          res.status(401).json({ code: 'auth/invalid-recovery-key' });
+          return;
+        }
+
+        if (rawIdentifier) {
+          const idLower = rawIdentifier.toLowerCase();
+          const matchesUsername = user.usernameLower === idLower;
+          const matchesEmail = Boolean(user.emailLower && user.emailLower === idLower);
+          if (!matchesUsername && !matchesEmail) {
+            res.status(401).json({ code: 'auth/invalid-recovery-key' });
+            return;
+          }
+        }
+
+        const { salt: newPassSalt, hash: newPassHash } = hashPassword(newPassword);
+        await db.updateUserPassword(user.uid, newPassSalt, newPassHash);
+
+        // Rotate the recovery key immediately after use so old key cannot be reused
+        const newRecoveryKey = generateRecoveryKey();
+        const normalizedNewKey = normalizeRecoveryKey(newRecoveryKey)!;
+        const newLookup = hashRecoveryKeyLookup(normalizedNewKey);
+        const { salt: newKeySalt, hash: newKeyHash } = hashPassword(normalizedNewKey);
+        await db.updateUserRecoveryKey(user.uid, newLookup, newKeySalt, newKeyHash);
+
+        res.json({
+          username: user.username,
+          recoveryKey: newRecoveryKey,
+        });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  // ---------- Protected Account Security Routes ----------
+  app.patch(
+    '/api/account/email',
+    requireCsrfHeader,
+    requireAuth,
+    async (req: AuthedRequest, res: Response, next: NextFunction) => {
+      try {
+        const clientIp = req.ip || 'unknown';
+        if (isRateLimited(`acct-email:${clientIp}:${req.authUid}`, 12)) {
+          res.status(429).json({ code: 'auth/too-many-requests' });
+          return;
+        }
+
+        const password = typeof req.body?.password === 'string' ? req.body.password : '';
+        const rawEmail = typeof req.body?.email === 'string' ? req.body.email.trim() : '';
+        const user = req.authUser!;
+
+        if (!password || !verifyPassword(password, user.passwordSalt, user.passwordHash)) {
+          res.status(401).json({ code: 'auth/wrong-password' });
+          return;
+        }
+
+        if (!rawEmail) {
+          await db.updateUserEmail(user.uid, null, null);
+          res.json({ email: null });
+          return;
+        }
+
+        if (rawEmail.length > 120 || !EMAIL_REGEX.test(rawEmail)) {
+          res.status(400).json({ code: 'auth/invalid-email' });
+          return;
+        }
+
+        const emailLower = rawEmail.toLowerCase();
+        const existing = await db.findUserByEmailLower(emailLower);
+        if (existing && existing.uid !== user.uid) {
+          res.status(409).json({ code: 'auth/email-already-taken' });
+          return;
+        }
+
+        await db.updateUserEmail(user.uid, rawEmail, emailLower);
+        res.json({ email: rawEmail });
+      } catch (err: unknown) {
+        const pgErr = err as { code?: string };
+        if (pgErr?.code === '23505') {
+          res.status(409).json({ code: 'auth/email-already-taken' });
+          return;
+        }
+        next(err);
+      }
+    }
+  );
+
+  app.post(
+    '/api/account/recovery-key',
+    requireCsrfHeader,
+    requireAuth,
+    async (req: AuthedRequest, res: Response, next: NextFunction) => {
+      try {
+        const clientIp = req.ip || 'unknown';
+        if (isRateLimited(`acct-rkey:${clientIp}:${req.authUid}`, 10)) {
+          res.status(429).json({ code: 'auth/too-many-requests' });
+          return;
+        }
+
+        const password = typeof req.body?.password === 'string' ? req.body.password : '';
+        const user = req.authUser!;
+
+        if (!password || !verifyPassword(password, user.passwordSalt, user.passwordHash)) {
+          res.status(401).json({ code: 'auth/wrong-password' });
+          return;
+        }
+
+        const recoveryKey = generateRecoveryKey();
+        const normalizedKey = normalizeRecoveryKey(recoveryKey)!;
+        const lookup = hashRecoveryKeyLookup(normalizedKey);
+        const { salt, hash } = hashPassword(normalizedKey);
+
+        await db.updateUserRecoveryKey(user.uid, lookup, salt, hash);
+        res.json({ recoveryKey });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  app.patch(
+    '/api/account/password',
+    requireCsrfHeader,
+    requireAuth,
+    async (req: AuthedRequest, res: Response, next: NextFunction) => {
+      try {
+        const clientIp = req.ip || 'unknown';
+        if (isRateLimited(`acct-pass:${clientIp}:${req.authUid}`, 10)) {
+          res.status(429).json({ code: 'auth/too-many-requests' });
+          return;
+        }
+
+        const currentPassword =
+          typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
+        const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
+        const user = req.authUser!;
+
+        if (
+          !currentPassword ||
+          !verifyPassword(currentPassword, user.passwordSalt, user.passwordHash)
+        ) {
+          res.status(401).json({ code: 'auth/wrong-password' });
+          return;
+        }
+        if (newPassword.length < 6 || newPassword.length > 128) {
+          res.status(400).json({ code: 'auth/weak-password' });
+          return;
+        }
+
+        const { salt, hash } = hashPassword(newPassword);
+        await db.updateUserPassword(user.uid, salt, hash, req.authSessionId);
+        res.json({ ok: true });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
   // ---------- Protected User Workspace Routes ----------
   app.get('/api/me', requireAuth, (req: AuthedRequest, res: Response) => {
     res.json(serializeUserWorkspace(req.authUser!));
   });
+
+  app.post(
+    '/api/stats/merge',
+    requireCsrfHeader,
+    requireAuth,
+    async (req: AuthedRequest, res: Response, next: NextFunction) => {
+      try {
+        const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<
+          string,
+          unknown
+        >;
+        if (Array.isArray(body.days) && body.days.length > 120) {
+          res.status(400).json({ error: 'Too many daily stat records (max 120).' });
+          return;
+        }
+        const days = sanitizeDailyMergeDays(body.days);
+        const prefs =
+          body.prefs && typeof body.prefs === 'object'
+            ? sanitizeStudyPrefs(body.prefs)
+            : undefined;
+
+        const merged = await db.mergeStudyStats(req.authUid!, days, prefs);
+        res.json(merged);
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
 
   app.patch(
     '/api/profile/gender',
@@ -2017,14 +3098,136 @@ async function startServer(): Promise<void> {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distDir, 'index.html'));
+    const assetsDir = path.join(distDir, 'assets') + path.sep;
+    const staticMimeByExt: Record<string, string> = {
+      '.js': 'application/javascript; charset=utf-8',
+      '.mjs': 'application/javascript; charset=utf-8',
+      '.css': 'text/css; charset=utf-8',
+      '.html': 'text/html; charset=utf-8',
+      '.svg': 'image/svg+xml; charset=utf-8',
+      '.json': 'application/json; charset=utf-8',
+      '.webmanifest': 'application/manifest+json; charset=utf-8',
+    };
+
+    const setStaticCacheHeader = (res: Response, normalized: string) => {
+      const base = path.basename(normalized);
+      if (normalized.startsWith(assetsDir)) {
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      } else if (
+        base === 'index.html' ||
+        base === 'sw.js' ||
+        base === 'manifest.webmanifest'
+      ) {
+        res.setHeader('Cache-Control', 'no-cache');
+      }
+    };
+
+    const sendCompressedStaticFile = (
+      req: Request,
+      res: Response,
+      targetPath: string,
+      next: NextFunction
+    ) => {
+      const normalized = path.resolve(targetPath);
+      if (!normalized.startsWith(distDir + path.sep)) {
+        next();
+        return;
+      }
+      const ext = path.extname(normalized).toLowerCase();
+      const mime = staticMimeByExt[ext];
+      if (!mime) {
+        next();
+        return;
+      }
+      const acceptEncoding = String(req.headers['accept-encoding'] || '');
+      const useBr = /\bbr\b/i.test(acceptEncoding);
+      const useGzip = /\bgzip\b/i.test(acceptEncoding);
+      if (!useBr && !useGzip) {
+        next();
+        return;
+      }
+
+      fs.stat(normalized, (statErr, stat) => {
+        if (statErr || !stat.isFile() || stat.size < 1024 || stat.size > 5 * 1024 * 1024) {
+          next();
+          return;
+        }
+        res.setHeader('Content-Type', mime);
+        res.setHeader('Content-Encoding', useBr ? 'br' : 'gzip');
+        res.append('Vary', 'Accept-Encoding');
+        setStaticCacheHeader(res, normalized);
+
+        const srcStream = fs.createReadStream(normalized);
+        const encoder = useBr
+          ? zlib.createBrotliCompress({
+              params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 },
+            })
+          : zlib.createGzip({ level: 6 });
+
+        const cleanup = () => {
+          srcStream.destroy();
+          encoder.destroy();
+        };
+        res.on('close', cleanup);
+        srcStream.on('error', () => {
+          cleanup();
+          if (!res.headersSent) next();
+          else res.end();
+        });
+        encoder.on('error', () => {
+          cleanup();
+          if (!res.headersSent) next();
+          else res.end();
+        });
+
+        srcStream.pipe(encoder).pipe(res);
+      });
+    };
+
+    app.use((req: Request, res: Response, next: NextFunction) => {
+      if (req.method !== 'GET' || req.path.startsWith('/api/')) {
+        next();
+        return;
+      }
+      let relPath = req.path;
+      try {
+        relPath = decodeURIComponent(req.path);
+      } catch {
+        next();
+        return;
+      }
+      const candidate =
+        relPath === '/' ? path.join(distDir, 'index.html') : path.join(distDir, relPath);
+      sendCompressedStaticFile(req, res, candidate, next);
+    });
+
+    app.use(
+      express.static(distDir, {
+        setHeaders(res, filePath) {
+          setStaticCacheHeader(res, path.resolve(filePath));
+        },
+      })
+    );
+
+    app.get('*', (req, res, next) => {
+      if (req.path.startsWith('/api/')) {
+        res.status(404).json({ error: 'Not found.' });
+        return;
+      }
+      const indexPath = path.join(distDir, 'index.html');
+      sendCompressedStaticFile(req, res, indexPath, () => {
+        if (!res.headersSent) {
+          res.setHeader('Cache-Control', 'no-cache');
+          res.sendFile(indexPath, (err) => {
+            if (err) next(err);
+          });
+        }
+      });
     });
   }
 
   httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`Cardio Vocab server listening on http://0.0.0.0:${PORT}`);
+    console.log(`Cardora server listening on http://0.0.0.0:${PORT}`);
   });
 }
 

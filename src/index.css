@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
   :root {
@@ -8,12 +9,19 @@
     --font-mono: 'JetBrains Mono', monospace;
   }
 
-  html {
+  html,
+  html[data-theme="dark"] {
     color-scheme: dark;
     background-color: #000000;
     color: #f5f4f0;
     scroll-behavior: smooth;
     scroll-padding-top: calc(5.5rem + env(safe-area-inset-top));
+  }
+
+  html[data-theme="light"] {
+    color-scheme: light;
+    background-color: #F7F4EE;
+    color: #1A1715;
   }
 
   html[lang="fa"] body {
@@ -56,6 +64,26 @@
     -webkit-mask-composite: xor;
     mask-composite: exclude;
     pointer-events: none;
+  }
+
+  html[data-theme="light"] .liquid-glass {
+    background: rgba(255, 253, 249, 0.84);
+    background-blend-mode: normal;
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    box-shadow:
+      0 10px 30px rgba(26, 23, 21, 0.06),
+      inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  }
+
+  html[data-theme="light"] .liquid-glass::before {
+    padding: 1px;
+    background: linear-gradient(
+      180deg,
+      rgba(26, 23, 21, 0.12) 0%,
+      rgba(26, 23, 21, 0.06) 50%,
+      rgba(180, 83, 9, 0.16) 100%
+    );
   }
 }
 
@@ -128,6 +156,41 @@ html[lang="fa"] .font-editorial {
     inset 0 1px 0 rgba(255, 255, 255, 0.26),
     0 0 32px rgba(245, 158, 11, 0.18),
     0 18px 44px rgba(0, 0, 0, 0.78);
+}
+
+html[data-theme="light"] .orbit-card-surface {
+  background:
+    radial-gradient(120% 90% at 14% 14%, rgba(245, 158, 11, 0.08) 0%, transparent 56%),
+    radial-gradient(115% 90% at 88% 86%, rgba(3, 105, 161, 0.06) 0%, transparent 56%),
+    linear-gradient(145deg, #FFFDF9, #FAF5EB);
+  border: 1px solid rgba(26, 23, 21, 0.12);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 12px 32px rgba(26, 23, 21, 0.08);
+}
+
+html[data-theme="light"] .orbit-card-surface-active {
+  background:
+    radial-gradient(125% 95% at 14% 12%, rgba(245, 158, 11, 0.11) 0%, transparent 55%),
+    radial-gradient(115% 95% at 88% 88%, rgba(3, 105, 161, 0.08) 0%, transparent 55%),
+    linear-gradient(145deg, #FFFDF9, #F9F4E8);
+  border: 1px solid rgba(180, 83, 9, 0.42);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 0 28px rgba(217, 119, 6, 0.12),
+    0 16px 38px rgba(26, 23, 21, 0.1);
+}
+
+/* Keep preview orbiting cards dark-gallery styled inside AuthView's celestial vignette in Light Mode */
+html[data-theme="light"] .dark-gallery-frame .orbit-card-surface {
+  background:
+    radial-gradient(120% 90% at 14% 14%, rgba(250, 204, 21, 0.16) 0%, transparent 56%),
+    radial-gradient(115% 90% at 88% 86%, rgba(14, 116, 144, 0.18) 0%, transparent 56%),
+    linear-gradient(145deg, rgba(12, 16, 24, 0.88), rgba(5, 7, 12, 0.94));
+  border: 1px solid rgba(253, 224, 71, 0.22);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 14px 36px rgba(0, 0, 0, 0.72);
 }
 
 /* Logout arrow kinetic launch across label (LTR & RTL) */
@@ -322,6 +385,39 @@ html[lang="fa"] .font-editorial {
   animation: slingshotFaceLaunch var(--sl-dur, 880ms) cubic-bezier(0.12, 0.72, 0.25, 1) var(--sl-delay, 0ms) both;
 }
 
+@keyframes slingshotFaceLaunchLight {
+  0% {
+    transform: translate(-50%, -50%) translate3d(0px, 0px, 0) scale(1) rotate(var(--sl-start-rot, 0deg));
+    opacity: 1;
+    filter: blur(0px);
+    color: #b45309;
+    text-shadow: 0 0 18px rgba(217, 119, 6, 0.75), 0 0 34px rgba(234, 88, 12, 0.45);
+  }
+  38% {
+    opacity: 1;
+    filter: blur(0.6px);
+    color: #92400e;
+    text-shadow: 0 0 14px rgba(217, 119, 6, 0.42), 0 0 24px rgba(245, 158, 11, 0.22);
+  }
+  68% {
+    opacity: 0.72;
+    filter: blur(3.5px);
+    color: #451a03;
+    text-shadow: 0 0 8px rgba(180, 83, 9, 0.14);
+  }
+  100% {
+    transform: translate(-50%, -50%) translate3d(var(--sl-tx, 0px), var(--sl-ty, 0px), 0) scale(var(--sl-scale, 5.5)) rotate(var(--sl-rot, 35deg));
+    opacity: 0;
+    filter: blur(8.5px);
+    color: #1a1715;
+    text-shadow: 0 0 0 rgba(0, 0, 0, 0);
+  }
+}
+
+html[data-theme="light"] .slingshot-flying-letter {
+  animation-name: slingshotFaceLaunchLight;
+}
+
 /* Transparent browser autofill rules for AuthView (no opaque paint over card gradients or curved SVG wire) */
 .auth-autofill-transparent:-webkit-autofill,
 .auth-autofill-transparent:-webkit-autofill:hover,
@@ -391,6 +487,52 @@ html[lang="fa"] .font-editorial {
   font-size: 15px;
   letter-spacing: 0.14em;
   color: #ffffff;
+}
+
+/* Light Mode autofill overrides: espresso ink & antique-gold caret */
+html[data-theme="light"] .auth-autofill-transparent:-webkit-autofill,
+html[data-theme="light"] .auth-autofill-transparent:-webkit-autofill:hover,
+html[data-theme="light"] .auth-autofill-transparent:-webkit-autofill:focus,
+html[data-theme="light"] .auth-autofill-transparent:-webkit-autofill:active,
+html[data-theme="light"] .auth-autofill-transparent:autofill,
+html[data-theme="light"] .auth-autofill-transparent:autofill:hover,
+html[data-theme="light"] .auth-autofill-transparent:autofill:focus,
+html[data-theme="light"] .auth-autofill-transparent:autofill:active {
+  -webkit-text-fill-color: #1A1715 !important;
+  caret-color: #B45309 !important;
+}
+
+html[data-theme="light"] .auth-autofill-transparent:-webkit-autofill::first-line,
+html[data-theme="light"] .auth-autofill-transparent:autofill::first-line {
+  color: #1A1715;
+}
+
+html[data-theme="light"] .auth-autofill-password-masked:-webkit-autofill,
+html[data-theme="light"] .auth-autofill-password-masked:-webkit-autofill:hover,
+html[data-theme="light"] .auth-autofill-password-masked:-webkit-autofill:focus,
+html[data-theme="light"] .auth-autofill-password-masked:-webkit-autofill:active,
+html[data-theme="light"] .auth-autofill-password-masked:autofill,
+html[data-theme="light"] .auth-autofill-password-masked:autofill:hover,
+html[data-theme="light"] .auth-autofill-password-masked:autofill:focus,
+html[data-theme="light"] .auth-autofill-password-masked:autofill:active {
+  -webkit-text-fill-color: #1A1715 !important;
+  caret-color: #B45309 !important;
+}
+
+html[data-theme="light"] .auth-autofill-password-overlay:-webkit-autofill,
+html[data-theme="light"] .auth-autofill-password-overlay:-webkit-autofill:hover,
+html[data-theme="light"] .auth-autofill-password-overlay:-webkit-autofill:focus,
+html[data-theme="light"] .auth-autofill-password-overlay:-webkit-autofill:active,
+html[data-theme="light"] .auth-autofill-password-overlay:autofill,
+html[data-theme="light"] .auth-autofill-password-overlay:autofill:hover,
+html[data-theme="light"] .auth-autofill-password-overlay:autofill:focus,
+html[data-theme="light"] .auth-autofill-password-overlay:autofill:active {
+  caret-color: #B45309 !important;
+}
+
+html[data-theme="light"] .auth-autofill-password-masked:-webkit-autofill::first-line,
+html[data-theme="light"] .auth-autofill-password-masked:autofill::first-line {
+  color: #1A1715;
 }
 
 /* Print styles for PDF export */
@@ -640,6 +782,51 @@ html[lang="fa"] .font-editorial {
   animation: cosmicLabelShimmer 1.6s linear infinite;
 }
 
+html[data-theme="light"] .dict-cosmic-btn::before {
+  background: conic-gradient(
+    from 0deg,
+    rgba(217, 119, 6, 0.8),
+    rgba(180, 83, 9, 0.55),
+    rgba(241, 236, 225, 0.4) 35%,
+    rgba(3, 105, 161, 0.68) 55%,
+    rgba(217, 119, 6, 0.25) 78%,
+    rgba(217, 119, 6, 0.8)
+  );
+}
+
+html[data-theme="light"] .dict-cosmic-btn:hover,
+html[data-theme="light"] .dict-cosmic-btn:focus-visible,
+html[data-theme="light"] .dict-cosmic-btn[data-loading='true'] {
+  box-shadow: 0 4px 16px rgba(180, 83, 9, 0.22), 0 0 12px rgba(3, 105, 161, 0.14);
+}
+
+html[data-theme="light"] .dict-cosmic-inner {
+  background: #FFFDF9;
+}
+
+html[data-theme="light"] .dict-cosmic-sheen {
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(245, 158, 11, 0.22),
+    rgba(3, 105, 161, 0.14),
+    transparent
+  );
+}
+
+html[data-theme="light"] .dict-sparkle-dot {
+  background: #D97706;
+  box-shadow: 0 0 6px rgba(217, 119, 6, 0.65);
+}
+
+html[data-theme="light"] .dict-shimmer-text {
+  background: linear-gradient(90deg, #B45309 0%, #1A1715 45%, #0369A1 65%, #B45309 100%);
+  background-size: 200% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
 /* Library search cosmic focus state */
 .library-search-wrap {
   position: relative;
@@ -660,6 +847,21 @@ html[lang="fa"] .font-editorial {
   box-shadow: 0 0 18px rgba(250, 204, 21, 0.2), 0 0 12px rgba(56, 189, 248, 0.16);
 }
 
+html[data-theme="light"] .library-search-wrap {
+  background: rgba(26, 23, 21, 0.16);
+}
+
+html[data-theme="light"] .library-search-wrap:focus-within,
+html[data-theme="light"] .library-search-wrap[data-active='true'] {
+  background: linear-gradient(
+    90deg,
+    rgba(180, 83, 9, 0.82),
+    rgba(217, 119, 6, 0.65),
+    rgba(3, 105, 161, 0.72)
+  );
+  box-shadow: 0 2px 14px rgba(180, 83, 9, 0.18), 0 0 10px rgba(3, 105, 161, 0.12);
+}
+
 /* Tactile micro-bump for the All anchor card when Categories tucks underneath */
 @keyframes deckAllBump {
   0% {
@@ -675,6 +877,236 @@ html[lang="fa"] .font-editorial {
 
 .deck-all-bump {
   animation: deckAllBump 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Dual-theme category chip styling driven by --cat-h */
+.cat-chip-hue {
+  border-color: hsla(var(--cat-h, 42), 65%, 65%, 0.35);
+  background-color: hsla(var(--cat-h, 42), 55%, 52%, 0.12);
+  color: hsl(var(--cat-h, 42), 78%, 84%);
+}
+
+html[data-theme="light"] .cat-chip-hue {
+  border-color: hsla(var(--cat-h, 42), 55%, 38%, 0.32);
+  background-color: hsla(var(--cat-h, 42), 70%, 92%, 0.85);
+  color: hsl(var(--cat-h, 42), 65%, 24%);
+}
+
+/* Dark-obsidian boot skeleton shimmer with subtle warm gold pulse */
+@keyframes skeletonShimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+@keyframes skeletonGoldPulse {
+  0%, 100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.9;
+  }
+}
+
+.skeleton-shimmer {
+  background-color: rgba(255, 255, 255, 0.055);
+  background-image: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.03) 0%,
+    rgba(255, 255, 255, 0.09) 42%,
+    rgba(253, 224, 71, 0.09) 50%,
+    rgba(255, 255, 255, 0.09) 58%,
+    rgba(255, 255, 255, 0.03) 100%
+  );
+  background-size: 220% 100%;
+  animation: skeletonShimmer 1.8s ease-in-out infinite;
+}
+
+.skeleton-gold-pulse {
+  animation: skeletonGoldPulse 2.2s ease-in-out infinite;
+}
+
+html[data-theme="light"] .skeleton-shimmer {
+  background-color: rgba(26, 23, 21, 0.06);
+  background-image: linear-gradient(
+    90deg,
+    rgba(26, 23, 21, 0.03) 0%,
+    rgba(255, 253, 249, 0.85) 42%,
+    rgba(245, 158, 11, 0.14) 50%,
+    rgba(255, 253, 249, 0.85) 58%,
+    rgba(26, 23, 21, 0.03) 100%
+  );
+}
+
+/* Cardora animated brand logo: slow bottom-to-top liquid-gold rise mask */
+.cardora-logo-base-stroke {
+  stroke: rgba(255, 255, 255, 0.78);
+  transition: stroke 320ms ease;
+}
+
+html[data-theme="light"] .cardora-logo-base-stroke {
+  stroke: rgba(26, 23, 21, 0.78);
+}
+
+.cardora-logo-star-outline {
+  stroke: rgba(255, 255, 255, 0.88);
+  transition: stroke 320ms ease;
+}
+
+html[data-theme="light"] .cardora-logo-star-outline {
+  stroke: rgba(26, 23, 21, 0.82);
+}
+
+.cardora-logo-rise-mask {
+  transform: translate3d(0, 32px, 0);
+  transform-box: view-box;
+  will-change: transform;
+  transition: transform 950ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.cardora-logo-glow {
+  filter: drop-shadow(0 0 0px rgba(250, 204, 21, 0));
+  transition: filter 800ms ease-in;
+}
+
+.group:hover .cardora-logo-rise-mask,
+.group:focus-visible .cardora-logo-rise-mask,
+.cardora-logo[data-active='true'] .cardora-logo-rise-mask {
+  transform: translate3d(0, 0px, 0);
+  transition: transform 1450ms cubic-bezier(0.32, 0, 0.18, 1);
+}
+
+.group:hover .cardora-logo-glow,
+.group:focus-visible .cardora-logo-glow,
+.cardora-logo[data-active='true'] .cardora-logo-glow {
+  filter: drop-shadow(0 0 5px rgba(250, 204, 21, 0.5));
+  transition: filter 1100ms ease-out;
+}
+
+html[data-theme="light"] .group:hover .cardora-logo-glow,
+html[data-theme="light"] .group:focus-visible .cardora-logo-glow,
+html[data-theme="light"] .cardora-logo[data-active='true'] .cardora-logo-glow {
+  filter: drop-shadow(0 0 4px rgba(217, 119, 6, 0.42));
+  transition: filter 1100ms ease-out;
+}
+
+/* Lunar / Solar rolling theme toggle surfaces */
+.lunar-rail-gloss {
+  position: absolute;
+  inset: 1px 2px auto 2px;
+  height: 46%;
+  border-radius: 9999px;
+  pointer-events: none;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.34) 0%,
+    rgba(255, 255, 255, 0.08) 55%,
+    rgba(255, 255, 255, 0) 100%
+  );
+}
+
+.celestial-sun {
+  background:
+    radial-gradient(circle at 34% 28%, #FEF08A 0%, #FACC15 36%, #D97706 74%, #B45309 100%);
+  box-shadow: inset 0 -2px 4px rgba(146, 64, 14, 0.42), inset 0 1px 2px rgba(254, 249, 195, 0.75);
+}
+
+.celestial-moon {
+  background:
+    radial-gradient(circle at 32% 28%, #F5F3EC 0%, #D8D3C5 44%, #9E998B 76%, #68645B 100%);
+  box-shadow: inset 0 -2px 4px rgba(24, 22, 18, 0.45), inset 0 1px 2px rgba(255, 255, 255, 0.6);
+}
+
+.moon-crater {
+  background: radial-gradient(circle at 58% 60%, rgba(168, 162, 148, 0.55) 0%, rgba(92, 88, 78, 0.72) 85%);
+  box-shadow:
+    inset 1px 1px 1.5px rgba(0, 0, 0, 0.38),
+    0.5px 0.5px 0 rgba(255, 255, 255, 0.45);
+}
+
+.celestial-sheen {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  pointer-events: none;
+  z-index: 2;
+  background:
+    radial-gradient(ellipse 68% 36% at 38% 18%, rgba(255, 255, 255, 0.52) 0%, rgba(255, 255, 255, 0.14) 55%, transparent 100%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.12) 0%, transparent 45%, rgba(0, 0, 0, 0.18) 100%);
+}
+
+/* Global Tactile Micro-Interaction System (GPU-accelerated, zero JS overhead) */
+@keyframes iconPopSpring {
+  0% {
+    opacity: 0;
+    transform: scale(0.72) rotate(-8deg);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.12) rotate(2deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+.tactile-btn-sm {
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    transform 280ms cubic-bezier(0.34, 1.45, 0.64, 1),
+    background-color 180ms ease,
+    border-color 180ms ease,
+    color 180ms ease,
+    box-shadow 220ms ease,
+    filter 180ms ease,
+    opacity 180ms ease;
+}
+
+.tactile-btn-sm:active:not(:disabled) {
+  transform: scale(0.94);
+  transition-duration: 85ms;
+  transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+}
+
+.tactile-btn {
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    transform 300ms cubic-bezier(0.34, 1.4, 0.64, 1),
+    background-color 180ms ease,
+    border-color 180ms ease,
+    color 180ms ease,
+    box-shadow 220ms ease,
+    filter 180ms ease,
+    opacity 180ms ease;
+}
+
+.tactile-btn:active:not(:disabled) {
+  transform: scale(0.965);
+  transition-duration: 85ms;
+  transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+}
+
+/* 40ms staggered icon pop-in for state-change confirmations */
+.tactile-icon-pop {
+  animation: iconPopSpring 300ms cubic-bezier(0.34, 1.56, 0.64, 1) 40ms both;
+}
+
+/* 40ms delayed lift/scale for persistent icons on toggles and active tabs */
+.tactile-icon-shift {
+  transition:
+    transform 280ms cubic-bezier(0.34, 1.5, 0.64, 1) 40ms,
+    color 200ms ease 40ms;
+}
+
+.tactile-icon-shift[data-active='true'],
+button[aria-pressed='true'] .tactile-icon-shift,
+button[aria-expanded='true'] .tactile-icon-shift,
+button[aria-selected='true'] .tactile-icon-shift {
+  transform: scale(1.1);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -694,8 +1126,36 @@ html[lang="fa"] .font-editorial {
   .dict-shimmer-text,
   .deck-all-bump,
   .slingshot-tremble,
-  .slingshot-flying-letter {
+  .slingshot-flying-letter,
+  .skeleton-shimmer,
+  .skeleton-gold-pulse,
+  .tactile-icon-pop {
     animation: none !important;
+  }
+
+  .cardora-logo-rise-mask,
+  .cardora-logo-glow,
+  .cardora-logo-base-stroke,
+  .cardora-logo-star-outline,
+  .group:hover .cardora-logo-rise-mask,
+  .group:focus-visible .cardora-logo-rise-mask,
+  .cardora-logo[data-active='true'] .cardora-logo-rise-mask,
+  .group:hover .cardora-logo-glow,
+  .group:focus-visible .cardora-logo-glow,
+  .cardora-logo[data-active='true'] .cardora-logo-glow,
+  .tactile-btn,
+  .tactile-btn-sm,
+  .tactile-icon-shift {
+    transition: none !important;
+  }
+
+  .tactile-btn:active:not(:disabled),
+  .tactile-btn-sm:active:not(:disabled),
+  .tactile-icon-shift[data-active='true'],
+  button[aria-pressed='true'] .tactile-icon-shift,
+  button[aria-expanded='true'] .tactile-icon-shift,
+  button[aria-selected='true'] .tactile-icon-shift {
+    transform: none !important;
   }
 }
 

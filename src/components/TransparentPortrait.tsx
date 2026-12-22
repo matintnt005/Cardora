@@ -549,6 +549,8 @@ export function TransparentPortrait({
       <img
         src={openSrc || openRaw}
         alt={label}
+        loading="lazy"
+        decoding="async"
         referrerPolicy="no-referrer"
         className={`h-full w-auto object-contain transition-opacity duration-300 ${
           openSrc ? '' : 'mix-blend-lighten opacity-80'
@@ -561,6 +563,8 @@ export function TransparentPortrait({
           src={closedSrc}
           alt=""
           aria-hidden="true"
+          loading="lazy"
+          decoding="async"
           referrerPolicy="no-referrer"
           className={`pointer-events-none absolute inset-0 mx-auto h-full w-auto object-contain transition-opacity duration-300 ${
             showClosed ? 'opacity-100' : 'opacity-0'
@@ -574,6 +578,8 @@ export function TransparentPortrait({
           src={smirkSrc}
           alt=""
           aria-hidden="true"
+          loading="lazy"
+          decoding="async"
           referrerPolicy="no-referrer"
           className={`pointer-events-none absolute inset-0 mx-auto h-full w-auto object-contain transition-opacity duration-200 ${
             showSmirk ? 'opacity-100' : 'opacity-0'

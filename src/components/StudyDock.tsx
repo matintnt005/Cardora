@@ -1,4 +1,6 @@
 import {
+  Suspense,
+  lazy,
   memo,
   useCallback,
   useEffect,
@@ -41,7 +43,10 @@ import {
   type UserStudyStats,
 } from '../lib/speechAndUtils';
 import { getYellowStageStyle } from './OrbitalStage';
-import { ProgressChart } from './ProgressChart';
+
+const ProgressChart = lazy(() =>
+  import('./ProgressChart').then((m) => ({ default: m.ProgressChart }))
+);
 
 export type QueueMode = 'due' | 'hardest' | 'all';
 export type StudyMode = 'flashcard' | 'reverse' | 'quiz';
@@ -1044,18 +1049,18 @@ export const StudyDock = memo(function StudyDock({
       {(card.phonetic || card.partOfSpeech) && (
         <div
           dir="ltr"
-          className="flex flex-wrap items-center justify-center gap-2 text-xs text-white/75"
+          className="flex flex-wrap items-center justify-center gap-2 text-xs text-[#625B54] dark:text-white/75"
         >
           {card.phonetic && (
-            <span className="font-mono-nums text-[#fde047]">{card.phonetic}</span>
+            <span className="font-mono-nums text-[#B45309] dark:text-[#fde047]">{card.phonetic}</span>
           )}
           {card.phonetic && card.partOfSpeech && (
-            <span aria-hidden="true" className="text-white/30">
+            <span aria-hidden="true" className="text-[#1A1715]/30 dark:text-white/30">
               ·
             </span>
           )}
           {card.partOfSpeech && (
-            <span className="text-white/70">{card.partOfSpeech}</span>
+            <span className="text-[#625B54] dark:text-white/70">{card.partOfSpeech}</span>
           )}
         </div>
       )}
@@ -1063,14 +1068,14 @@ export const StudyDock = memo(function StudyDock({
       {card.example && (
         <p
           dir="auto"
-          className="mx-auto max-w-md text-xs leading-relaxed text-white/85 italic"
+          className="mx-auto max-w-md text-xs leading-relaxed text-[#625B54] italic dark:text-white/85"
         >
           “
           {highlightWordInExample(card.example, card.word).map((chunk, i) =>
             chunk.match ? (
               <span
                 key={i}
-                className="font-semibold not-italic text-[#fef08a] underline decoration-[#facc15]/60 underline-offset-2"
+                className="font-semibold not-italic text-[#92400E] underline decoration-[#D97706]/60 underline-offset-2 dark:text-[#fef08a] dark:decoration-[#facc15]/60"
               >
                 {chunk.text}
               </span>
@@ -1083,15 +1088,15 @@ export const StudyDock = memo(function StudyDock({
       )}
 
       {card.synonyms && card.synonyms.length > 0 && (
-        <p dir="ltr" className="text-[11px] text-[#fde047]/90">
-          <span className="text-white/55">{t.synonyms}: </span>
+        <p dir="ltr" className="text-[11px] text-[#92400E] dark:text-[#fde047]/90">
+          <span className="text-[#8A8177] dark:text-white/55">{t.synonyms}: </span>
           {card.synonyms.slice(0, 6).join(', ')}
         </p>
       )}
 
       {card.antonyms && card.antonyms.length > 0 && (
-        <p dir="ltr" className="text-[11px] text-sky-300/90">
-          <span className="text-white/55">{t.antonymsLabel}: </span>
+        <p dir="ltr" className="text-[11px] text-[#0369A1] dark:text-sky-300/90">
+          <span className="text-[#8A8177] dark:text-white/55">{t.antonymsLabel}: </span>
           {card.antonyms.slice(0, 4).join(', ')}
         </p>
       )}
@@ -1099,7 +1104,7 @@ export const StudyDock = memo(function StudyDock({
       {card.notes && (
         <p
           dir="auto"
-          className="mx-auto max-w-md rounded-lg border border-white/10 bg-white/[0.04] px-3 py-1.5 text-[11px] text-white/80"
+          className="mx-auto max-w-md rounded-lg border border-[#1A1715]/10 bg-[#1A1715]/[0.04] px-3 py-1.5 text-[11px] text-[#625B54] dark:border-white/10 dark:bg-white/[0.04] dark:text-white/80"
         >
           {card.notes}
         </p>
@@ -1110,44 +1115,44 @@ export const StudyDock = memo(function StudyDock({
   return (
     <section
       id="study-section"
-      className="relative scroll-mt-24 border-t border-white/[0.08] bg-black py-10 sm:py-14"
+      className="relative scroll-mt-24 border-t border-[#1A1715]/10 bg-[#F7F4EE] py-10 sm:py-14 dark:border-white/[0.08] dark:bg-black"
     >
       <div className="mx-auto max-w-4xl px-4 sm:px-8">
         {/* Smart Daily Pacing Stats Strip */}
-        <div className="mb-4 space-y-2.5 border-b border-white/[0.08] pb-4 text-xs">
+        <div className="mb-4 space-y-2.5 border-b border-[#1A1715]/10 pb-4 text-xs dark:border-white/[0.08]">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-white/80">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[#625B54] dark:text-white/80">
               <span className="inline-flex items-center gap-1.5">
-                <span className="text-white/55">{t.statDueToday}:</span>
-                <span className="font-mono-nums font-semibold text-[#fde047]">
+                <span className="text-[#8A8177] dark:text-white/55">{t.statDueToday}:</span>
+                <span className="font-mono-nums font-semibold text-[#B45309] dark:text-[#fde047]">
                   {dueAllCount}
                 </span>
               </span>
-              <span aria-hidden="true" className="text-white/25">
+              <span aria-hidden="true" className="text-[#1A1715]/20 dark:text-white/25">
                 ·
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="text-white/55">{t.statCompletedToday}:</span>
-                <span className="font-mono-nums font-semibold text-white">
+                <span className="text-[#8A8177] dark:text-white/55">{t.statCompletedToday}:</span>
+                <span className="font-mono-nums font-semibold text-[#1A1715] dark:text-white">
                   {studyStats.completedToday}
                 </span>
               </span>
-              <span aria-hidden="true" className="text-white/25">
+              <span aria-hidden="true" className="text-[#1A1715]/20 dark:text-white/25">
                 ·
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <Flame className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
-                <span className="text-white/55">{t.statStreak}:</span>
-                <span className="font-mono-nums font-semibold text-white">
+                <Flame className="h-3.5 w-3.5 text-[#D97706] dark:text-amber-400" aria-hidden="true" />
+                <span className="text-[#8A8177] dark:text-white/55">{t.statStreak}:</span>
+                <span className="font-mono-nums font-semibold text-[#1A1715] dark:text-white">
                   {t.streakDays(studyStats.streak)}
                 </span>
               </span>
-              <span aria-hidden="true" className="text-white/25">
+              <span aria-hidden="true" className="text-[#1A1715]/20 dark:text-white/25">
                 ·
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="text-white/55">{t.statHardest}:</span>
-                <span className="font-mono-nums font-semibold text-amber-300">
+                <span className="text-[#8A8177] dark:text-white/55">{t.statHardest}:</span>
+                <span className="font-mono-nums font-semibold text-[#C2410C] dark:text-amber-300">
                   {hardestAllCount}
                 </span>
               </span>
@@ -1156,19 +1161,19 @@ export const StudyDock = memo(function StudyDock({
             {/* New / Day Pacing Selector + Progress Chart Toggle */}
             <div className="flex flex-wrap items-center gap-2">
               <div className="flex items-center gap-1.5">
-                <span className="text-[11px] text-white/60 whitespace-nowrap">
+                <span className="text-[11px] text-[#625B54] whitespace-nowrap dark:text-white/60">
                   {t.newPerDayLabel}:
                 </span>
-                <div className="inline-flex rounded-lg border border-white/15 bg-white/[0.04] p-0.5">
+                <div className="inline-flex rounded-lg border border-[#1A1715]/12 bg-[#1A1715]/[0.04] p-0.5 dark:border-white/15 dark:bg-white/[0.04]">
                   {NEW_CARDS_PER_DAY_OPTIONS.map((opt) => (
                     <button
                       key={opt}
                       type="button"
                       onClick={() => onChangeNewCardsPerDay(opt)}
-                      className={`rounded-md px-2 py-1 text-[11px] font-mono-nums font-medium transition-colors cursor-pointer ${
+                      className={`tactile-btn-sm rounded-md px-2 py-1 text-[11px] font-mono-nums font-medium cursor-pointer ${
                         newCardsPerDay === opt
-                          ? 'bg-[#facc15] font-bold text-black'
-                          : 'text-white/75 hover:text-white'
+                          ? 'bg-[#D97706] font-bold text-[#FFFDF9] dark:bg-[#facc15] dark:text-black'
+                          : 'text-[#625B54] hover:text-[#1A1715] dark:text-white/75 dark:hover:text-white'
                       }`}
                     >
                       {opt}
@@ -1181,13 +1186,13 @@ export const StudyDock = memo(function StudyDock({
                 type="button"
                 aria-expanded={showProgress}
                 onClick={() => setShowProgress((v) => !v)}
-                className={`inline-flex min-h-[30px] items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                className={`tactile-btn-sm inline-flex min-h-[30px] items-center gap-1.5 rounded-xl border px-2.5 py-1 text-[11px] font-medium cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B45309] dark:focus-visible:ring-[#facc15] ${
                   showProgress
-                    ? 'border-[#fde047]/55 bg-[#fde047]/15 text-[#fef08a]'
-                    : 'border-white/15 bg-white/[0.04] text-white/80 hover:bg-white/[0.09] hover:text-white'
+                    ? 'border-[#B45309]/40 bg-[#FEF3C7] text-[#92400E] dark:border-[#fde047]/55 dark:bg-[#fde047]/15 dark:text-[#fef08a]'
+                    : 'border-[#1A1715]/14 bg-[#FFFDF9] text-[#1A1715] hover:bg-[#F1ECE1] dark:border-white/15 dark:bg-white/[0.03] dark:text-white/80 dark:hover:bg-white/[0.08] dark:hover:text-white'
                 }`}
               >
-                <BarChart3 className="h-3.5 w-3.5" aria-hidden="true" />
+                <BarChart3 className="tactile-icon-shift h-3.5 w-3.5" aria-hidden="true" />
                 <span>{t.progressToggleLabel}</span>
               </button>
             </div>
@@ -1200,20 +1205,20 @@ export const StudyDock = memo(function StudyDock({
                 <span
                   className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono-nums font-medium ${
                     extraNewToday > 0
-                      ? 'border-emerald-400/45 bg-emerald-500/12 text-emerald-200 shadow-[0_0_12px_rgba(52,211,153,0.22)]'
-                      : 'border-[#fde047]/30 bg-[#facc15]/10 text-[#fef08a]'
+                      ? 'border-emerald-600/30 bg-emerald-50 text-emerald-800 dark:border-emerald-400/45 dark:bg-emerald-500/12 dark:text-emerald-200 dark:shadow-[0_0_12px_rgba(52,211,153,0.22)]'
+                      : 'border-[#B45309]/25 bg-[#FEF3C7] text-[#92400E] dark:border-[#fde047]/30 dark:bg-[#facc15]/10 dark:text-[#fef08a]'
                   }`}
                 >
                   <span>{t.newTodayLabel(studyStats.newStudiedToday, newCardsPerDay)}</span>
                   {extraNewToday > 0 && (
-                    <span className="font-bold text-[#fef08a]">
+                    <span className="font-bold text-[#92400E] dark:text-[#fef08a]">
                       ({t.extraNewBadge(extraNewToday)}!)
                     </span>
                   )}
                 </span>
               )}
             </div>
-            <span className="font-mono-nums text-white/55">
+            <span className="font-mono-nums text-[#8A8177] dark:text-white/55">
               {t.backlogSummary(scheduledDueAllCount, backlogNewAllCount)}
             </span>
           </div>
@@ -1221,17 +1226,31 @@ export const StudyDock = memo(function StudyDock({
 
         {/* Collapsible Weekly / Monthly Pure-SVG Progress Chart */}
         {showProgress && (
-          <ProgressChart
-            lang={lang}
-            dailyHistory={studyStats.dailyHistory}
-            newCardsPerDay={newCardsPerDay}
-          />
+          <Suspense
+            fallback={
+              <div className="liquid-glass mb-5 h-[268px] rounded-2xl bg-[#FFFDF9] p-4 sm:p-5 dark:bg-[#080a11]/90">
+                <div className="skeleton-shimmer mb-4 h-5 w-36 rounded-lg" />
+                <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  {[0, 1, 2, 3].map((i) => (
+                    <div key={i} className="skeleton-shimmer h-14 rounded-xl" />
+                  ))}
+                </div>
+                <div className="skeleton-shimmer h-36 w-full rounded-xl" />
+              </div>
+            }
+          >
+            <ProgressChart
+              lang={lang}
+              dailyHistory={studyStats.dailyHistory}
+              newCardsPerDay={newCardsPerDay}
+            />
+          </Suspense>
         )}
 
         {/* Compact Smoked-Glass Queue Dock beside Audio Controls */}
         <div className="mb-5 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div className="relative w-full overflow-visible lg:w-auto lg:min-w-[445px] lg:max-w-[505px]">
-            <div className="relative overflow-visible rounded-2xl border border-white/[0.07] bg-white/[0.025] p-1 backdrop-blur-md shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+            <div className="relative overflow-visible rounded-2xl border border-[#1A1715]/10 bg-[#F1ECE1]/90 p-1 backdrop-blur-md shadow-[inset_0_1px_0_rgba(255,255,255,0.75)] dark:border-white/[0.07] dark:bg-white/[0.025] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
               <div className="grid w-full grid-cols-[1.5fr_1.2fr_1.05fr] items-stretch gap-1.5 overflow-visible sm:grid-cols-[2.05fr_1.3fr_1.02fr] sm:gap-2">
                 {/* Due Today */}
                 <div className="relative min-w-0 overflow-visible">
@@ -1242,18 +1261,18 @@ export const StudyDock = memo(function StudyDock({
                       setSessionNow(Date.now());
                       setQueueMode('due');
                     }}
-                    className={`relative inline-flex min-h-[40px] w-full items-center justify-center gap-0.5 rounded-xl border px-1 py-1.5 text-[10px] tracking-[-0.02em] whitespace-nowrap transition-all duration-200 cursor-pointer sm:gap-1 sm:px-2 sm:text-[11px] sm:tracking-normal ${
+                    className={`tactile-btn relative inline-flex min-h-[40px] w-full items-center justify-center gap-0.5 rounded-xl border px-1 py-1.5 text-[10px] tracking-[-0.02em] whitespace-nowrap cursor-pointer sm:gap-1 sm:px-2 sm:text-[11px] sm:tracking-normal ${
                       queueMode === 'due'
-                        ? 'border-[#fef08a]/70 bg-[#facc15] font-bold text-black shadow-[0_4px_16px_rgba(250,204,21,0.3)]'
-                        : 'border-white/[0.11] bg-white/[0.035] font-medium text-white/85 backdrop-blur-md shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] hover:border-white/20 hover:bg-white/[0.08] hover:text-white'
+                        ? 'border-[#D97706]/50 bg-gradient-to-r from-[#F59E0B] to-[#D97706] font-bold text-[#FFFDF9] shadow-[0_4px_14px_rgba(217,119,6,0.28)] dark:border-[#fef08a]/70 dark:from-[#facc15] dark:to-[#facc15] dark:text-black dark:shadow-[0_4px_16px_rgba(250,204,21,0.3)]'
+                        : 'border-[#1A1715]/10 bg-[#FFFDF9]/85 font-medium text-[#1A1715]/85 hover:border-[#1A1715]/20 hover:bg-[#FFFDF9] hover:text-[#1A1715] dark:border-white/[0.11] dark:bg-white/[0.035] dark:text-white/85 dark:backdrop-blur-md dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] dark:hover:border-white/20 dark:hover:bg-white/[0.08] dark:hover:text-white'
                     }`}
                   >
                     <span>{t.queueDueToday}</span>
-                    <span className="font-mono-nums opacity-75">({dueAllCount})</span>
+                    <span className="font-mono-nums opacity-80">({dueAllCount})</span>
                   </button>
                   <span
                     aria-hidden="true"
-                    className="pointer-events-none absolute top-2 bottom-2 -end-[3.5px] w-px rounded-full bg-gradient-to-b from-transparent via-white/15 to-transparent sm:-end-[4.5px]"
+                    className="pointer-events-none absolute top-2 bottom-2 -end-[3.5px] w-px rounded-full bg-gradient-to-b from-transparent via-[#1A1715]/15 to-transparent sm:-end-[4.5px] dark:via-white/15"
                   />
                 </div>
 
@@ -1262,10 +1281,10 @@ export const StudyDock = memo(function StudyDock({
                   <button
                     type="button"
                     onClick={() => setQueueMode('hardest')}
-                    className={`relative inline-flex min-h-[40px] w-full items-center justify-center gap-0.5 overflow-visible rounded-xl border px-1 py-1.5 text-[10px] tracking-[-0.02em] whitespace-nowrap transition-all duration-200 cursor-pointer sm:gap-1 sm:px-2 sm:text-[11px] sm:tracking-normal ${
+                    className={`tactile-btn relative inline-flex min-h-[40px] w-full items-center justify-center gap-0.5 overflow-visible rounded-xl border px-1 py-1.5 text-[10px] tracking-[-0.02em] whitespace-nowrap cursor-pointer sm:gap-1 sm:px-2 sm:text-[11px] sm:tracking-normal ${
                       queueMode === 'hardest'
-                        ? 'border-[#fef08a]/80 bg-gradient-to-r from-[#fef08a] via-[#facc15] via-60% to-[#f97316] font-bold text-black shadow-[0_0_20px_rgba(250,204,21,0.55),0_0_36px_rgba(249,115,22,0.38)]'
-                        : 'border-white/[0.11] bg-white/[0.035] font-medium text-white/85 backdrop-blur-md shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] hover:border-white/20 hover:bg-white/[0.08] hover:text-white'
+                        ? 'border-[#EA580C]/70 bg-gradient-to-r from-[#F59E0B] via-[#EA580C] to-[#C2410C] font-bold text-[#FFFDF9] shadow-[0_6px_18px_rgba(234,88,12,0.38)] dark:border-[#fef08a]/80 dark:from-[#fef08a] dark:via-[#facc15] dark:via-60% dark:to-[#f97316] dark:text-black dark:shadow-[0_0_20px_rgba(250,204,21,0.55),0_0_36px_rgba(249,115,22,0.38)]'
+                        : 'border-[#1A1715]/10 bg-[#FFFDF9]/85 font-medium text-[#1A1715]/85 hover:border-[#1A1715]/20 hover:bg-[#FFFDF9] hover:text-[#1A1715] dark:border-white/[0.11] dark:bg-white/[0.035] dark:text-white/85 dark:backdrop-blur-md dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] dark:hover:border-white/20 dark:hover:bg-white/[0.08] dark:hover:text-white'
                     }`}
                   >
                     {queueMode === 'hardest' && (
@@ -1296,13 +1315,13 @@ export const StudyDock = memo(function StudyDock({
                       </>
                     )}
                     <span className="relative z-10">{t.queueHardest}</span>
-                    <span className="relative z-10 font-mono-nums opacity-75">
+                    <span className="relative z-10 font-mono-nums opacity-80">
                       ({hardestAllCount})
                     </span>
                   </button>
                   <span
                     aria-hidden="true"
-                    className="pointer-events-none absolute top-2 bottom-2 -end-[3.5px] w-px rounded-full bg-gradient-to-b from-transparent via-white/15 to-transparent sm:-end-[4.5px]"
+                    className="pointer-events-none absolute top-2 bottom-2 -end-[3.5px] w-px rounded-full bg-gradient-to-b from-transparent via-[#1A1715]/15 to-transparent sm:-end-[4.5px] dark:via-white/15"
                   />
                 </div>
 
@@ -1311,14 +1330,14 @@ export const StudyDock = memo(function StudyDock({
                   <button
                     type="button"
                     onClick={() => setQueueMode('all')}
-                    className={`relative inline-flex min-h-[40px] w-full items-center justify-center gap-0.5 rounded-xl border px-1 py-1.5 text-[10px] tracking-[-0.02em] whitespace-nowrap transition-all duration-200 cursor-pointer sm:gap-1 sm:px-2 sm:text-[11px] sm:tracking-normal ${
+                    className={`tactile-btn relative inline-flex min-h-[40px] w-full items-center justify-center gap-0.5 rounded-xl border px-1 py-1.5 text-[10px] tracking-[-0.02em] whitespace-nowrap cursor-pointer sm:gap-1 sm:px-2 sm:text-[11px] sm:tracking-normal ${
                       queueMode === 'all'
-                        ? 'border-white/80 bg-white font-bold text-black shadow-[0_4px_14px_rgba(255,255,255,0.18)]'
-                        : 'border-white/[0.11] bg-white/[0.035] font-medium text-white/85 backdrop-blur-md shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] hover:border-white/20 hover:bg-white/[0.08] hover:text-white'
+                        ? 'border-[#1A1715] bg-[#1A1715] font-bold text-[#FFFDF9] shadow-[0_4px_14px_rgba(26,23,21,0.2)] dark:border-white/80 dark:bg-white dark:text-black dark:shadow-[0_4px_14px_rgba(255,255,255,0.18)]'
+                        : 'border-[#1A1715]/10 bg-[#FFFDF9]/85 font-medium text-[#1A1715]/85 hover:border-[#1A1715]/20 hover:bg-[#FFFDF9] hover:text-[#1A1715] dark:border-white/[0.11] dark:bg-white/[0.035] dark:text-white/85 dark:backdrop-blur-md dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] dark:hover:border-white/20 dark:hover:bg-white/[0.08] dark:hover:text-white'
                     }`}
                   >
                     <span>{t.queueBrowseAll}</span>
-                    <span className="font-mono-nums opacity-75">
+                    <span className="font-mono-nums opacity-80">
                       ({activeAllCards.length})
                     </span>
                   </button>
@@ -1329,16 +1348,16 @@ export const StudyDock = memo(function StudyDock({
 
           {/* Audio Accent, Speed & Auto-Speak Controls */}
           <div className="flex flex-wrap items-center gap-1.5 text-[11px] lg:justify-end">
-            <div className="inline-flex rounded-lg border border-white/15 bg-white/[0.03] p-0.5">
+            <div className="inline-flex rounded-lg border border-[#1A1715]/12 bg-[#F1ECE1]/70 p-0.5 dark:border-white/15 dark:bg-white/[0.03]">
               {(['US', 'UK'] as SpeechAccent[]).map((ac) => (
                 <button
                   key={ac}
                   type="button"
                   onClick={() => setAccent(ac)}
-                  className={`rounded-md px-2.5 py-1 font-semibold transition-colors cursor-pointer ${
+                  className={`tactile-btn-sm rounded-md px-2.5 py-1 font-semibold cursor-pointer ${
                     accent === ac
-                      ? 'bg-white text-black'
-                      : 'text-white/75 hover:text-white'
+                      ? 'bg-[#1A1715] text-[#FFFDF9] dark:bg-white dark:text-black'
+                      : 'text-[#625B54] hover:text-[#1A1715] dark:text-white/75 dark:hover:text-white'
                   }`}
                 >
                   {ac === 'US' ? t.accentUS : t.accentUK}
@@ -1346,16 +1365,16 @@ export const StudyDock = memo(function StudyDock({
               ))}
             </div>
 
-            <div className="inline-flex rounded-lg border border-white/15 bg-white/[0.03] p-0.5">
+            <div className="inline-flex rounded-lg border border-[#1A1715]/12 bg-[#F1ECE1]/70 p-0.5 dark:border-white/15 dark:bg-white/[0.03]">
               {([1, 0.75] as SpeechRate[]).map((sp) => (
                 <button
                   key={sp}
                   type="button"
                   onClick={() => setSpeechRate(sp)}
-                  className={`rounded-md px-2 py-1 font-mono-nums font-medium transition-colors cursor-pointer ${
+                  className={`tactile-btn-sm rounded-md px-2 py-1 font-mono-nums font-medium cursor-pointer ${
                     speechRate === sp
-                      ? 'bg-white text-black'
-                      : 'text-white/75 hover:text-white'
+                      ? 'bg-[#1A1715] text-[#FFFDF9] dark:bg-white dark:text-black'
+                      : 'text-[#625B54] hover:text-[#1A1715] dark:text-white/75 dark:hover:text-white'
                   }`}
                 >
                   {sp === 1 ? t.speedNormal : t.speedSlow}
@@ -1367,13 +1386,13 @@ export const StudyDock = memo(function StudyDock({
               type="button"
               aria-pressed={autoPronounce}
               onClick={() => setAutoPronounce((v) => !v)}
-              className={`inline-flex min-h-[30px] items-center gap-1.5 rounded-lg border px-2.5 py-1 font-medium transition-colors cursor-pointer ${
+              className={`tactile-btn-sm inline-flex min-h-[30px] items-center gap-1.5 rounded-lg border px-2.5 py-1 font-medium cursor-pointer ${
                 autoPronounce
-                  ? 'border-[#fde047]/60 bg-[#fde047]/15 text-[#fef08a]'
-                  : 'border-white/15 bg-white/[0.03] text-white/75 hover:text-white'
+                  ? 'border-[#B45309]/40 bg-[#FEF3C7] text-[#92400E] dark:border-[#fde047]/60 dark:bg-[#fde047]/15 dark:text-[#fef08a]'
+                  : 'border-[#1A1715]/14 bg-[#FFFDF9] text-[#625B54] hover:text-[#1A1715] dark:border-white/15 dark:bg-white/[0.03] dark:text-white/75 dark:hover:text-white'
               }`}
             >
-              <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <Volume2 className="tactile-icon-shift h-3.5 w-3.5" aria-hidden="true" />
               <span>{t.autoPronounce}</span>
             </button>
           </div>
@@ -1408,8 +1427,8 @@ export const StudyDock = memo(function StudyDock({
                 allBump ? 'deck-all-bump' : ''
               } ${
                 activeCategory === '__all__'
-                  ? 'bg-white font-semibold text-[#070812] shadow-[0_6px_20px_rgba(255,255,255,0.16)]'
-                  : 'border border-white/15 bg-[#0e111a] text-white/85 hover:bg-white/[0.09]'
+                  ? 'bg-[#1A1715] font-semibold text-[#FFFDF9] shadow-[0_6px_18px_rgba(26,23,21,0.16)] dark:bg-white dark:text-[#070812] dark:shadow-[0_6px_20px_rgba(255,255,255,0.16)]'
+                  : 'border border-[#1A1715]/14 bg-[#FFFDF9] text-[#1A1715] hover:bg-[#F1ECE1] dark:border-white/15 dark:bg-[#0e111a] dark:text-white/85 dark:hover:bg-white/[0.09]'
               }`}
             >
               <span>{t.all}</span>
@@ -1417,7 +1436,7 @@ export const StudyDock = memo(function StudyDock({
               {activeFilterLabel && deckPhase === 'closed' && (
                 <span
                   aria-hidden="true"
-                  className="h-2 w-2 rounded-full bg-[#facc15] shadow-[0_0_8px_#facc15]"
+                  className="h-2 w-2 rounded-full bg-[#F59E0B] shadow-[0_0_6px_#F59E0B] dark:bg-[#facc15] dark:shadow-[0_0_8px_#facc15]"
                 />
               )}
             </button>
@@ -1431,18 +1450,18 @@ export const StudyDock = memo(function StudyDock({
                   aria-expanded={false}
                   disabled={deckPhase === 'tucking'}
                   onClick={openDeck}
-                  className={`relative z-20 inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-white/85 hover:border-[#fde047]/45 hover:bg-white/[0.08] hover:text-white whitespace-nowrap cursor-pointer ${
+                  className={`relative z-20 inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-lg border border-[#1A1715]/14 bg-[#FFFDF9] px-3 py-1.5 text-xs font-medium text-[#1A1715] hover:border-[#B45309]/45 hover:bg-[#F1ECE1] whitespace-nowrap cursor-pointer dark:border-white/15 dark:bg-white/[0.04] dark:text-white/85 dark:hover:border-[#fde047]/45 dark:hover:bg-white/[0.08] dark:hover:text-white ${
                     deckPhase === 'tucking' ? 'pointer-events-none' : ''
                   } ${
                     activeFilterLabel && deckPhase === 'closed'
-                      ? 'border-[#fde047]/35 ring-1 ring-[#fde047]/20'
+                      ? 'border-[#B45309]/40 ring-1 ring-[#B45309]/15 dark:border-[#fde047]/35 dark:ring-[#fde047]/20'
                       : ''
                   }`}
                 >
-                  <Layers className="h-3.5 w-3.5 text-[#fde047]/85" aria-hidden="true" />
+                  <Layers className="h-3.5 w-3.5 text-[#B45309] dark:text-[#fde047]/85" aria-hidden="true" />
                   <span>{t.categoriesToggleLabel}</span>
                   {totalCategoryBadgeCount > 0 && (
-                    <span className="rounded-md bg-white/10 px-1.5 py-0.5 font-mono-nums text-[10px] text-white/90">
+                    <span className="rounded-md bg-[#1A1715]/[0.07] px-1.5 py-0.5 font-mono-nums text-[10px] text-[#1A1715] dark:bg-white/10 dark:text-white/90">
                       {t.categoriesCountBadge(totalCategoryBadgeCount)}
                     </span>
                   )}
@@ -1455,7 +1474,7 @@ export const StudyDock = memo(function StudyDock({
 
                 {activeFilterLabel && (
                   <span
-                    className={`rounded-full border border-[#fde047]/35 bg-[#facc15]/10 px-2.5 py-1 text-[11px] font-medium text-[#fef08a] transition-opacity duration-150 ${
+                    className={`rounded-full border border-[#B45309]/30 bg-[#FEF3C7] px-2.5 py-1 text-[11px] font-medium text-[#92400E] transition-opacity duration-150 dark:border-[#fde047]/35 dark:bg-[#facc15]/10 dark:text-[#fef08a] ${
                       deckPhase === 'tucking' ? 'opacity-0' : 'opacity-100'
                     }`}
                   >
@@ -1489,17 +1508,13 @@ export const StudyDock = memo(function StudyDock({
                         onClick={() => onSelectCategory(cat)}
                         style={
                           !isSelected
-                            ? {
-                                borderColor: `hsla(${hue}, 65%, 65%, 0.35)`,
-                                backgroundColor: `hsla(${hue}, 55%, 52%, 0.12)`,
-                                color: `hsl(${hue}, 78%, 84%)`,
-                              }
+                            ? ({ '--cat-h': String(hue) } as CSSProperties)
                             : undefined
                         }
                         className={`inline-flex min-h-[36px] items-center gap-2 rounded-lg border px-3.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
                           isSelected
-                            ? 'border-transparent bg-gradient-to-r from-[#fde047] to-[#f59e0b] font-semibold text-black'
-                            : 'hover:brightness-115'
+                            ? 'border-transparent bg-gradient-to-r from-[#F59E0B] to-[#D97706] font-semibold text-[#FFFDF9] dark:from-[#fde047] dark:to-[#f59e0b] dark:text-black'
+                            : 'cat-chip-hue hover:brightness-95 dark:hover:brightness-115'
                         }`}
                       >
                         <span>{formatCategoryName(cat, lang)}</span>
@@ -1514,7 +1529,7 @@ export const StudyDock = memo(function StudyDock({
                             void onRemoveCategory(cat);
                           }}
                           aria-label={t.removeCatAria}
-                          className="absolute -top-2 end-[-6px] flex h-5 w-5 items-center justify-center rounded-full border border-[#f87171] bg-[#1c1018] text-[#fca5a5] hover:bg-[#f87171] hover:text-black transition-colors cursor-pointer"
+                          className="absolute -top-2 end-[-6px] flex h-5 w-5 items-center justify-center rounded-full border border-[#dc2626] bg-[#fef2f2] text-[#b91c1c] hover:bg-[#dc2626] hover:text-white transition-colors cursor-pointer dark:border-[#f87171] dark:bg-[#1c1018] dark:text-[#fca5a5] dark:hover:bg-[#f87171] dark:hover:text-black"
                         >
                           <X className="h-3 w-3" aria-hidden="true" />
                         </button>
@@ -1534,8 +1549,8 @@ export const StudyDock = memo(function StudyDock({
                       deckPhase === 'open' ? '' : 'pointer-events-none'
                     } ${
                       activeCategory === '__nocat__'
-                        ? 'bg-white font-semibold text-[#070812]'
-                        : 'border border-white/15 bg-white/[0.04] text-white/80 hover:bg-white/[0.09]'
+                        ? 'bg-[#1A1715] font-semibold text-[#FFFDF9] dark:bg-white dark:text-[#070812]'
+                        : 'border border-[#1A1715]/14 bg-[#FFFDF9] text-[#1A1715] hover:bg-[#F1ECE1] dark:border-white/15 dark:bg-white/[0.04] dark:text-white/80 dark:hover:bg-white/[0.09]'
                     }`}
                   >
                     <span>{t.noCategory}</span>
@@ -1566,14 +1581,14 @@ export const StudyDock = memo(function StudyDock({
                           }
                         }}
                         placeholder={t.newCategoryPlaceholder}
-                        className="w-36 rounded-lg border border-[#facc15] bg-black/50 px-3 py-1.5 text-xs text-white placeholder:text-white/50 focus:outline-none"
+                        className="w-36 rounded-lg border border-[#D97706] bg-[#FFFDF9] px-3 py-1.5 text-xs text-[#1A1715] placeholder:text-[#8A8177] focus:outline-none dark:border-[#facc15] dark:bg-black/50 dark:text-white dark:placeholder:text-white/50"
                       />
                       <button
                         type="button"
                         tabIndex={deckPhase === 'open' ? 0 : -1}
                         onClick={() => void commitNewCategory()}
                         aria-label={t.save}
-                        className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#facc15] text-black hover:brightness-105 cursor-pointer"
+                        className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#D97706] text-[#FFFDF9] hover:brightness-105 cursor-pointer dark:bg-[#facc15] dark:text-black"
                       >
                         <Check className="h-3.5 w-3.5" aria-hidden="true" />
                       </button>
@@ -1584,7 +1599,7 @@ export const StudyDock = memo(function StudyDock({
                       tabIndex={deckPhase === 'open' ? 0 : -1}
                       onClick={() => setAddingCat(true)}
                       aria-label={t.newCategoryPlaceholder}
-                      className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-dashed border-white/25 bg-white/[0.02] px-3 py-1.5 text-xs text-white/75 hover:border-white/45 hover:text-white transition-colors cursor-pointer"
+                      className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-dashed border-[#1A1715]/25 bg-transparent px-3 py-1.5 text-xs text-[#625B54] hover:border-[#B45309]/50 hover:text-[#1A1715] transition-colors cursor-pointer dark:border-white/25 dark:bg-white/[0.02] dark:text-white/75 dark:hover:border-white/45 dark:hover:text-white"
                     >
                       <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>
@@ -1603,8 +1618,8 @@ export const StudyDock = memo(function StudyDock({
                     deckPhase === 'open' ? '' : 'pointer-events-none'
                   } ${
                     manageMode
-                      ? 'border-[#f87171]/50 bg-[#f87171]/15 text-[#fca5a5]'
-                      : 'border-white/15 bg-white/[0.03] text-white/65 hover:text-white'
+                      ? 'border-[#dc2626]/40 bg-[#fef2f2] text-[#b91c1c] dark:border-[#f87171]/50 dark:bg-[#f87171]/15 dark:text-[#fca5a5]'
+                      : 'border-[#1A1715]/14 bg-[#FFFDF9] text-[#625B54] hover:text-[#1A1715] dark:border-white/15 dark:bg-white/[0.03] dark:text-white/65 dark:hover:text-white'
                   }`}
                 >
                   <Settings2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1619,7 +1634,7 @@ export const StudyDock = memo(function StudyDock({
                   onClick={closeDeck}
                   aria-label={t.collapseCategoriesAria}
                   title={t.collapseCategoriesAria}
-                  className={`inline-flex min-h-[36px] items-center justify-center gap-1 rounded-lg border border-[#fde047]/35 bg-[#facc15]/10 px-2.5 py-1.5 text-xs font-medium text-[#fef08a] hover:border-[#fde047]/60 hover:bg-[#facc15]/20 transition-colors cursor-pointer ${
+                  className={`inline-flex min-h-[36px] items-center justify-center gap-1 rounded-lg border border-[#B45309]/35 bg-[#FEF3C7] px-2.5 py-1.5 text-xs font-medium text-[#92400E] hover:bg-[#FDE68A]/70 transition-colors cursor-pointer dark:border-[#fde047]/35 dark:bg-[#facc15]/10 dark:text-[#fef08a] dark:hover:border-[#fde047]/60 dark:hover:bg-[#facc15]/20 ${
                     deckPhase === 'open' ? '' : 'pointer-events-none'
                   }`}
                 >
@@ -1638,24 +1653,24 @@ export const StudyDock = memo(function StudyDock({
         <div className="mx-auto mb-5 flex max-w-xl flex-col gap-2">
           <div className="grid w-full grid-cols-2 items-stretch gap-3 sm:gap-4">
             {/* First 50% half: joined pair, zero gap */}
-            <div className="grid grid-cols-2 gap-0 overflow-hidden rounded-xl border border-white/15 bg-white/[0.03] p-0.5 sm:p-1">
+            <div className="grid grid-cols-2 gap-0 overflow-hidden rounded-xl border border-[#1A1715]/12 bg-[#F1ECE1]/80 p-0.5 sm:p-1 dark:border-white/15 dark:bg-white/[0.03]">
               <button
                 type="button"
                 onClick={() => {
                   setStudyMode('flashcard');
                   resetCardInteractiveState();
                 }}
-                className={`flex min-h-[42px] flex-col items-center justify-center rounded-lg px-1 py-1 leading-tight transition-colors cursor-pointer ${
+                className={`tactile-btn flex min-h-[42px] flex-col items-center justify-center rounded-lg px-1 py-1 leading-tight cursor-pointer ${
                   studyMode === 'flashcard'
-                    ? 'bg-white font-semibold text-black'
-                    : 'text-white/80 hover:bg-white/[0.06] hover:text-white'
+                    ? 'bg-[#1A1715] font-semibold text-[#FFFDF9] dark:bg-white dark:text-black'
+                    : 'text-[#625B54] hover:bg-[#1A1715]/[0.05] hover:text-[#1A1715] dark:text-white/80 dark:hover:bg-white/[0.06] dark:hover:text-white'
                 }`}
               >
                 <span className="text-[11px] sm:text-xs">{t.modeFlashcardShort}</span>
                 <span
                   dir="ltr"
                   className={`text-[9px] sm:text-[10px] ${
-                    studyMode === 'flashcard' ? 'text-black/65' : 'text-white/45'
+                    studyMode === 'flashcard' ? 'text-[#FFFDF9]/70 dark:text-black/65' : 'text-[#8A8177] dark:text-white/45'
                   }`}
                 >
                   {t.modeFlashcardDir}
@@ -1667,17 +1682,17 @@ export const StudyDock = memo(function StudyDock({
                   setStudyMode('reverse');
                   resetCardInteractiveState();
                 }}
-                className={`flex min-h-[42px] flex-col items-center justify-center rounded-lg px-1 py-1 leading-tight transition-colors cursor-pointer ${
+                className={`tactile-btn flex min-h-[42px] flex-col items-center justify-center rounded-lg px-1 py-1 leading-tight cursor-pointer ${
                   studyMode === 'reverse'
-                    ? 'bg-white font-semibold text-black'
-                    : 'text-white/80 hover:bg-white/[0.06] hover:text-white'
+                    ? 'bg-[#1A1715] font-semibold text-[#FFFDF9] dark:bg-white dark:text-black'
+                    : 'text-[#625B54] hover:bg-[#1A1715]/[0.05] hover:text-[#1A1715] dark:text-white/80 dark:hover:bg-white/[0.06] dark:hover:text-white'
                 }`}
               >
                 <span className="text-[11px] sm:text-xs">{t.modeReverseShort}</span>
                 <span
                   dir="ltr"
                   className={`text-[9px] sm:text-[10px] ${
-                    studyMode === 'reverse' ? 'text-black/65' : 'text-white/45'
+                    studyMode === 'reverse' ? 'text-[#FFFDF9]/70 dark:text-black/65' : 'text-[#8A8177] dark:text-white/45'
                   }`}
                 >
                   {t.modeReverseDir}
@@ -1692,13 +1707,17 @@ export const StudyDock = memo(function StudyDock({
                 setStudyMode('quiz');
                 resetCardInteractiveState();
               }}
-              className={`flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border px-3 py-2.5 text-xs sm:text-sm transition-all cursor-pointer whitespace-nowrap ${
+              className={`tactile-btn flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border px-3 py-2.5 text-xs sm:text-sm cursor-pointer whitespace-nowrap ${
                 studyMode === 'quiz'
-                  ? 'border-[#fef08a]/70 bg-gradient-to-r from-[#fef08a]/90 via-[#fde047]/88 to-[#f59e0b]/82 font-bold text-black shadow-[0_0_18px_rgba(250,204,21,0.28)]'
-                  : 'border-[#fde047]/35 bg-[#facc15]/[0.12] font-semibold text-[#fef08a] hover:border-[#fde047]/55 hover:bg-[#facc15]/[0.20]'
+                  ? 'border-[#D97706]/60 bg-gradient-to-r from-[#F59E0B] via-[#D97706] to-[#B45309] font-bold text-[#FFFDF9] shadow-[0_6px_18px_rgba(180,83,9,0.24)] dark:border-[#fef08a]/70 dark:from-[#fef08a]/90 dark:via-[#fde047]/88 dark:to-[#f59e0b]/82 dark:text-black dark:shadow-[0_0_18px_rgba(250,204,21,0.28)]'
+                  : 'border-[#B45309]/30 bg-[#FEF3C7] font-semibold text-[#92400E] hover:bg-[#FDE68A]/70 dark:border-[#fde047]/35 dark:bg-[#facc15]/[0.12] dark:text-[#fef08a] dark:hover:border-[#fde047]/55 dark:hover:bg-[#facc15]/[0.20]'
               }`}
             >
-              <Keyboard className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <Keyboard
+                data-active={studyMode === 'quiz' ? 'true' : 'false'}
+                className="tactile-icon-shift h-3.5 w-3.5 shrink-0"
+                aria-hidden="true"
+              />
               <span>{t.modeQuiz}</span>
             </button>
           </div>
@@ -1711,10 +1730,10 @@ export const StudyDock = memo(function StudyDock({
                   setQuizSubMode('typing');
                   resetCardInteractiveState();
                 }}
-                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                className={`tactile-btn-sm inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium cursor-pointer ${
                   quizSubMode === 'typing'
-                    ? 'border-[#fde047] bg-[#fde047]/15 text-[#fef08a]'
-                    : 'border-white/15 bg-white/[0.03] text-white/75 hover:text-white'
+                    ? 'border-[#B45309]/50 bg-[#FEF3C7] text-[#92400E] dark:border-[#fde047] dark:bg-[#fde047]/15 dark:text-[#fef08a]'
+                    : 'border-[#1A1715]/14 bg-[#FFFDF9] text-[#625B54] hover:text-[#1A1715] dark:border-white/15 dark:bg-white/[0.03] dark:text-white/75 dark:hover:text-white'
                 }`}
               >
                 <Keyboard className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1726,10 +1745,10 @@ export const StudyDock = memo(function StudyDock({
                   setQuizSubMode('choices');
                   resetCardInteractiveState();
                 }}
-                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                className={`tactile-btn-sm inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium cursor-pointer ${
                   quizSubMode === 'choices'
-                    ? 'border-[#fde047] bg-[#fde047]/15 text-[#fef08a]'
-                    : 'border-white/15 bg-white/[0.03] text-white/75 hover:text-white'
+                    ? 'border-[#B45309]/50 bg-[#FEF3C7] text-[#92400E] dark:border-[#fde047] dark:bg-[#fde047]/15 dark:text-[#fef08a]'
+                    : 'border-[#1A1715]/14 bg-[#FFFDF9] text-[#625B54] hover:text-[#1A1715] dark:border-white/15 dark:bg-white/[0.03] dark:text-white/75 dark:hover:text-white'
                 }`}
               >
                 <ListChecks className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1742,15 +1761,15 @@ export const StudyDock = memo(function StudyDock({
         {/* Main Active Study Surface */}
         <div className="mx-auto max-w-xl">
           {isSessionGoalReached ? (
-            <div className="liquid-glass rounded-3xl border border-[#fde047]/35 bg-white/[0.03] p-8 text-center">
+            <div className="liquid-glass rounded-3xl border border-[#B45309]/30 bg-[#FFFDF9] p-8 text-center dark:border-[#fde047]/35 dark:bg-white/[0.03]">
               <Sparkles
-                className="mx-auto mb-3 h-7 w-7 text-[#fde047]"
+                className="mx-auto mb-3 h-7 w-7 text-[#D97706] dark:text-[#fde047]"
                 aria-hidden="true"
               />
-              <h3 className="text-lg font-semibold text-white">
+              <h3 className="text-lg font-semibold text-[#1A1715] dark:text-white">
                 {t.dueCompleteTitle}
               </h3>
-              <p className="mt-1.5 text-xs leading-relaxed text-white/75">
+              <p className="mt-1.5 text-xs leading-relaxed text-[#625B54] dark:text-white/75">
                 {t.dueCompleteSub}
               </p>
               <div className="mt-5 flex flex-wrap justify-center gap-3">
@@ -1762,7 +1781,7 @@ export const StudyDock = memo(function StudyDock({
                       onLearnMoreNew(10);
                       setSessionNow(Date.now());
                     }}
-                    className="min-h-[44px] rounded-full bg-gradient-to-r from-[#fef08a] via-[#facc15] to-[#f59e0b] px-6 py-2.5 text-xs font-bold text-black hover:brightness-105 cursor-pointer"
+                    className="tactile-btn min-h-[44px] rounded-full bg-gradient-to-r from-[#F59E0B] via-[#D97706] to-[#B45309] px-6 py-2.5 text-xs font-bold text-[#FFFDF9] hover:brightness-105 cursor-pointer dark:from-[#fef08a] dark:via-[#facc15] dark:to-[#f59e0b] dark:text-black"
                   >
                     {t.learnMoreNewBtn(Math.min(10, backlogNewAllCount))}
                   </button>
@@ -1770,15 +1789,15 @@ export const StudyDock = memo(function StudyDock({
                 <button
                   type="button"
                   onClick={() => setQueueMode('all')}
-                  className="min-h-[44px] rounded-full border border-white/20 bg-white/[0.05] px-5 py-2.5 text-xs font-medium text-white hover:bg-white/[0.1] cursor-pointer"
+                  className="tactile-btn min-h-[44px] rounded-full border border-[#1A1715]/15 bg-[#F1ECE1] px-5 py-2.5 text-xs font-medium text-[#1A1715] hover:bg-[#E7E0D1] cursor-pointer dark:border-white/20 dark:bg-white/[0.05] dark:text-white dark:hover:bg-white/[0.1]"
                 >
                   {t.queueBrowseAll}
                 </button>
               </div>
             </div>
           ) : !currentCard ? (
-            <div className="liquid-glass rounded-3xl border border-white/12 bg-white/[0.02] p-8 text-center">
-              <p className="text-sm font-medium text-white/85">
+            <div className="liquid-glass rounded-3xl border border-[#1A1715]/12 bg-[#FFFDF9] p-8 text-center dark:border-white/12 dark:bg-white/[0.02]">
+              <p className="text-sm font-medium text-[#1A1715] dark:text-white/85">
                 {queueMode === 'due' && activeAllCards.length > 0
                   ? t.allCaughtUp
                   : cards.length > 0
@@ -1789,7 +1808,7 @@ export const StudyDock = memo(function StudyDock({
                 <button
                   type="button"
                   onClick={() => setQueueMode('all')}
-                  className="mt-4 min-h-[42px] rounded-full border border-[#fde047]/45 bg-[#fde047]/15 px-5 py-2 text-xs font-semibold text-[#fef08a] hover:bg-[#fde047]/25 cursor-pointer"
+                  className="mt-4 min-h-[42px] rounded-full border border-[#B45309]/40 bg-[#FEF3C7] px-5 py-2 text-xs font-semibold text-[#92400E] hover:bg-[#FDE68A]/70 cursor-pointer dark:border-[#fde047]/45 dark:bg-[#fde047]/15 dark:text-[#fef08a] dark:hover:bg-[#fde047]/25"
                 >
                   {t.queueBrowseAll}
                 </button>
@@ -1797,11 +1816,8 @@ export const StudyDock = memo(function StudyDock({
             </div>
           ) : studyMode === 'quiz' ? (
             /* MODE 3: Active Typing OR 4-Choice Quick Quiz */
-            <div
-              style={{ borderColor: stageStyle.ring }}
-              className="orbit-card-surface-active relative rounded-2xl p-5 sm:p-6"
-            >
-              <div className="mb-4 flex items-center justify-between gap-2 text-xs text-white/70">
+            <div className="orbit-card-surface-active relative rounded-2xl p-5 sm:p-6">
+              <div className="mb-4 flex items-center justify-between gap-2 text-xs text-[#625B54] dark:text-white/70">
                 <span className="inline-flex items-center gap-2">
                   <span
                     aria-hidden="true"
@@ -1820,7 +1836,7 @@ export const StudyDock = memo(function StudyDock({
                       : ''}
                   </span>
                 </span>
-                <span className="font-mono-nums text-[#fde047]">
+                <span className="font-mono-nums font-semibold text-[#B45309] dark:text-[#fde047]">
                   {reviewCount}/{MASTERY_THRESHOLD}
                 </span>
               </div>
@@ -1828,10 +1844,10 @@ export const StudyDock = memo(function StudyDock({
               {quizSubMode === 'typing' ? (
                 <div className="space-y-4">
                   <div className="text-center">
-                    <span className="text-[11px] text-white/55">{t.meaningLabel}</span>
+                    <span className="text-[11px] text-[#8A8177] dark:text-white/55">{t.meaningLabel}</span>
                     <p
                       dir="auto"
-                      className="mt-1.5 text-xl font-semibold leading-relaxed text-[#fefce8] sm:text-2xl"
+                      className="mt-1.5 text-xl font-semibold leading-relaxed text-[#1A1715] sm:text-2xl dark:text-[#fefce8]"
                     >
                       {currentCard.meaning}
                     </p>
@@ -1854,13 +1870,13 @@ export const StudyDock = memo(function StudyDock({
                         }
                       }}
                       placeholder={t.typeWordPlaceholder}
-                      className="min-h-[46px] flex-1 rounded-xl border border-white/20 bg-black/55 px-4 py-2.5 text-base text-white placeholder:text-white/45 focus:border-[#facc15] focus:outline-none"
+                      className="min-h-[46px] flex-1 rounded-xl border border-[#1A1715]/16 bg-[#F1ECE1]/60 px-4 py-2.5 text-base text-[#1A1715] placeholder:text-[#8A8177] focus:border-[#B45309] focus:outline-none dark:border-white/20 dark:bg-black/55 dark:text-white dark:placeholder:text-white/45 dark:focus:border-[#facc15]"
                     />
                     <div className="flex gap-2">
                       <button
                         type="button"
                         onClick={handleTypingHint}
-                        className="inline-flex min-h-[46px] items-center justify-center gap-1.5 rounded-xl border border-white/20 bg-white/[0.06] px-3.5 text-xs font-medium text-white hover:bg-white/[0.12] cursor-pointer"
+                        className="inline-flex min-h-[46px] items-center justify-center gap-1.5 rounded-xl border border-[#1A1715]/16 bg-[#F1ECE1] px-3.5 text-xs font-medium text-[#1A1715] hover:bg-[#E7E0D1] cursor-pointer dark:border-white/20 dark:bg-white/[0.06] dark:text-white dark:hover:bg-white/[0.12]"
                       >
                         <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>{t.hintBtn}</span>
@@ -1869,7 +1885,7 @@ export const StudyDock = memo(function StudyDock({
                         type="button"
                         onClick={handleCheckTyping}
                         disabled={!typedAnswer.trim()}
-                        className="min-h-[46px] rounded-xl bg-white px-4 text-xs font-bold text-black hover:bg-white/90 disabled:opacity-45 cursor-pointer"
+                        className="min-h-[46px] rounded-xl bg-[#1A1715] px-4 text-xs font-bold text-[#FFFDF9] hover:bg-[#2F2924] disabled:opacity-45 cursor-pointer dark:bg-white dark:text-black dark:hover:bg-white/90"
                       >
                         {t.checkBtn}
                       </button>
@@ -1880,8 +1896,8 @@ export const StudyDock = memo(function StudyDock({
                     <div
                       className={`rounded-xl border p-3.5 text-center ${
                         typingStatus === 'correct'
-                          ? 'border-emerald-400/45 bg-emerald-500/12 text-emerald-200'
-                          : 'border-rose-400/45 bg-rose-500/12 text-rose-200'
+                          ? 'border-emerald-600/35 bg-emerald-50 text-emerald-900 dark:border-emerald-400/45 dark:bg-emerald-500/12 dark:text-emerald-200'
+                          : 'border-rose-600/35 bg-rose-50 text-rose-900 dark:border-rose-400/45 dark:bg-rose-500/12 dark:text-rose-200'
                       }`}
                     >
                       <div className="flex items-center justify-center gap-2 text-sm font-semibold">
@@ -1894,7 +1910,7 @@ export const StudyDock = memo(function StudyDock({
                           type="button"
                           onClick={() => speakCurrent(currentCard)}
                           aria-label={t.pronounceAria}
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-white/20 bg-black/35 text-white hover:bg-black/60 cursor-pointer"
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-[#1A1715]/15 bg-[#FFFDF9] text-[#1A1715] hover:bg-[#F1ECE1] cursor-pointer dark:border-white/20 dark:bg-black/35 dark:text-white dark:hover:bg-black/60"
                         >
                           <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
                         </button>
@@ -1909,7 +1925,7 @@ export const StudyDock = memo(function StudyDock({
                     <div className="flex items-center justify-center gap-2">
                       <span
                         dir="ltr"
-                        className="text-2xl font-semibold tracking-tight text-white sm:text-3xl"
+                        className="text-2xl font-semibold tracking-tight text-[#1A1715] sm:text-3xl dark:text-white"
                       >
                         {currentCard.word}
                       </span>
@@ -1917,17 +1933,17 @@ export const StudyDock = memo(function StudyDock({
                         type="button"
                         onClick={() => speakCurrent(currentCard)}
                         aria-label={t.pronounceAria}
-                        className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-white/[0.08] text-white hover:bg-white/[0.16] cursor-pointer"
+                        className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[#1A1715]/14 bg-[#1A1715]/[0.05] text-[#1A1715] hover:bg-[#1A1715]/[0.1] cursor-pointer dark:border-white/15 dark:bg-white/[0.08] dark:text-white dark:hover:bg-white/[0.16]"
                       >
                         <Volume2 className="h-4 w-4" aria-hidden="true" />
                       </button>
                     </div>
                     {currentCard.phonetic && (
-                      <p dir="ltr" className="mt-1 font-mono-nums text-xs text-[#fde047]">
+                      <p dir="ltr" className="mt-1 font-mono-nums text-xs text-[#B45309] dark:text-[#fde047]">
                         {currentCard.phonetic}
                       </p>
                     )}
-                    <p className="mt-2 text-xs text-white/65">{t.chooseMeaningPrompt}</p>
+                    <p className="mt-2 text-xs text-[#625B54] dark:text-white/65">{t.chooseMeaningPrompt}</p>
                   </div>
 
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -1945,11 +1961,11 @@ export const StudyDock = memo(function StudyDock({
                           className={`min-h-[48px] rounded-xl border px-3.5 py-2.5 text-sm font-medium transition-all cursor-pointer ${
                             answered
                               ? isCorrect
-                                ? 'border-emerald-400 bg-emerald-500/20 text-emerald-100 font-semibold'
+                                ? 'border-emerald-600/50 bg-emerald-50 text-emerald-900 font-semibold dark:border-emerald-400 dark:bg-emerald-500/20 dark:text-emerald-100'
                                 : isChosen
-                                ? 'border-rose-400 bg-rose-500/20 text-rose-100'
-                                : 'border-white/10 bg-white/[0.02] text-white/45'
-                              : 'border-white/15 bg-white/[0.05] text-white hover:border-[#fde047]/60 hover:bg-white/[0.1]'
+                                ? 'border-rose-600/50 bg-rose-50 text-rose-900 dark:border-rose-400 dark:bg-rose-500/20 dark:text-rose-100'
+                                : 'border-[#1A1715]/8 bg-[#F1ECE1]/50 text-[#8A8177] dark:border-white/10 dark:bg-white/[0.02] dark:text-white/45'
+                              : 'border-[#1A1715]/14 bg-[#F1ECE1]/60 text-[#1A1715] hover:border-[#B45309]/55 hover:bg-[#FEF3C7]/60 dark:border-white/15 dark:bg-white/[0.05] dark:text-white dark:hover:border-[#fde047]/60 dark:hover:bg-white/[0.1]'
                           }`}
                         >
                           {option}
@@ -1997,16 +2013,16 @@ export const StudyDock = memo(function StudyDock({
                   dragX === 0 ? 'transition-transform duration-500' : ''
                 } ${flipped && dragX === 0 ? 'rotate-y-180' : ''} ${
                   graduating ? 'animate-graduate' : ''
-                } cursor-pointer rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#facc15]`}
+                } cursor-pointer rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B45309] dark:focus-visible:ring-[#facc15]`}
               >
                 {/* Swipe gesture directional hint overlay */}
                 {dragX > 28 && (
-                  <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center rounded-2xl border-2 border-emerald-400/75 bg-emerald-500/20 text-base font-bold text-emerald-100 backdrop-blur-[1px]">
+                  <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center rounded-2xl border-2 border-emerald-500/75 bg-emerald-500/18 text-base font-bold text-emerald-900 backdrop-blur-[1px] dark:border-emerald-400/75 dark:bg-emerald-500/20 dark:text-emerald-100">
                     {t.swipeGotItHint}
                   </div>
                 )}
                 {dragX < -28 && (
-                  <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center rounded-2xl border-2 border-amber-400/75 bg-amber-500/20 text-base font-bold text-amber-100 backdrop-blur-[1px]">
+                  <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center rounded-2xl border-2 border-amber-500/75 bg-amber-500/18 text-base font-bold text-amber-900 backdrop-blur-[1px] dark:border-amber-400/75 dark:bg-amber-500/20 dark:text-amber-100">
                     {t.swipeAgainHint}
                   </div>
                 )}
@@ -2014,17 +2030,14 @@ export const StudyDock = memo(function StudyDock({
                 {/* Front Face */}
                 <div
                   aria-hidden={flipped}
-                  style={{
-                    transform: 'translateZ(2px)',
-                    borderColor: stageStyle.ring,
-                  }}
+                  style={{ transform: 'translateZ(2px)' }}
                   className={`backface-hidden orbit-card-surface-active absolute inset-0 flex flex-col items-center justify-center rounded-2xl p-6 text-center transition-[opacity,visibility] duration-75 ${
                     flipped
                       ? 'pointer-events-none invisible opacity-0 delay-[180ms]'
                       : 'pointer-events-auto visible opacity-100 delay-[180ms]'
                   }`}
                 >
-                  <div className="absolute inset-x-5 top-4 flex items-center justify-between text-[11px] text-white/65">
+                  <div className="absolute inset-x-5 top-4 flex items-center justify-between text-[11px] text-[#625B54] dark:text-white/65">
                     <span className="inline-flex items-center gap-2">
                       <span
                         aria-hidden="true"
@@ -2054,7 +2067,7 @@ export const StudyDock = memo(function StudyDock({
                           speakCurrent(currentCard);
                         }}
                         aria-label={t.pronounceAria}
-                        className="inline-flex h-10 min-w-[40px] items-center justify-center rounded-full border border-white/20 bg-white/[0.08] px-2.5 text-white hover:bg-white/[0.16] active:scale-95 transition-all cursor-pointer"
+                        className="tactile-btn-sm inline-flex h-10 min-w-[40px] items-center justify-center rounded-full border border-[#1A1715]/14 bg-[#1A1715]/[0.05] px-2.5 text-[#1A1715] hover:bg-[#1A1715]/[0.1] cursor-pointer dark:border-white/20 dark:bg-white/[0.08] dark:text-white dark:hover:bg-white/[0.16]"
                       >
                         <Volume2 className="h-4 w-4" aria-hidden="true" />
                       </button>
@@ -2065,14 +2078,14 @@ export const StudyDock = memo(function StudyDock({
                     <>
                       <span
                         dir="ltr"
-                        className="max-w-full break-words px-4 text-3xl font-semibold tracking-tight text-white sm:text-4xl"
+                        className="max-w-full break-words px-4 text-3xl font-semibold tracking-tight text-[#1A1715] sm:text-4xl dark:text-white"
                       >
                         {currentCard.word}
                       </span>
                       {currentCard.phonetic && (
                         <span
                           dir="ltr"
-                          className="mt-1.5 font-mono-nums text-xs text-[#fde047]/90"
+                          className="mt-1.5 font-mono-nums text-xs text-[#B45309] dark:text-[#fde047]/90"
                         >
                           {currentCard.phonetic}
                         </span>
@@ -2080,12 +2093,12 @@ export const StudyDock = memo(function StudyDock({
                     </>
                   ) : (
                     <>
-                      <span className="mb-1 text-[11px] text-white/55">
+                      <span className="mb-1 text-[11px] text-[#8A8177] dark:text-white/55">
                         {t.meaningLabel}
                       </span>
                       <span
                         dir="auto"
-                        className="max-w-full break-words px-4 text-2xl font-semibold leading-relaxed text-[#fefce8] sm:text-3xl"
+                        className="max-w-full break-words px-4 text-2xl font-semibold leading-relaxed text-[#1A1715] sm:text-3xl dark:text-[#fefce8]"
                       >
                         {currentCard.meaning}
                       </span>
@@ -2094,16 +2107,16 @@ export const StudyDock = memo(function StudyDock({
 
                   {/* Mastery progress bar */}
                   <div className="absolute inset-x-6 bottom-4 flex items-center gap-3">
-                    <div className="h-1 flex-1 overflow-hidden rounded-full bg-white/15">
+                    <div className="h-1 flex-1 overflow-hidden rounded-full bg-[#1A1715]/12 dark:bg-white/15">
                       <div
                         className="h-full transition-all duration-300"
                         style={{
                           width: `${Math.min(100, (reviewCount / MASTERY_THRESHOLD) * 100)}%`,
-                          background: `linear-gradient(90deg, #fef08a, ${stageStyle.mid})`,
+                          background: `linear-gradient(90deg, #F59E0B, ${stageStyle.mid})`,
                         }}
                       />
                     </div>
-                    <span className="font-mono-nums text-xs font-semibold text-[#fde047]">
+                    <span className="font-mono-nums text-xs font-semibold text-[#B45309] dark:text-[#fde047]">
                       {reviewCount}/{MASTERY_THRESHOLD}
                     </span>
                   </div>
@@ -2113,7 +2126,7 @@ export const StudyDock = memo(function StudyDock({
                 <div
                   aria-hidden={!flipped}
                   style={{ transform: 'rotateY(180deg) translateZ(2px)' }}
-                  className={`backface-hidden absolute inset-0 flex flex-col justify-center overflow-y-auto rounded-2xl border border-[#f59e0b]/45 bg-[radial-gradient(120%_90%_at_80%_20%,rgba(245,158,11,0.22),transparent_58%),linear-gradient(150deg,#14110b,#060608)] p-6 text-center shadow-[0_18px_48px_rgba(0,0,0,0.75)] transition-[opacity,visibility] duration-75 ${
+                  className={`backface-hidden absolute inset-0 flex flex-col justify-center overflow-y-auto rounded-2xl border border-[#B45309]/40 bg-[radial-gradient(120%_90%_at_80%_20%,rgba(217,119,6,0.12),transparent_58%),linear-gradient(150deg,#FFFDF9,#F4EEE2)] p-6 text-center shadow-[0_18px_42px_rgba(26,23,21,0.12)] transition-[opacity,visibility] duration-75 dark:border-[#f59e0b]/45 dark:bg-[radial-gradient(120%_90%_at_80%_20%,rgba(245,158,11,0.22),transparent_58%),linear-gradient(150deg,#14110b,#060608)] dark:shadow-[0_18px_48px_rgba(0,0,0,0.75)] ${
                     flipped
                       ? 'pointer-events-auto visible opacity-100 delay-[180ms]'
                       : 'pointer-events-none invisible opacity-0 delay-[180ms]'
@@ -2121,12 +2134,12 @@ export const StudyDock = memo(function StudyDock({
                 >
                   {studyMode === 'flashcard' ? (
                     <>
-                      <span className="mb-1 text-[11px] text-white/55">
+                      <span className="mb-1 text-[11px] text-[#8A8177] dark:text-white/55">
                         {t.meaningLabel}
                       </span>
                       <span
                         dir="auto"
-                        className="max-w-full break-words px-3 text-xl font-semibold leading-relaxed text-[#fefce8] sm:text-2xl"
+                        className="max-w-full break-words px-3 text-xl font-semibold leading-relaxed text-[#1A1715] sm:text-2xl dark:text-[#fefce8]"
                       >
                         {currentCard.meaning}
                       </span>
@@ -2137,7 +2150,7 @@ export const StudyDock = memo(function StudyDock({
                       <div className="flex items-center justify-center gap-2">
                         <span
                           dir="ltr"
-                          className="max-w-full break-words text-2xl font-semibold tracking-tight text-white sm:text-3xl"
+                          className="max-w-full break-words text-2xl font-semibold tracking-tight text-[#1A1715] sm:text-3xl dark:text-white"
                         >
                           {currentCard.word}
                         </span>
@@ -2151,7 +2164,7 @@ export const StudyDock = memo(function StudyDock({
                             speakCurrent(currentCard);
                           }}
                           aria-label={t.pronounceAria}
-                          className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-white/20 bg-white/[0.08] text-white hover:bg-white/[0.16] cursor-pointer"
+                          className="tactile-btn-sm inline-flex h-9 w-9 items-center justify-center rounded-full border border-[#1A1715]/14 bg-[#1A1715]/[0.05] text-[#1A1715] hover:bg-[#1A1715]/[0.1] cursor-pointer dark:border-white/20 dark:bg-white/[0.08] dark:text-white dark:hover:bg-white/[0.16]"
                         >
                           <Volume2 className="h-4 w-4" aria-hidden="true" />
                         </button>
@@ -2166,7 +2179,7 @@ export const StudyDock = memo(function StudyDock({
 
           {/* Hint line */}
           {!isSessionGoalReached && currentCard && (
-            <p className="mt-3 text-center text-xs text-white/55">
+            <p className="mt-3 text-center text-xs text-[#8A8177] dark:text-white/55">
               {studyMode === 'quiz' ? t.reviewShortcutsHint : t.swipeMobileHint}
             </p>
           )}
@@ -2179,7 +2192,7 @@ export const StudyDock = memo(function StudyDock({
                   type="button"
                   disabled={busyReview}
                   onClick={() => void handleAgain()}
-                  className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-full border border-amber-400/45 bg-amber-500/12 px-4 py-3 text-sm font-semibold text-amber-200 hover:bg-amber-500/22 active:scale-[0.99] disabled:opacity-45 transition-all cursor-pointer"
+                  className="tactile-btn inline-flex min-h-[48px] items-center justify-center gap-2 rounded-full border border-[#B45309]/35 bg-[#FEF3C7] px-4 py-3 text-sm font-semibold text-[#92400E] hover:bg-[#FDE68A]/80 disabled:opacity-45 cursor-pointer dark:border-amber-400/45 dark:bg-amber-500/12 dark:text-amber-200 dark:hover:bg-amber-500/22"
                 >
                   <RotateCcw className="h-4 w-4" aria-hidden="true" />
                   <span>{t.againBtn}</span>
@@ -2189,9 +2202,13 @@ export const StudyDock = memo(function StudyDock({
                   type="button"
                   disabled={busyReview}
                   onClick={() => void handleGotIt()}
-                  className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-full bg-gradient-to-r from-[#fef08a] via-[#facc15] to-[#f59e0b] px-4 py-3 text-sm font-bold text-black hover:brightness-105 active:scale-[0.99] disabled:opacity-45 transition-all cursor-pointer"
+                  className="tactile-btn inline-flex min-h-[48px] items-center justify-center gap-2 rounded-full bg-gradient-to-r from-[#F59E0B] via-[#D97706] to-[#B45309] px-4 py-3 text-sm font-bold text-[#FFFDF9] hover:brightness-105 disabled:opacity-45 cursor-pointer dark:from-[#fef08a] dark:via-[#facc15] dark:to-[#f59e0b] dark:text-black"
                 >
-                  <Check className="h-4 w-4 stroke-[2.5]" aria-hidden="true" />
+                  <Check
+                    key={`got-${currentCard.id}-${reviewCount}`}
+                    className="tactile-icon-pop h-4 w-4 stroke-[2.5]"
+                    aria-hidden="true"
+                  />
                   <span>{t.gotItLabel(reviewCount, MASTERY_THRESHOLD)}</span>
                 </button>
               </div>
@@ -2202,9 +2219,13 @@ export const StudyDock = memo(function StudyDock({
                     type="button"
                     disabled={busyReview}
                     onClick={() => void handleAlreadyKnowClick()}
-                    className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-sky-400/25 bg-sky-500/[0.06] px-4 py-1 text-xs font-medium text-sky-200/90 hover:border-sky-300/45 hover:bg-sky-500/[0.14] hover:text-white disabled:opacity-45 transition-all cursor-pointer"
+                    className="tactile-btn-sm inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-[#0369A1]/25 bg-[#E0F2FE] px-4 py-1 text-xs font-medium text-[#0369A1] hover:bg-[#BAE6FD]/80 disabled:opacity-45 cursor-pointer dark:border-sky-400/25 dark:bg-sky-500/[0.06] dark:text-sky-200/90 dark:hover:border-sky-300/45 dark:hover:bg-sky-500/[0.14] dark:hover:text-white"
                   >
-                    <CheckCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                    <CheckCheck
+                      key={`know-${currentCard.id}`}
+                      className="tactile-icon-pop h-3.5 w-3.5"
+                      aria-hidden="true"
+                    />
                     <span>{t.alreadyKnowBtn}</span>
                   </button>
                 </div>
@@ -2214,7 +2235,7 @@ export const StudyDock = memo(function StudyDock({
                 <button
                   type="button"
                   onClick={handlePrev}
-                  className="liquid-glass inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-full bg-white/[0.04] py-2.5 text-sm font-medium text-white/90 hover:bg-white/[0.09] active:scale-[0.98] transition-all cursor-pointer"
+                  className="liquid-glass tactile-btn inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-full bg-[#FFFDF9] py-2.5 text-sm font-medium text-[#1A1715] hover:bg-[#F1ECE1] cursor-pointer dark:bg-white/[0.04] dark:text-white/90 dark:hover:bg-white/[0.09]"
                 >
                   {isRtl ? (
                     <ChevronRight className="h-4 w-4" aria-hidden="true" />
@@ -2226,7 +2247,7 @@ export const StudyDock = memo(function StudyDock({
                 <button
                   type="button"
                   onClick={handleShuffle}
-                  className="liquid-glass inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-full bg-white/[0.04] py-2.5 text-sm font-medium text-white/90 hover:bg-white/[0.09] active:scale-[0.98] transition-all cursor-pointer"
+                  className="liquid-glass tactile-btn inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-full bg-[#FFFDF9] py-2.5 text-sm font-medium text-[#1A1715] hover:bg-[#F1ECE1] cursor-pointer dark:bg-white/[0.04] dark:text-white/90 dark:hover:bg-white/[0.09]"
                 >
                   <Shuffle className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>{t.shuffleBtn}</span>
@@ -2234,7 +2255,7 @@ export const StudyDock = memo(function StudyDock({
                 <button
                   type="button"
                   onClick={handleNext}
-                  className="liquid-glass inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-full bg-white/[0.04] py-2.5 text-sm font-medium text-white/90 hover:bg-white/[0.09] active:scale-[0.98] transition-all cursor-pointer"
+                  className="liquid-glass tactile-btn inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-full bg-[#FFFDF9] py-2.5 text-sm font-medium text-[#1A1715] hover:bg-[#F1ECE1] cursor-pointer dark:bg-white/[0.04] dark:text-white/90 dark:hover:bg-white/[0.09]"
                 >
                   <span>{t.nextBtn}</span>
                   {isRtl ? (
@@ -2254,18 +2275,18 @@ export const StudyDock = memo(function StudyDock({
                         key={c.id}
                         className={`h-1.5 rounded-full transition-all ${
                           idx === safeCursor
-                            ? 'w-5 bg-[#facc15]'
-                            : 'w-1.5 bg-white/20'
+                            ? 'w-5 bg-[#D97706] dark:bg-[#facc15]'
+                            : 'w-1.5 bg-[#1A1715]/18 dark:bg-white/20'
                         }`}
                       />
                     ))}
                   </div>
                 ) : (
-                  <span className="font-mono-nums text-xs text-white/65">
+                  <span className="font-mono-nums text-xs text-[#625B54] dark:text-white/65">
                     {safeCursor + 1} / {orderedCards.length}
                   </span>
                 )}
-                <span className="hidden text-[11px] text-white/45 sm:inline">
+                <span className="hidden text-[11px] text-[#8A8177] sm:inline dark:text-white/45">
                   {t.reviewShortcutsHint}
                 </span>
               </div>

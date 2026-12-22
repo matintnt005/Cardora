@@ -192,11 +192,20 @@ export const ManageTools = memo(function ManageTools({
 
   // Library filter, sort, progressive rendering & row enrich state
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('');
   const [libCategoryFilter, setLibCategoryFilter] = useState<string>('__all__');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [sortOption, setSortOption] = useState<SortOption>('newest');
   const [visibleCount, setVisibleCount] = useState<number>(INITIAL_VISIBLE_COUNT);
   const [enrichingRowId, setEnrichingRowId] = useState<string | null>(null);
+
+  // Debounce Library search filtering so typing stays smooth across 631+ cards
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSearchQuery(searchQuery);
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
 
   // Bulk auto-enrich state
   const [isOnline, setIsOnline] = useState<boolean>(() =>
@@ -281,7 +290,7 @@ export const ManageTools = memo(function ManageTools({
   // Reset progressive list window when filters/sort change
   useEffect(() => {
     setVisibleCount(INITIAL_VISIBLE_COUNT);
-  }, [searchQuery, libCategoryFilter, statusFilter, sortOption]);
+  }, [debouncedSearchQuery, libCategoryFilter, statusFilter, sortOption]);
 
   // Close edit modal on Escape
   useEffect(() => {
@@ -858,13 +867,13 @@ export const ManageTools = memo(function ManageTools({
   }, [uid]);
 
   const hasFiltersActive =
-    Boolean(searchQuery.trim()) ||
+    Boolean(debouncedSearchQuery.trim()) ||
     libCategoryFilter !== '__all__' ||
     statusFilter !== 'all';
 
   // Filtered + sorted + grouped library cards
   const { filteredCount, groupedCards } = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = debouncedSearchQuery.trim().toLowerCase();
     const filtered = cards.filter((c) => {
       if (libCategoryFilter === '__nocat__' && c.category) return false;
       if (
@@ -926,7 +935,7 @@ export const ManageTools = memo(function ManageTools({
       filteredCount: sorted.length,
       groupedCards: orderedKeys.map((key) => ({ category: key, items: map[key] })),
     };
-  }, [cards, searchQuery, libCategoryFilter, statusFilter, sortOption, lang, t.noCategory]);
+  }, [cards, debouncedSearchQuery, libCategoryFilter, statusFilter, sortOption, lang, t.noCategory]);
 
   // Slice visible rows across groups for smooth 60fps progressive rendering
   const visibleGroups = useMemo(() => {
@@ -943,21 +952,21 @@ export const ManageTools = memo(function ManageTools({
   const hiddenCount = Math.max(0, filteredCount - visibleCount);
 
   return (
-    <section className="border-t border-white/[0.08] bg-black py-12 sm:py-16">
+    <section className="border-t border-[#1A1715]/10 bg-[#F7F4EE] dark:border-white/[0.08] dark:bg-black py-12 sm:py-16">
       <div className="mx-auto grid max-w-6xl grid-cols-1 gap-10 px-4 sm:px-8 lg:grid-cols-12 lg:items-start lg:gap-12">
         {/* Left Column: Add & Organize Studio */}
         <div
           id="add-section"
-          className="liquid-glass scroll-mt-24 rounded-3xl bg-white/[0.02] p-5 sm:p-6 lg:col-span-5"
+          className="liquid-glass scroll-mt-24 rounded-3xl bg-[#FFFDF9] dark:bg-white/[0.02] p-5 sm:p-6 lg:col-span-5"
         >
           <div className="mb-5 flex items-center justify-between gap-2">
-            <h2 className="text-base font-semibold text-white">{t.addStudioTitle}</h2>
+            <h2 className="text-base font-semibold text-[#1A1715] dark:text-white">{t.addStudioTitle}</h2>
           </div>
 
           {/* Word Input + Dictionary Search */}
           <label
             htmlFor="word-input"
-            className="mb-1.5 block text-xs font-medium text-white/80"
+            className="mb-1.5 block text-xs font-medium text-[#625B54] dark:text-white/80"
           >
             {t.wordFieldLabel}
           </label>
@@ -972,23 +981,23 @@ export const ManageTools = memo(function ManageTools({
                 if (e.key === 'Enter') handleAddSingle();
               }}
               placeholder={t.wordPlaceholder}
-              className="w-full rounded-xl border border-white/20 bg-black/55 px-3.5 py-2.5 text-sm text-white placeholder:text-white/50 focus:border-[#facc15] focus:outline-none"
+              className="w-full rounded-xl border border-[#1A1715]/16 bg-[#F1ECE1]/60 px-3.5 py-2.5 text-sm text-[#1A1715] placeholder:text-[#8A8177] focus:border-[#B45309] dark:border-white/20 dark:bg-black/55 dark:text-white dark:placeholder:text-white/50 dark:focus:border-[#facc15] focus:outline-none"
             />
             <button
               type="button"
               onClick={handleDictionaryLookup}
               disabled={lookupLoading}
               data-loading={lookupLoading ? 'true' : 'false'}
-              className="dict-cosmic-btn group inline-flex shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#facc15]/80 disabled:cursor-wait"
+              className="dict-cosmic-btn tactile-btn group inline-flex shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B45309]/80 dark:focus-visible:ring-[#facc15]/80 disabled:cursor-wait"
             >
-              <span className="dict-cosmic-inner inline-flex min-h-[40px] items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white whitespace-nowrap">
+              <span className="dict-cosmic-inner inline-flex min-h-[40px] items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#1A1715] dark:text-white whitespace-nowrap">
                 <span aria-hidden="true" className="dict-cosmic-sheen" />
                 <span className="relative inline-flex items-center justify-center">
                   <BookOpen
                     className={`h-3.5 w-3.5 transition-all duration-200 ${
                       lookupLoading
-                        ? 'animate-pulse text-[#fef08a] drop-shadow-[0_0_8px_rgba(250,204,21,0.8)]'
-                        : 'text-[#fef08a]/85 group-hover:text-[#fef08a] group-hover:drop-shadow-[0_0_8px_rgba(250,204,21,0.75)]'
+                        ? 'animate-pulse text-[#B45309] dark:text-[#fef08a] drop-shadow-[0_0_8px_rgba(217,119,6,0.55)] dark:drop-shadow-[0_0_8px_rgba(250,204,21,0.8)]'
+                        : 'text-[#B45309] group-hover:text-[#92400E] dark:text-[#fef08a]/85 dark:group-hover:text-[#fef08a] dark:group-hover:drop-shadow-[0_0_8px_rgba(250,204,21,0.75)]'
                     }`}
                     aria-hidden="true"
                   />
@@ -1018,9 +1027,9 @@ export const ManageTools = memo(function ManageTools({
 
           {/* Non-blocking Duplicate Detection Badge */}
           {duplicateCard && (
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/40 bg-amber-400/10 px-3 py-2 text-xs text-amber-200">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#B45309]/30 bg-[#FEF3C7] px-3 py-2 text-xs text-[#92400E] dark:border-amber-400/40 dark:bg-amber-400/10 dark:text-amber-200">
               <span className="inline-flex items-center gap-1.5">
-                <AlertCircle className="h-3.5 w-3.5 shrink-0 text-amber-300" aria-hidden="true" />
+                <AlertCircle className="h-3.5 w-3.5 shrink-0 text-[#B45309] dark:text-amber-300" aria-hidden="true" />
                 <span>
                   {t.duplicateFound(
                     duplicateCard.category
@@ -1032,7 +1041,7 @@ export const ManageTools = memo(function ManageTools({
               <button
                 type="button"
                 onClick={() => openEditModal(duplicateCard)}
-                className="font-semibold text-[#fef08a] underline decoration-[#fde047]/60 underline-offset-2 hover:text-white cursor-pointer whitespace-nowrap"
+                className="tactile-btn-sm font-semibold text-[#B45309] underline decoration-[#B45309]/50 underline-offset-2 hover:text-[#1A1715] dark:text-[#fef08a] dark:decoration-[#fde047]/60 dark:hover:text-white cursor-pointer whitespace-nowrap"
               >
                 {t.viewEditDuplicate}
               </button>
@@ -1041,15 +1050,15 @@ export const ManageTools = memo(function ManageTools({
 
           {/* Upgraded Interactive Dictionary Lookup Panel */}
           {(lookupLoading || lookupError || lookupData) && (
-            <div className="mb-4 max-h-80 overflow-y-auto rounded-xl border border-[#facc15]/35 bg-black/70 p-3.5 text-xs leading-relaxed text-white/90">
-              {lookupLoading && <p className="text-white/70">{t.searching}</p>}
-              {lookupError && <p className="text-[#fca5a5]">{lookupError}</p>}
+            <div className="mb-4 max-h-80 overflow-y-auto rounded-xl border border-[#B45309]/30 bg-[#FFFDF9] p-3.5 text-xs leading-relaxed text-[#1A1715]/90 shadow-sm dark:border-[#facc15]/35 dark:bg-black/70 dark:text-white/90">
+              {lookupLoading && <p className="text-[#625B54] dark:text-white/70">{t.searching}</p>}
+              {lookupError && <p className="text-rose-700 dark:text-[#fca5a5]">{lookupError}</p>}
               {lookupData && (
                 <div className="space-y-3">
                   {/* Phonetic + Audio */}
                   {(lookupData.phonetic || lookupData.audioUrl || word.trim()) && (
-                    <div className="flex items-center justify-between border-b border-white/[0.1] pb-2">
-                      <span dir="ltr" className="font-mono-nums text-[#fde047]">
+                    <div className="flex items-center justify-between border-b border-[#1A1715]/10 dark:border-white/[0.1] pb-2">
+                      <span dir="ltr" className="font-mono-nums font-medium text-[#B45309] dark:text-[#fde047]">
                         {lookupData.phonetic || word.trim()}
                       </span>
                       <button
@@ -1058,7 +1067,7 @@ export const ManageTools = memo(function ManageTools({
                           speakWord(word, { preferredAudioUrl: lookupData.audioUrl })
                         }
                         aria-label={t.pronounceAria}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-white/15 bg-white/[0.06] text-white/85 hover:bg-white/[0.15] hover:text-white cursor-pointer"
+                        className="tactile-btn-sm inline-flex h-8 w-8 items-center justify-center rounded-full border border-[#1A1715]/15 bg-[#F1ECE1]/70 text-[#1A1715]/85 hover:bg-[#E7DFCE] hover:text-[#1A1715] dark:border-white/15 dark:bg-white/[0.06] dark:text-white/85 dark:hover:bg-white/[0.15] dark:hover:text-white cursor-pointer"
                       >
                         <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
                       </button>
@@ -1068,7 +1077,7 @@ export const ManageTools = memo(function ManageTools({
                   {/* Definitions */}
                   {lookupData.definitions.length > 0 && (
                     <div className="space-y-1">
-                      <p className="text-[11px] text-white/60">{t.clickDefToFill}</p>
+                      <p className="text-[11px] text-[#625B54] dark:text-white/60">{t.clickDefToFill}</p>
                       {lookupData.definitions.map((d, idx) => (
                         <button
                           key={idx}
@@ -1083,12 +1092,12 @@ export const ManageTools = memo(function ManageTools({
                             }
                           }}
                           dir="ltr"
-                          className="block w-full rounded-lg p-1.5 text-left hover:bg-white/[0.08] transition-colors cursor-pointer"
+                          className="block w-full rounded-lg p-1.5 text-left hover:bg-[#F1ECE1]/80 dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
                         >
-                          <span className="font-semibold text-[#fde047]">
+                          <span className="font-semibold text-[#B45309] dark:text-[#fde047]">
                             {formatCategoryName(d.partOfSpeech, lang)}:
                           </span>{' '}
-                          <span className="text-white/90">{d.definition}</span>
+                          <span className="text-[#1A1715]/90 dark:text-white/90">{d.definition}</span>
                         </button>
                       ))}
                     </div>
@@ -1096,12 +1105,12 @@ export const ManageTools = memo(function ManageTools({
 
                   {/* Clickable Examples (up to 4) */}
                   {lookupData.examples.length > 0 && (
-                    <div className="border-t border-white/[0.08] pt-2.5">
+                    <div className="border-t border-[#1A1715]/10 dark:border-white/[0.08] pt-2.5">
                       <div className="mb-1.5 flex items-center justify-between gap-2">
-                        <span className="font-semibold text-white/85">
+                        <span className="font-semibold text-[#1A1715]/85 dark:text-white/85">
                           {t.examplesHeader}
                         </span>
-                        <span className="text-[10px] text-white/55">
+                        <span className="text-[10px] text-[#8A8177] dark:text-white/55">
                           {t.clickExampleToFill}
                         </span>
                       </div>
@@ -1119,8 +1128,8 @@ export const ManageTools = memo(function ManageTools({
                               }}
                               className={`block w-full rounded-lg border px-2.5 py-1.5 text-left text-[11px] italic transition-colors cursor-pointer ${
                                 isChosen
-                                  ? 'border-[#facc15]/60 bg-[#facc15]/15 text-[#fefce8]'
-                                  : 'border-white/10 bg-white/[0.03] text-white/80 hover:bg-white/[0.08]'
+                                  ? 'border-[#B45309]/45 bg-[#FEF3C7] text-[#92400E] dark:border-[#facc15]/60 dark:bg-[#facc15]/15 dark:text-[#fefce8]'
+                                  : 'border-[#1A1715]/10 bg-[#F1ECE1]/55 text-[#625B54] hover:bg-[#F1ECE1] dark:border-white/10 dark:bg-white/[0.03] dark:text-white/80 dark:hover:bg-white/[0.08]'
                               }`}
                             >
                               “{ex}”
@@ -1134,14 +1143,14 @@ export const ManageTools = memo(function ManageTools({
                   {/* Interactive Synonyms (up to 12) + Antonyms (up to 6) */}
                   {(lookupData.synonyms.length > 0 ||
                     lookupData.antonyms.length > 0) && (
-                    <div className="space-y-2.5 border-t border-white/[0.08] pt-2.5">
-                      <p className="text-[10px] text-white/60">
+                    <div className="space-y-2.5 border-t border-[#1A1715]/10 dark:border-white/[0.08] pt-2.5">
+                      <p className="text-[10px] text-[#625B54] dark:text-white/60">
                         {t.clickSynAntToToggle}
                       </p>
 
                       {lookupData.synonyms.length > 0 && (
                         <div>
-                          <span className="mb-1.5 block font-semibold text-white/85">
+                          <span className="mb-1.5 block font-semibold text-[#1A1715]/85 dark:text-white/85">
                             {t.synonyms}:
                           </span>
                           <div className="flex flex-wrap gap-1.5">
@@ -1155,20 +1164,20 @@ export const ManageTools = memo(function ManageTools({
                               return (
                                 <span
                                   key={syn}
-                                  className="inline-flex items-center overflow-hidden rounded-md border border-[#facc15]/35 bg-[#facc15]/10"
+                                  className="inline-flex items-center overflow-hidden rounded-md border border-[#B45309]/25 bg-[#FEF3C7] dark:border-[#facc15]/35 dark:bg-[#facc15]/10"
                                 >
                                   <button
                                     type="button"
                                     dir="ltr"
                                     onClick={() => toggleDictSyn(syn)}
-                                    className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] transition-colors cursor-pointer ${
+                                    className={`tactile-btn-sm inline-flex items-center gap-1 px-2 py-1 text-[11px] cursor-pointer ${
                                       selected
-                                        ? 'bg-[#facc15] font-semibold text-black'
-                                        : 'text-[#fef08a] hover:bg-[#facc15]/20'
+                                        ? 'bg-[#D97706] font-semibold text-[#FFFDF9] dark:bg-[#facc15] dark:text-black'
+                                        : 'text-[#92400E] hover:bg-[#FDE68A]/70 dark:text-[#fef08a] dark:hover:bg-[#facc15]/20'
                                     }`}
                                   >
                                     {selected && (
-                                      <Check className="h-3 w-3" aria-hidden="true" />
+                                      <Check className="tactile-icon-pop h-3 w-3" aria-hidden="true" />
                                     )}
                                     <span>{syn}</span>
                                   </button>
@@ -1180,7 +1189,7 @@ export const ManageTools = memo(function ManageTools({
                                     }}
                                     aria-label={t.quickAddWordAria(syn)}
                                     title={t.quickAddWordAria(syn)}
-                                    className="border-s border-[#facc15]/25 px-1.5 py-1 text-[11px] text-[#fef08a]/85 hover:bg-[#facc15]/25 hover:text-white cursor-pointer"
+                                    className="tactile-btn-sm border-s border-[#B45309]/20 px-1.5 py-1 text-[11px] text-[#92400E]/85 hover:bg-[#FDE68A]/80 hover:text-[#1A1715] dark:border-[#facc15]/25 dark:text-[#fef08a]/85 dark:hover:bg-[#facc15]/25 dark:hover:text-white cursor-pointer"
                                   >
                                     <Plus className="h-3 w-3" aria-hidden="true" />
                                   </button>
@@ -1193,7 +1202,7 @@ export const ManageTools = memo(function ManageTools({
 
                       {lookupData.antonyms.length > 0 && (
                         <div>
-                          <span className="mb-1.5 block font-semibold text-sky-200">
+                          <span className="mb-1.5 block font-semibold text-[#0369A1] dark:text-sky-200">
                             {t.antonymsLabel}:
                           </span>
                           <div className="flex flex-wrap gap-1.5">
@@ -1207,20 +1216,20 @@ export const ManageTools = memo(function ManageTools({
                               return (
                                 <span
                                   key={ant}
-                                  className="inline-flex items-center overflow-hidden rounded-md border border-sky-400/35 bg-sky-400/10"
+                                  className="inline-flex items-center overflow-hidden rounded-md border border-[#0369A1]/25 bg-[#E0F2FE] dark:border-sky-400/35 dark:bg-sky-400/10"
                                 >
                                   <button
                                     type="button"
                                     dir="ltr"
                                     onClick={() => toggleDictAnt(ant)}
-                                    className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] transition-colors cursor-pointer ${
+                                    className={`tactile-btn-sm inline-flex items-center gap-1 px-2 py-1 text-[11px] cursor-pointer ${
                                       selected
-                                        ? 'bg-sky-300 font-semibold text-black'
-                                        : 'text-sky-200 hover:bg-sky-400/20'
+                                        ? 'bg-[#0369A1] font-semibold text-[#FFFDF9] dark:bg-sky-300 dark:text-black'
+                                        : 'text-[#0369A1] hover:bg-[#BAE6FD]/80 dark:text-sky-200 dark:hover:bg-sky-400/20'
                                     }`}
                                   >
                                     {selected && (
-                                      <Check className="h-3 w-3" aria-hidden="true" />
+                                      <Check className="tactile-icon-pop h-3 w-3" aria-hidden="true" />
                                     )}
                                     <span>{ant}</span>
                                   </button>
@@ -1232,7 +1241,7 @@ export const ManageTools = memo(function ManageTools({
                                     }}
                                     aria-label={t.quickAddWordAria(ant)}
                                     title={t.quickAddWordAria(ant)}
-                                    className="border-s border-sky-400/25 px-1.5 py-1 text-[11px] text-sky-200/85 hover:bg-sky-400/25 hover:text-white cursor-pointer"
+                                    className="tactile-btn-sm border-s border-[#0369A1]/20 px-1.5 py-1 text-[11px] text-[#0369A1]/85 hover:bg-[#BAE6FD]/85 hover:text-[#1A1715] dark:border-sky-400/25 dark:text-sky-200/85 dark:hover:bg-sky-400/25 dark:hover:text-white cursor-pointer"
                                   >
                                     <Plus className="h-3 w-3" aria-hidden="true" />
                                   </button>
@@ -1245,15 +1254,15 @@ export const ManageTools = memo(function ManageTools({
 
                       {/* Inline Quick-Add mini prompt when + is clicked on a synonym/antonym */}
                       {quickAddTarget && (
-                        <div className="rounded-lg border border-white/15 bg-white/[0.05] p-2.5">
+                        <div className="rounded-lg border border-[#1A1715]/12 bg-[#F1ECE1]/70 p-2.5 dark:border-white/15 dark:bg-white/[0.05]">
                           <div className="mb-1.5 flex items-center justify-between text-[11px]">
-                            <span dir="ltr" className="font-semibold text-[#fef08a]">
+                            <span dir="ltr" className="font-semibold text-[#B45309] dark:text-[#fef08a]">
                               + {quickAddTarget}
                             </span>
                             <button
                               type="button"
                               onClick={() => setQuickAddTarget(null)}
-                              className="text-white/60 hover:text-white cursor-pointer"
+                              className="tactile-btn-sm text-[#625B54] hover:text-[#1A1715] dark:text-white/60 dark:hover:text-white cursor-pointer"
                               aria-label={t.cancel}
                             >
                               <X className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1272,7 +1281,7 @@ export const ManageTools = memo(function ManageTools({
                                 }
                               }}
                               placeholder={t.quickAddMeaningPlaceholder}
-                              className="flex-1 rounded-md border border-white/20 bg-black/60 px-2.5 py-1.5 text-[11px] text-white placeholder:text-white/50 focus:border-[#facc15] focus:outline-none"
+                              className="flex-1 rounded-md border border-[#1A1715]/15 bg-[#FFFDF9] px-2.5 py-1.5 text-[11px] text-[#1A1715] placeholder:text-[#8A8177] focus:border-[#B45309] dark:border-white/20 dark:bg-black/60 dark:text-white dark:placeholder:text-white/50 dark:focus:border-[#facc15] focus:outline-none"
                             />
                             <button
                               type="button"
@@ -1280,7 +1289,7 @@ export const ManageTools = memo(function ManageTools({
                               onClick={() =>
                                 void handleQuickAddRelatedWord(quickAddTarget)
                               }
-                              className="rounded-md bg-[#facc15] px-3 py-1.5 text-[11px] font-semibold text-black hover:brightness-105 disabled:opacity-45 cursor-pointer"
+                              className="tactile-btn-sm rounded-md bg-[#D97706] px-3 py-1.5 text-[11px] font-semibold text-[#FFFDF9] dark:bg-[#facc15] dark:text-black hover:brightness-105 disabled:opacity-45 cursor-pointer"
                             >
                               {quickAdding ? '...' : t.quickAddSave}
                             </button>
@@ -1294,7 +1303,7 @@ export const ManageTools = memo(function ManageTools({
                           <button
                             type="button"
                             onClick={handleSelectTopSix}
-                            className="rounded-lg border border-white/20 bg-white/[0.06] px-2.5 py-1 text-[11px] font-medium text-white/90 hover:bg-white/[0.12] cursor-pointer"
+                            className="tactile-btn-sm rounded-lg border border-[#1A1715]/15 bg-[#F1ECE1]/70 px-2.5 py-1 text-[11px] font-medium text-[#1A1715] hover:bg-[#E7DFCE] dark:border-white/20 dark:bg-white/[0.06] dark:text-white/90 dark:hover:bg-white/[0.12] cursor-pointer"
                           >
                             {t.selectTopSyns}
                           </button>
@@ -1306,12 +1315,12 @@ export const ManageTools = memo(function ManageTools({
                             selectedDictAnts.length === 0
                           }
                           onClick={handleApplySelectedFromDict}
-                          className="rounded-lg bg-[#facc15] px-3 py-1 text-[11px] font-semibold text-black hover:brightness-105 disabled:opacity-40 cursor-pointer"
+                          className="tactile-btn-sm rounded-lg bg-[#D97706] px-3 py-1 text-[11px] font-semibold text-[#FFFDF9] dark:bg-[#facc15] dark:text-black hover:brightness-105 disabled:opacity-40 cursor-pointer"
                         >
                           {t.applySelectedToCard}
                         </button>
                         {appliedDictNotice && (
-                          <span className="text-[11px] text-emerald-300">
+                          <span className="text-[11px] text-emerald-700 dark:text-emerald-300">
                             {appliedDictNotice}
                           </span>
                         )}
@@ -1326,7 +1335,7 @@ export const ManageTools = memo(function ManageTools({
           {/* Meaning Input */}
           <label
             htmlFor="meaning-input"
-            className="mb-1.5 block text-xs font-medium text-white/80"
+            className="mb-1.5 block text-xs font-medium text-[#625B54] dark:text-white/80"
           >
             {t.meaningFieldLabel}
           </label>
@@ -1340,14 +1349,14 @@ export const ManageTools = memo(function ManageTools({
               if (e.key === 'Enter') handleAddSingle();
             }}
             placeholder={t.meaningPlaceholder}
-            className="mb-3 w-full rounded-xl border border-white/20 bg-black/55 px-3.5 py-2.5 text-sm text-white placeholder:text-white/50 focus:border-[#facc15] focus:outline-none"
+            className="mb-3 w-full rounded-xl border border-[#1A1715]/16 bg-[#F1ECE1]/60 px-3.5 py-2.5 text-sm text-[#1A1715] placeholder:text-[#8A8177] focus:border-[#B45309] dark:border-white/20 dark:bg-black/55 dark:text-white dark:placeholder:text-white/50 dark:focus:border-[#facc15] focus:outline-none"
           />
 
           {/* Explicit Category Selector inside Add & Organize */}
           <div className="mb-3">
             <label
               htmlFor="add-category-select"
-              className="mb-1.5 block text-xs font-medium text-white/80"
+              className="mb-1.5 block text-xs font-medium text-[#625B54] dark:text-white/80"
             >
               {t.categorySelectLabel}
             </label>
@@ -1358,7 +1367,7 @@ export const ManageTools = memo(function ManageTools({
                 setCategoryTouched(true);
                 setSelectedAddCategory(e.target.value);
               }}
-              className="w-full rounded-xl border border-white/20 bg-[#0b0d14] px-3.5 py-2.5 text-xs font-medium text-white focus:border-[#facc15] focus:outline-none"
+              className="w-full rounded-xl border border-[#1A1715]/16 bg-[#FFFDF9] px-3.5 py-2.5 text-xs font-medium text-[#1A1715] focus:border-[#B45309] dark:border-white/20 dark:bg-[#0b0d14] dark:text-white dark:focus:border-[#facc15] focus:outline-none"
             >
               <option value="">{t.noCategory}</option>
               {categories.map((cat) => (
@@ -1374,23 +1383,23 @@ export const ManageTools = memo(function ManageTools({
             <button
               type="button"
               onClick={() => setShowMoreDetails((s) => !s)}
-              className="flex w-full items-center justify-between rounded-xl border border-white/12 bg-white/[0.03] px-3.5 py-2 text-xs font-medium text-white/85 hover:bg-white/[0.07] transition-colors cursor-pointer"
+              className="tactile-btn-sm flex w-full items-center justify-between rounded-xl border border-[#1A1715]/12 bg-[#F1ECE1]/60 px-3.5 py-2 text-xs font-medium text-[#1A1715]/85 hover:bg-[#E7DFCE] dark:border-white/12 dark:bg-white/[0.03] dark:text-white/85 dark:hover:bg-white/[0.07] cursor-pointer"
             >
               <span>{showMoreDetails ? t.hideDetails : t.moreDetails}</span>
               {showMoreDetails ? (
-                <ChevronUp className="h-4 w-4 text-white/70" aria-hidden="true" />
+                <ChevronUp className="h-4 w-4 text-[#625B54] dark:text-white/70" aria-hidden="true" />
               ) : (
-                <ChevronDown className="h-4 w-4 text-white/70" aria-hidden="true" />
+                <ChevronDown className="h-4 w-4 text-[#625B54] dark:text-white/70" aria-hidden="true" />
               )}
             </button>
 
             {showMoreDetails && (
-              <div className="mt-2.5 space-y-3 rounded-xl border border-white/12 bg-black/50 p-3.5 text-xs">
+              <div className="mt-2.5 space-y-3 rounded-xl border border-[#1A1715]/12 bg-[#F1ECE1]/45 p-3.5 text-xs dark:border-white/12 dark:bg-black/50">
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   <div>
                     <label
                       htmlFor="add-phonetic"
-                      className="mb-1 block text-[11px] text-white/75"
+                      className="mb-1 block text-[11px] text-[#625B54] dark:text-white/75"
                     >
                       {t.phoneticLabel}
                     </label>
@@ -1401,13 +1410,13 @@ export const ManageTools = memo(function ManageTools({
                       value={phonetic}
                       onChange={(e) => setPhonetic(e.target.value)}
                       placeholder={t.phoneticPlaceholder}
-                      className="w-full rounded-lg border border-white/20 bg-black/60 px-3 py-2 text-xs text-white placeholder:text-white/45 focus:border-[#facc15] focus:outline-none"
+                      className="w-full rounded-lg border border-[#1A1715]/15 bg-[#FFFDF9] px-3 py-2 text-xs text-[#1A1715] placeholder:text-[#8A8177] focus:border-[#B45309] dark:border-white/20 dark:bg-black/60 dark:text-white dark:placeholder:text-white/45 dark:focus:border-[#facc15] focus:outline-none"
                     />
                   </div>
                   <div>
                     <label
                       htmlFor="add-pos"
-                      className="mb-1 block text-[11px] text-white/75"
+                      className="mb-1 block text-[11px] text-[#625B54] dark:text-white/75"
                     >
                       {t.partOfSpeechLabel}
                     </label>
@@ -1418,7 +1427,7 @@ export const ManageTools = memo(function ManageTools({
                       value={partOfSpeech}
                       onChange={(e) => setPartOfSpeech(e.target.value)}
                       placeholder={t.partOfSpeechPlaceholder}
-                      className="w-full rounded-lg border border-white/20 bg-black/60 px-3 py-2 text-xs text-white placeholder:text-white/45 focus:border-[#facc15] focus:outline-none"
+                      className="w-full rounded-lg border border-[#1A1715]/15 bg-[#FFFDF9] px-3 py-2 text-xs text-[#1A1715] placeholder:text-[#8A8177] focus:border-[#B45309] dark:border-white/20 dark:bg-black/60 dark:text-white dark:placeholder:text-white/45 dark:focus:border-[#facc15] focus:outline-none"
                     />
                   </div>
                 </div>
@@ -1426,7 +1435,7 @@ export const ManageTools = memo(function ManageTools({
                 <div>
                   <label
                     htmlFor="add-example"
-                    className="mb-1 block text-[11px] text-white/75"
+                    className="mb-1 block text-[11px] text-[#625B54] dark:text-white/75"
                   >
                     {t.exampleLabel}
                   </label>
@@ -1437,7 +1446,7 @@ export const ManageTools = memo(function ManageTools({
                     value={example}
                     onChange={(e) => setExample(e.target.value)}
                     placeholder={t.examplePlaceholder}
-                    className="w-full rounded-lg border border-white/20 bg-black/60 px-3 py-2 text-xs text-white placeholder:text-white/45 focus:border-[#facc15] focus:outline-none"
+                    className="w-full rounded-lg border border-[#1A1715]/15 bg-[#FFFDF9] px-3 py-2 text-xs text-[#1A1715] placeholder:text-[#8A8177] focus:border-[#B45309] dark:border-white/20 dark:bg-black/60 dark:text-white dark:placeholder:text-white/45 dark:focus:border-[#facc15] focus:outline-none"
                   />
                 </div>
 
@@ -1445,7 +1454,7 @@ export const ManageTools = memo(function ManageTools({
                 <div>
                   <label
                     htmlFor="add-syn-input"
-                    className="mb-1 block text-[11px] text-white/75"
+                    className="mb-1 block text-[11px] text-[#625B54] dark:text-white/75"
                   >
                     {t.synonyms}
                   </label>
@@ -1455,7 +1464,7 @@ export const ManageTools = memo(function ManageTools({
                         <span
                           key={syn}
                           dir="ltr"
-                          className="inline-flex items-center gap-1 rounded-md border border-[#facc15]/35 bg-[#facc15]/12 px-2 py-0.5 text-[11px] text-[#fef08a]"
+                          className="inline-flex items-center gap-1 rounded-md border border-[#B45309]/25 bg-[#FEF3C7] px-2 py-0.5 text-[11px] text-[#92400E] dark:border-[#facc15]/35 dark:bg-[#facc15]/12 dark:text-[#fef08a]"
                         >
                           <span>{syn}</span>
                           <button
@@ -1464,7 +1473,7 @@ export const ManageTools = memo(function ManageTools({
                               setSynonyms((prev) => prev.filter((x) => x !== syn))
                             }
                             aria-label={`${t.deleteAria} ${syn}`}
-                            className="text-[#fef08a]/75 hover:text-white cursor-pointer"
+                            className="tactile-btn-sm text-[#92400E]/75 hover:text-[#1A1715] dark:text-[#fef08a]/75 dark:hover:text-white cursor-pointer"
                           >
                             <X className="h-3 w-3" aria-hidden="true" />
                           </button>
@@ -1486,12 +1495,12 @@ export const ManageTools = memo(function ManageTools({
                         }
                       }}
                       placeholder={t.synonymsInputPlaceholder}
-                      className="flex-1 rounded-lg border border-white/20 bg-black/60 px-3 py-1.5 text-xs text-white placeholder:text-white/45 focus:border-[#facc15] focus:outline-none"
+                      className="flex-1 rounded-lg border border-[#1A1715]/15 bg-[#FFFDF9] px-3 py-1.5 text-xs text-[#1A1715] placeholder:text-[#8A8177] focus:border-[#B45309] dark:border-white/20 dark:bg-black/60 dark:text-white dark:placeholder:text-white/45 dark:focus:border-[#facc15] focus:outline-none"
                     />
                     <button
                       type="button"
                       onClick={commitSynTag}
-                      className="rounded-lg border border-white/20 bg-white/[0.06] px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-white/[0.12] cursor-pointer"
+                      className="tactile-btn-sm rounded-lg border border-[#1A1715]/15 bg-[#F1ECE1] px-2.5 py-1.5 text-[11px] font-medium text-[#1A1715] hover:bg-[#E7DFCE] dark:border-white/20 dark:bg-white/[0.06] dark:text-white dark:hover:bg-white/[0.12] cursor-pointer"
                     >
                       {t.addTagBtn}
                     </button>
@@ -1502,7 +1511,7 @@ export const ManageTools = memo(function ManageTools({
                 <div>
                   <label
                     htmlFor="add-ant-input"
-                    className="mb-1 block text-[11px] text-white/75"
+                    className="mb-1 block text-[11px] text-[#625B54] dark:text-white/75"
                   >
                     {t.antonymsLabel}
                   </label>
@@ -1512,7 +1521,7 @@ export const ManageTools = memo(function ManageTools({
                         <span
                           key={ant}
                           dir="ltr"
-                          className="inline-flex items-center gap-1 rounded-md border border-sky-400/35 bg-sky-400/12 px-2 py-0.5 text-[11px] text-sky-200"
+                          className="inline-flex items-center gap-1 rounded-md border border-[#0369A1]/25 bg-[#E0F2FE] px-2 py-0.5 text-[11px] text-[#0369A1] dark:border-sky-400/35 dark:bg-sky-400/12 dark:text-sky-200"
                         >
                           <span>{ant}</span>
                           <button
@@ -1521,7 +1530,7 @@ export const ManageTools = memo(function ManageTools({
                               setAntonyms((prev) => prev.filter((x) => x !== ant))
                             }
                             aria-label={`${t.deleteAria} ${ant}`}
-                            className="text-sky-200/75 hover:text-white cursor-pointer"
+                            className="tactile-btn-sm text-[#0369A1]/75 hover:text-[#1A1715] dark:text-sky-200/75 dark:hover:text-white cursor-pointer"
                           >
                             <X className="h-3 w-3" aria-hidden="true" />
                           </button>
@@ -1543,12 +1552,12 @@ export const ManageTools = memo(function ManageTools({
                         }
                       }}
                       placeholder={t.antonymsInputPlaceholder}
-                      className="flex-1 rounded-lg border border-white/20 bg-black/60 px-3 py-1.5 text-xs text-white placeholder:text-white/45 focus:border-[#facc15] focus:outline-none"
+                      className="flex-1 rounded-lg border border-[#1A1715]/15 bg-[#FFFDF9] px-3 py-1.5 text-xs text-[#1A1715] placeholder:text-[#8A8177] focus:border-[#B45309] dark:border-white/20 dark:bg-black/60 dark:text-white dark:placeholder:text-white/45 dark:focus:border-[#facc15] focus:outline-none"
                     />
                     <button
                       type="button"
                       onClick={commitAntTag}
-                      className="rounded-lg border border-white/20 bg-white/[0.06] px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-white/[0.12] cursor-pointer"
+                      className="tactile-btn-sm rounded-lg border border-[#1A1715]/15 bg-[#F1ECE1] px-2.5 py-1.5 text-[11px] font-medium text-[#1A1715] hover:bg-[#E7DFCE] dark:border-white/20 dark:bg-white/[0.06] dark:text-white dark:hover:bg-white/[0.12] cursor-pointer"
                     >
                       {t.addTagBtn}
                     </button>
@@ -1559,7 +1568,7 @@ export const ManageTools = memo(function ManageTools({
                 <div>
                   <label
                     htmlFor="add-notes"
-                    className="mb-1 block text-[11px] text-white/75"
+                    className="mb-1 block text-[11px] text-[#625B54] dark:text-white/75"
                   >
                     {t.notesLabel}
                   </label>
@@ -1570,7 +1579,7 @@ export const ManageTools = memo(function ManageTools({
                     value={notes}
                     onChange={(e) => setNotes(e.target.value)}
                     placeholder={t.notesPlaceholder}
-                    className="w-full resize-y rounded-lg border border-white/20 bg-black/60 px-3 py-2 text-xs text-white placeholder:text-white/45 focus:border-[#facc15] focus:outline-none"
+                    className="w-full resize-y rounded-lg border border-[#1A1715]/15 bg-[#FFFDF9] px-3 py-2 text-xs text-[#1A1715] placeholder:text-[#8A8177] focus:border-[#B45309] dark:border-white/20 dark:bg-black/60 dark:text-white dark:placeholder:text-white/45 dark:focus:border-[#facc15] focus:outline-none"
                   />
                 </div>
               </div>
@@ -1581,34 +1590,34 @@ export const ManageTools = memo(function ManageTools({
             type="button"
             disabled={adding}
             onClick={handleAddSingle}
-            className="min-h-[46px] w-full rounded-full bg-gradient-to-r from-[#fef08a] via-[#facc15] to-[#f59e0b] py-3 text-sm font-bold text-black hover:brightness-105 disabled:opacity-50 active:scale-[0.99] transition-all cursor-pointer"
+            className="tactile-btn min-h-[46px] w-full rounded-full bg-gradient-to-r from-[#fef08a] via-[#facc15] to-[#f59e0b] py-3 text-sm font-bold text-[#1A1715] dark:text-black hover:brightness-105 disabled:opacity-50 cursor-pointer"
           >
             {adding ? '...' : t.addCard}
           </button>
 
           {formError && (
-            <p role="alert" className="mt-2.5 text-xs text-[#fca5a5]">
+            <p role="alert" className="mt-2.5 text-xs text-rose-700 dark:text-[#fca5a5]">
               {formError}
             </p>
           )}
 
           {/* Utility Actions: Bulk Add + Auto Categorize + PDF + JSON + CSV */}
-          <div className="mt-5 space-y-2.5 border-t border-white/[0.08] pt-5">
+          <div className="mt-5 space-y-2.5 border-t border-[#1A1715]/10 dark:border-white/[0.08] pt-5">
             <button
               type="button"
               onClick={() => {
                 setShowBulk((s) => !s);
                 setBulkMessage(null);
               }}
-              className="flex min-h-[40px] w-full items-center justify-center gap-2 rounded-full border border-dashed border-white/25 bg-white/[0.03] py-2.5 text-xs font-medium text-[#fef08a] hover:bg-white/[0.06] transition-colors cursor-pointer"
+              className="tactile-btn flex min-h-[40px] w-full items-center justify-center gap-2 rounded-full border border-dashed border-[#1A1715]/22 bg-[#F1ECE1]/55 py-2.5 text-xs font-medium text-[#B45309] hover:bg-[#FEF3C7]/70 dark:border-white/25 dark:bg-white/[0.03] dark:text-[#fef08a] dark:hover:bg-white/[0.06] cursor-pointer"
             >
               <Layers className="h-3.5 w-3.5" aria-hidden="true" />
               <span>{t.bulkToggle}</span>
             </button>
 
             {showBulk && (
-              <div className="rounded-xl border border-white/15 bg-black/55 p-3.5">
-                <p className="mb-2 text-[11px] leading-relaxed text-white/75">
+              <div className="rounded-xl border border-[#1A1715]/12 bg-[#F1ECE1]/55 p-3.5 dark:border-white/15 dark:bg-black/55">
+                <p className="mb-2 text-[11px] leading-relaxed text-[#625B54] dark:text-white/75">
                   {t.bulkFormatHint}
                 </p>
                 <textarea
@@ -1617,14 +1626,14 @@ export const ManageTools = memo(function ManageTools({
                   value={bulkText}
                   onChange={(e) => setBulkText(e.target.value)}
                   placeholder="apple - سیب&#10;resilient - تاب‌آور"
-                  className="mb-2.5 w-full resize-y rounded-lg border border-white/15 bg-black/60 p-2.5 text-xs text-white placeholder:text-white/40 focus:border-[#facc15] focus:outline-none"
+                  className="mb-2.5 w-full resize-y rounded-lg border border-[#1A1715]/15 bg-[#FFFDF9] p-2.5 text-xs text-[#1A1715] placeholder:text-[#8A8177] focus:border-[#B45309] dark:border-white/15 dark:bg-black/60 dark:text-white dark:placeholder:text-white/40 dark:focus:border-[#facc15] focus:outline-none"
                 />
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
                     disabled={bulkBusy}
                     onClick={handleBulkSubmit}
-                    className="min-h-[38px] rounded-full bg-white py-2 text-xs font-semibold text-black hover:bg-white/90 disabled:opacity-50 cursor-pointer"
+                    className="tactile-btn-sm min-h-[38px] rounded-full bg-[#1A1715] py-2 text-xs font-semibold text-[#FFFDF9] hover:bg-[#1A1715]/90 dark:bg-white dark:text-black dark:hover:bg-white/90 disabled:opacity-50 cursor-pointer"
                   >
                     {bulkBusy ? '...' : t.bulkConfirm}
                   </button>
@@ -1635,13 +1644,13 @@ export const ManageTools = memo(function ManageTools({
                       setBulkText('');
                       setBulkMessage(null);
                     }}
-                    className="min-h-[38px] rounded-full border border-white/15 bg-white/[0.05] py-2 text-xs text-white/85 hover:bg-white/[0.1] cursor-pointer"
+                    className="tactile-btn-sm min-h-[38px] rounded-full border border-[#1A1715]/15 bg-[#FFFDF9] py-2 text-xs text-[#625B54] hover:bg-[#E7DFCE] hover:text-[#1A1715] dark:border-white/15 dark:bg-white/[0.05] dark:text-white/85 dark:hover:bg-white/[0.1] cursor-pointer"
                   >
                     {t.cancel}
                   </button>
                 </div>
                 {bulkMessage && (
-                  <p className="mt-2.5 text-xs text-[#fde047]">{bulkMessage}</p>
+                  <p className="mt-2.5 text-xs text-[#B45309] dark:text-[#fde047]">{bulkMessage}</p>
                 )}
               </div>
             )}
@@ -1650,24 +1659,24 @@ export const ManageTools = memo(function ManageTools({
               type="button"
               disabled={autoBusy}
               onClick={handleAutoCategorizeClick}
-              className="flex min-h-[40px] w-full items-center justify-center gap-2 rounded-full border border-dashed border-white/25 bg-white/[0.03] py-2.5 text-xs font-medium text-[#fbbf24] hover:bg-white/[0.06] disabled:opacity-50 transition-colors cursor-pointer"
+              className="tactile-btn flex min-h-[40px] w-full items-center justify-center gap-2 rounded-full border border-dashed border-[#1A1715]/22 bg-[#F1ECE1]/55 py-2.5 text-xs font-medium text-[#92400E] hover:bg-[#FEF3C7]/70 dark:border-white/25 dark:bg-white/[0.03] dark:text-[#fbbf24] dark:hover:bg-white/[0.06] disabled:opacity-50 cursor-pointer"
             >
               <Tags className="h-3.5 w-3.5" aria-hidden="true" />
               <span>{t.autoCategorizeBtn}</span>
             </button>
 
             {autoMsg && (
-              <p className="text-center text-xs text-white/75">{autoMsg}</p>
+              <p className="text-center text-xs text-[#625B54] dark:text-white/75">{autoMsg}</p>
             )}
 
             {/* Bulk Auto-Enrich Incomplete Cards */}
-            <div className="space-y-2 rounded-2xl border border-[#facc15]/20 bg-[#facc15]/[0.04] p-3">
+            <div className="space-y-2 rounded-2xl border border-[#B45309]/22 bg-[#FEF3C7]/45 p-3 dark:border-[#facc15]/20 dark:bg-[#facc15]/[0.04]">
               {!bulkEnrichRunning ? (
                 <button
                   type="button"
                   disabled={!isOnline || bulkEnrichCandidates.length === 0}
                   onClick={() => void handleStartBulkEnrich()}
-                  className="flex min-h-[40px] w-full items-center justify-center gap-2 rounded-full border border-[#facc15]/35 bg-[#facc15]/10 px-3 py-2 text-xs font-semibold text-[#fef08a] hover:bg-[#facc15]/20 disabled:cursor-not-allowed disabled:opacity-45 transition-colors cursor-pointer"
+                  className="tactile-btn flex min-h-[40px] w-full items-center justify-center gap-2 rounded-full border border-[#B45309]/30 bg-[#FEF3C7] px-3 py-2 text-xs font-semibold text-[#92400E] hover:bg-[#FDE68A]/80 dark:border-[#facc15]/35 dark:bg-[#facc15]/10 dark:text-[#fef08a] dark:hover:bg-[#facc15]/20 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
                 >
                   <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span>
@@ -1679,19 +1688,19 @@ export const ManageTools = memo(function ManageTools({
               ) : (
                 <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="font-semibold text-[#fef08a] font-mono-nums">
+                    <span className="font-semibold text-[#92400E] dark:text-[#fef08a] font-mono-nums">
                       {t.bulkEnrichProgress(bulkEnrichDone, bulkEnrichTotal)}
                     </span>
                     <button
                       type="button"
                       onClick={handlePauseBulkEnrich}
-                      className="inline-flex min-h-[30px] items-center gap-1 rounded-full border border-white/20 bg-white/[0.08] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-white/[0.15] cursor-pointer"
+                      className="tactile-btn-sm inline-flex min-h-[30px] items-center gap-1 rounded-full border border-[#1A1715]/15 bg-[#FFFDF9] px-2.5 py-1 text-[11px] font-medium text-[#1A1715] hover:bg-[#F1ECE1] dark:border-white/20 dark:bg-white/[0.08] dark:text-white dark:hover:bg-white/[0.15] cursor-pointer"
                     >
                       <Pause className="h-3 w-3" aria-hidden="true" />
                       <span>{t.bulkEnrichPause}</span>
                     </button>
                   </div>
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#1A1715]/10 dark:bg-white/10">
                     <div
                       style={{
                         width: `${
@@ -1700,10 +1709,10 @@ export const ManageTools = memo(function ManageTools({
                             : 0
                         }%`,
                       }}
-                      className="h-full rounded-full bg-gradient-to-r from-[#fde047] to-[#f59e0b] transition-all duration-300"
+                      className="h-full rounded-full bg-gradient-to-r from-[#D97706] to-[#F59E0B] dark:from-[#fde047] dark:to-[#f59e0b] transition-all duration-300"
                     />
                   </div>
-                  <p className="text-[11px] text-white/75 font-mono-nums">
+                  <p className="text-[11px] text-[#625B54] dark:text-white/75 font-mono-nums">
                     {bulkEnrichWaitSecs > 0
                       ? t.bulkEnrichRateLimitWait(bulkEnrichWaitSecs)
                       : t.bulkEnrichCounts(bulkEnrichEnriched, bulkEnrichSkipped)}
@@ -1712,13 +1721,13 @@ export const ManageTools = memo(function ManageTools({
               )}
 
               {!isOnline && (
-                <p className="text-center text-[11px] text-amber-300/90">
+                <p className="text-center text-[11px] text-[#92400E] dark:text-amber-300/90">
                   {t.bulkEnrichOfflineNotice}
                 </p>
               )}
 
               {bulkEnrichNotice && (
-                <p className="text-center text-[11px] text-white/80">
+                <p className="text-center text-[11px] text-[#625B54] dark:text-white/80">
                   {bulkEnrichNotice}
                 </p>
               )}
@@ -1727,7 +1736,7 @@ export const ManageTools = memo(function ManageTools({
                 <button
                   type="button"
                   onClick={handleRetrySkippedEnrich}
-                  className="flex min-h-[32px] w-full items-center justify-center gap-1.5 rounded-full border border-white/12 bg-white/[0.03] px-3 py-1 text-[11px] text-white/75 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
+                  className="tactile-btn-sm flex min-h-[32px] w-full items-center justify-center gap-1.5 rounded-full border border-[#1A1715]/12 bg-[#FFFDF9]/80 px-3 py-1 text-[11px] text-[#625B54] hover:bg-[#F1ECE1] hover:text-[#1A1715] dark:border-white/12 dark:bg-white/[0.03] dark:text-white/75 dark:hover:bg-white/[0.08] dark:hover:text-white cursor-pointer"
                 >
                   <RefreshCw className="h-3 w-3" aria-hidden="true" />
                   <span>{t.bulkEnrichRetrySkipped(noExtraIds.size)}</span>
@@ -1738,7 +1747,7 @@ export const ManageTools = memo(function ManageTools({
             <button
               type="button"
               onClick={onExportPdf}
-              className="flex min-h-[40px] w-full items-center justify-center gap-2 rounded-full border border-white/15 bg-white/[0.04] py-2.5 text-xs font-medium text-white/90 hover:bg-white/[0.1] hover:text-white transition-colors cursor-pointer"
+              className="tactile-btn flex min-h-[40px] w-full items-center justify-center gap-2 rounded-full border border-[#1A1715]/15 bg-[#F1ECE1]/60 py-2.5 text-xs font-medium text-[#1A1715]/90 hover:bg-[#E7DFCE] hover:text-[#1A1715] dark:border-white/15 dark:bg-white/[0.04] dark:text-white/90 dark:hover:bg-white/[0.1] dark:hover:text-white cursor-pointer"
             >
               <FileDown className="h-3.5 w-3.5" aria-hidden="true" />
               <span>{t.exportPdf}</span>
@@ -1749,7 +1758,7 @@ export const ManageTools = memo(function ManageTools({
                 type="button"
                 disabled={cards.length === 0}
                 onClick={() => exportCardsAsJson(cards)}
-                className="flex min-h-[38px] items-center justify-center gap-1.5 rounded-full border border-white/15 bg-white/[0.04] px-3 py-2 text-xs font-medium text-white/90 hover:bg-white/[0.1] hover:text-white disabled:opacity-40 transition-colors cursor-pointer whitespace-nowrap"
+                className="tactile-btn-sm flex min-h-[38px] items-center justify-center gap-1.5 rounded-full border border-[#1A1715]/15 bg-[#F1ECE1]/60 px-3 py-2 text-xs font-medium text-[#1A1715]/90 hover:bg-[#E7DFCE] hover:text-[#1A1715] dark:border-white/15 dark:bg-white/[0.04] dark:text-white/90 dark:hover:bg-white/[0.1] dark:hover:text-white disabled:opacity-40 cursor-pointer whitespace-nowrap"
               >
                 <DatabaseBackup className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{t.backupJson}</span>
@@ -1758,7 +1767,7 @@ export const ManageTools = memo(function ManageTools({
                 type="button"
                 disabled={cards.length === 0}
                 onClick={() => exportCardsAsCsv(cards)}
-                className="flex min-h-[38px] items-center justify-center gap-1.5 rounded-full border border-white/15 bg-white/[0.04] px-3 py-2 text-xs font-medium text-white/90 hover:bg-white/[0.1] hover:text-white disabled:opacity-40 transition-colors cursor-pointer whitespace-nowrap"
+                className="tactile-btn-sm flex min-h-[38px] items-center justify-center gap-1.5 rounded-full border border-[#1A1715]/15 bg-[#F1ECE1]/60 px-3 py-2 text-xs font-medium text-[#1A1715]/90 hover:bg-[#E7DFCE] hover:text-[#1A1715] dark:border-white/15 dark:bg-white/[0.04] dark:text-white/90 dark:hover:bg-white/[0.1] dark:hover:text-white disabled:opacity-40 cursor-pointer whitespace-nowrap"
               >
                 <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{t.exportCsv}</span>
@@ -1771,8 +1780,8 @@ export const ManageTools = memo(function ManageTools({
         <div id="library-section" className="scroll-mt-24 lg:col-span-7">
           <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
-              <h2 className="text-base font-semibold text-white">{t.libraryTitle}</h2>
-              <p className="mt-0.5 text-xs font-medium text-white/75 font-mono-nums">
+              <h2 className="text-base font-semibold text-[#1A1715] dark:text-white">{t.libraryTitle}</h2>
+              <p className="mt-0.5 text-xs font-medium text-[#625B54] dark:text-white/75 font-mono-nums">
                 {t.cardsCount(filteredCount)}
                 {filteredCount !== cards.length ? ` / ${cards.length}` : ''}
               </p>
@@ -1783,12 +1792,12 @@ export const ManageTools = memo(function ManageTools({
               className="library-search-wrap group w-full sm:w-64"
               data-active={searchQuery.trim().length > 0 ? 'true' : 'false'}
             >
-              <div className="relative rounded-full bg-[#090c14]">
+              <div className="relative rounded-full bg-[#FFFDF9] dark:bg-[#090c14]">
                 <Search
                   className={`pointer-events-none absolute top-1/2 start-3 h-3.5 w-3.5 -translate-y-1/2 transition-all duration-200 ${
                     searchQuery.trim().length > 0
-                      ? 'scale-105 text-[#fde047] drop-shadow-[0_0_6px_rgba(250,204,21,0.7)]'
-                      : 'text-white/65 group-focus-within:scale-105 group-focus-within:text-[#fde047] group-focus-within:drop-shadow-[0_0_6px_rgba(250,204,21,0.7)]'
+                      ? 'scale-105 text-[#B45309] dark:text-[#fde047] drop-shadow-[0_0_6px_rgba(217,119,6,0.45)] dark:drop-shadow-[0_0_6px_rgba(250,204,21,0.7)]'
+                      : 'text-[#8A8177] group-focus-within:scale-105 group-focus-within:text-[#B45309] dark:text-white/65 dark:group-focus-within:text-[#fde047] dark:group-focus-within:drop-shadow-[0_0_6px_rgba(250,204,21,0.7)]'
                   }`}
                   aria-hidden="true"
                 />
@@ -1797,7 +1806,7 @@ export const ManageTools = memo(function ManageTools({
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder={t.searchPlaceholder}
-                  className="min-h-[38px] w-full rounded-full bg-white/[0.04] py-2 ps-9 pe-3 text-xs text-white placeholder:text-white/60 focus:outline-none"
+                  className="min-h-[38px] w-full rounded-full bg-[#F1ECE1]/45 py-2 ps-9 pe-3 text-xs text-[#1A1715] placeholder:text-[#8A8177] dark:bg-white/[0.04] dark:text-white dark:placeholder:text-white/60 focus:outline-none"
                 />
               </div>
             </div>
@@ -1809,7 +1818,7 @@ export const ManageTools = memo(function ManageTools({
               aria-label={t.categoryFieldLabel}
               value={libCategoryFilter}
               onChange={(e) => setLibCategoryFilter(e.target.value)}
-              className="min-h-[38px] rounded-xl border border-white/20 bg-[#0c0e16] px-3 py-1.5 text-xs font-medium text-white focus:border-[#facc15] focus:outline-none"
+              className="min-h-[38px] rounded-xl border border-[#1A1715]/16 bg-[#FFFDF9] px-3 py-1.5 text-xs font-medium text-[#1A1715] focus:border-[#B45309] dark:border-white/20 dark:bg-[#0c0e16] dark:text-white dark:focus:border-[#facc15] focus:outline-none"
             >
               <option value="__all__">{t.filterCategoryAll}</option>
               {categories.map((cat) => (
@@ -1824,7 +1833,7 @@ export const ManageTools = memo(function ManageTools({
               aria-label={t.statusAll}
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
-              className="min-h-[38px] rounded-xl border border-white/20 bg-[#0c0e16] px-3 py-1.5 text-xs font-medium text-white focus:border-[#facc15] focus:outline-none"
+              className="min-h-[38px] rounded-xl border border-[#1A1715]/16 bg-[#FFFDF9] px-3 py-1.5 text-xs font-medium text-[#1A1715] focus:border-[#B45309] dark:border-white/20 dark:bg-[#0c0e16] dark:text-white dark:focus:border-[#facc15] focus:outline-none"
             >
               <option value="all">{t.statusAll}</option>
               <option value="due">{t.statusDue}</option>
@@ -1838,7 +1847,7 @@ export const ManageTools = memo(function ManageTools({
               aria-label={t.sortNewest}
               value={sortOption}
               onChange={(e) => setSortOption(e.target.value as SortOption)}
-              className="min-h-[38px] rounded-xl border border-white/20 bg-[#0c0e16] px-3 py-1.5 text-xs font-medium text-white focus:border-[#facc15] focus:outline-none"
+              className="min-h-[38px] rounded-xl border border-[#1A1715]/16 bg-[#FFFDF9] px-3 py-1.5 text-xs font-medium text-[#1A1715] focus:border-[#B45309] dark:border-white/20 dark:bg-[#0c0e16] dark:text-white dark:focus:border-[#facc15] focus:outline-none"
             >
               <option value="newest">{t.sortNewest}</option>
               <option value="az">{t.sortAZ}</option>
@@ -1848,23 +1857,23 @@ export const ManageTools = memo(function ManageTools({
           </div>
 
           {groupedCards.length === 0 ? (
-            <div className="rounded-2xl border border-white/12 bg-white/[0.03] p-10 text-center text-sm text-white/75">
+            <div className="rounded-2xl border border-[#1A1715]/10 bg-[#FFFDF9] p-10 text-center text-sm text-[#625B54] dark:border-white/12 dark:bg-white/[0.03] dark:text-white/75">
               {hasFiltersActive ? t.searchNoResults : t.hintNoCards}
             </div>
           ) : (
             <div className="space-y-6">
               {visibleGroups.map((group) => (
                 <div key={group.category}>
-                  <div className="mb-2 flex items-center justify-between border-b border-white/15 pb-2 text-xs">
-                    <span className="font-semibold text-[#fef08a]">
+                  <div className="mb-2 flex items-center justify-between border-b border-[#1A1715]/14 dark:border-white/15 pb-2 text-xs">
+                    <span className="font-semibold text-[#B45309] dark:text-[#fef08a]">
                       {group.category}
                     </span>
-                    <span className="font-mono-nums font-medium text-white/80">
+                    <span className="font-mono-nums font-medium text-[#625B54] dark:text-white/80">
                       {group.total}
                     </span>
                   </div>
 
-                  <div className="divide-y divide-white/[0.08]">
+                  <div className="divide-y divide-[#1A1715]/[0.08] dark:divide-white/[0.08]">
                     {group.items.map((card) => {
                       const rowStage = getYellowStageStyle(card.reviewCount);
                       const isMastered = Boolean(card.mastered);
@@ -1882,40 +1891,40 @@ export const ManageTools = memo(function ManageTools({
                                 aria-hidden="true"
                                 style={{
                                   backgroundColor: isMastered
-                                    ? '#7dd3fc'
+                                    ? '#0284c7'
                                     : rowStage.mid,
                                   boxShadow: isMastered
-                                    ? '0 0 8px rgba(56,189,248,0.85)'
+                                    ? '0 0 8px rgba(56,189,248,0.65)'
                                     : `0 0 8px ${rowStage.glow}`,
                                 }}
                                 className="h-2.5 w-2.5 shrink-0 rounded-full"
                               />
                               <span
                                 dir="ltr"
-                                className="font-semibold text-white text-sm sm:text-[15px]"
+                                className="font-semibold text-[#1A1715] dark:text-white text-sm sm:text-[15px]"
                               >
                                 {card.word}
                               </span>
                               {card.phonetic && (
                                 <span
                                   dir="ltr"
-                                  className="font-mono-nums text-[11px] text-white/65"
+                                  className="font-mono-nums text-[11px] text-[#8A8177] dark:text-white/65"
                                 >
                                   {card.phonetic}
                                 </span>
                               )}
-                              <span aria-hidden="true" className="text-white/40">
+                              <span aria-hidden="true" className="text-[#8A8177]/65 dark:text-white/40">
                                 —
                               </span>
-                              <span dir="auto" className="text-sm text-white/85">
+                              <span dir="auto" className="text-sm text-[#625B54] dark:text-white/85">
                                 {card.meaning}
                               </span>
-                              <span aria-hidden="true" className="text-white/35 text-xs">
+                              <span aria-hidden="true" className="text-[#8A8177]/60 dark:text-white/35 text-xs">
                                 ·
                               </span>
                               <span
                                 className={`font-mono-nums text-xs font-semibold ${
-                                  isMastered ? 'text-sky-300' : 'text-[#fde047]'
+                                  isMastered ? 'text-[#0369A1] dark:text-sky-300' : 'text-[#B45309] dark:text-[#fde047]'
                                 }`}
                               >
                                 {isMastered
@@ -1923,17 +1932,17 @@ export const ManageTools = memo(function ManageTools({
                                   : `${card.reviewCount || 0}/${MASTERY_THRESHOLD}`}
                               </span>
                               {isMastered && (
-                                <span className="text-[11px] font-medium text-sky-300">
+                                <span className="text-[11px] font-medium text-[#0369A1] dark:text-sky-300">
                                   · {t.masteredBadge}
                                 </span>
                               )}
                               {isDue && (
-                                <span className="text-[11px] font-medium text-amber-300">
+                                <span className="text-[11px] font-medium text-[#92400E] dark:text-amber-300">
                                   · {t.dueNowBadge}
                                 </span>
                               )}
                               {(card.lapseCount || 0) > 0 && (
-                                <span className="text-[11px] text-rose-300 font-mono-nums">
+                                <span className="text-[11px] text-rose-700 dark:text-rose-300 font-mono-nums">
                                   · {t.lapsesCount(card.lapseCount || 0)}
                                 </span>
                               )}
@@ -1942,7 +1951,7 @@ export const ManageTools = memo(function ManageTools({
                             {card.example && (
                               <p
                                 dir="auto"
-                                className="mt-1 truncate text-xs text-white/60 italic"
+                                className="mt-1 truncate text-xs text-[#8A8177] dark:text-white/60 italic"
                               >
                                 “{card.example}”
                               </p>
@@ -1954,7 +1963,7 @@ export const ManageTools = memo(function ManageTools({
                               type="button"
                               onClick={() => speakWord(card.word)}
                               aria-label={t.pronounceAria}
-                              className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-white/75 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
+                              className="tactile-btn-sm inline-flex h-10 w-10 items-center justify-center rounded-lg text-[#625B54] hover:bg-[#1A1715]/[0.06] hover:text-[#1A1715] dark:text-white/75 dark:hover:bg-white/[0.08] dark:hover:text-white cursor-pointer"
                             >
                               <Volume2 className="h-4 w-4" aria-hidden="true" />
                             </button>
@@ -1966,7 +1975,7 @@ export const ManageTools = memo(function ManageTools({
                                 onClick={() => void handleQuickEnrichRow(card)}
                                 aria-label={t.enrichRowAria}
                                 title={t.enrichRowAria}
-                                className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-[#fde047]/85 hover:bg-white/[0.08] hover:text-[#fef08a] disabled:opacity-50 transition-colors cursor-pointer"
+                                className="tactile-btn-sm inline-flex h-10 w-10 items-center justify-center rounded-lg text-[#B45309] hover:bg-[#FEF3C7] hover:text-[#92400E] dark:text-[#fde047]/85 dark:hover:bg-white/[0.08] dark:hover:text-[#fef08a] disabled:opacity-50 cursor-pointer"
                               >
                                 {enrichingRowId === card.id ? (
                                   <Loader2
@@ -1988,7 +1997,7 @@ export const ManageTools = memo(function ManageTools({
                                   ?.scrollIntoView({ behavior: 'smooth' });
                               }}
                               aria-label={t.focusAria}
-                              className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-white/75 hover:bg-white/[0.08] hover:text-[#fde047] transition-colors cursor-pointer"
+                              className="tactile-btn-sm inline-flex h-10 w-10 items-center justify-center rounded-lg text-[#625B54] hover:bg-[#1A1715]/[0.06] hover:text-[#B45309] dark:text-white/75 dark:hover:bg-white/[0.08] dark:hover:text-[#fde047] cursor-pointer"
                             >
                               <Orbit className="h-4 w-4" aria-hidden="true" />
                             </button>
@@ -1997,7 +2006,7 @@ export const ManageTools = memo(function ManageTools({
                               type="button"
                               onClick={() => openEditModal(card)}
                               aria-label={t.editAria}
-                              className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-white/75 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
+                              className="tactile-btn-sm inline-flex h-10 w-10 items-center justify-center rounded-lg text-[#625B54] hover:bg-[#1A1715]/[0.06] hover:text-[#1A1715] dark:text-white/75 dark:hover:bg-white/[0.08] dark:hover:text-white cursor-pointer"
                             >
                               <Pencil className="h-4 w-4" aria-hidden="true" />
                             </button>
@@ -2006,7 +2015,7 @@ export const ManageTools = memo(function ManageTools({
                               type="button"
                               onClick={() => void onDeleteCard(card.id)}
                               aria-label={t.deleteAria}
-                              className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-white/75 hover:bg-[#eb6052]/20 hover:text-[#fca5a5] transition-colors cursor-pointer"
+                              className="tactile-btn-sm inline-flex h-10 w-10 items-center justify-center rounded-lg text-[#625B54] hover:bg-rose-500/12 hover:text-rose-700 dark:text-white/75 dark:hover:bg-[#eb6052]/20 dark:hover:text-[#fca5a5] cursor-pointer"
                             >
                               <Trash2 className="h-4 w-4" aria-hidden="true" />
                             </button>
@@ -2025,14 +2034,14 @@ export const ManageTools = memo(function ManageTools({
                     onClick={() =>
                       setVisibleCount((prev) => prev + INITIAL_VISIBLE_COUNT)
                     }
-                    className="min-h-[40px] rounded-full border border-white/20 bg-white/[0.06] px-5 py-2 text-xs font-semibold text-white hover:bg-white/[0.12] transition-colors cursor-pointer"
+                    className="tactile-btn min-h-[40px] rounded-full border border-[#1A1715]/16 bg-[#FFFDF9] px-5 py-2 text-xs font-semibold text-[#1A1715] hover:bg-[#F1ECE1] dark:border-white/20 dark:bg-white/[0.06] dark:text-white dark:hover:bg-white/[0.12] cursor-pointer"
                   >
                     {t.showMoreRemaining(hiddenCount)}
                   </button>
                   <button
                     type="button"
                     onClick={() => setVisibleCount(filteredCount)}
-                    className="min-h-[40px] rounded-full border border-[#facc15]/35 bg-[#facc15]/10 px-4 py-2 text-xs font-medium text-[#fef08a] hover:bg-[#facc15]/20 transition-colors cursor-pointer"
+                    className="tactile-btn-sm min-h-[40px] rounded-full border border-[#B45309]/30 bg-[#FEF3C7] px-4 py-2 text-xs font-medium text-[#92400E] hover:bg-[#FDE68A]/85 dark:border-[#facc15]/35 dark:bg-[#facc15]/10 dark:text-[#fef08a] dark:hover:bg-[#facc15]/20 cursor-pointer"
                   >
                     {t.showAllBtn}
                   </button>
@@ -2054,30 +2063,30 @@ export const ManageTools = memo(function ManageTools({
               setEditingCard(null);
             }
           }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 pt-[calc(1rem+env(safe-area-inset-top))] pb-[calc(1rem+env(safe-area-inset-bottom))] backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#1A1715]/45 dark:bg-black/75 p-4 pt-[calc(1rem+env(safe-area-inset-top))] pb-[calc(1rem+env(safe-area-inset-bottom))] backdrop-blur-sm"
         >
-          <div className="liquid-glass max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-3xl bg-[#090b12]/95 p-5 sm:p-6 shadow-[0_24px_80px_rgba(0,0,0,0.9)]">
+          <div className="liquid-glass max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-3xl bg-[#FFFDF9]/98 p-5 sm:p-6 shadow-[0_24px_80px_rgba(26,23,21,0.22)] dark:bg-[#090b12]/95 dark:shadow-[0_24px_80px_rgba(0,0,0,0.9)]">
             <div className="mb-4 flex items-center justify-between gap-3">
-              <h3 className="text-base font-semibold text-white">
+              <h3 className="text-base font-semibold text-[#1A1715] dark:text-white">
                 {t.editCardTitle}
               </h3>
               <button
                 type="button"
                 onClick={() => setEditingCard(null)}
                 aria-label={t.closeCard}
-                className="inline-flex h-9 w-9 items-center justify-center rounded-full text-white/75 hover:bg-white/10 hover:text-white cursor-pointer"
+                className="tactile-btn-sm inline-flex h-9 w-9 items-center justify-center rounded-full text-[#625B54] hover:bg-[#1A1715]/[0.06] hover:text-[#1A1715] dark:text-white/75 dark:hover:bg-white/10 dark:hover:text-white cursor-pointer"
               >
                 <X className="h-4 w-4" aria-hidden="true" />
               </button>
             </div>
 
             {/* Auto-enrich button inside modal */}
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#facc15]/25 bg-[#facc15]/10 px-3 py-2">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#B45309]/25 bg-[#FEF3C7]/70 px-3 py-2 dark:border-[#facc15]/25 dark:bg-[#facc15]/10">
               <button
                 type="button"
                 disabled={editEnriching || !editWord.trim()}
                 onClick={() => void handleAutoEnrichInModal()}
-                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#fef08a] hover:text-white disabled:opacity-50 cursor-pointer"
+                className="tactile-btn-sm inline-flex items-center gap-1.5 text-xs font-semibold text-[#92400E] hover:text-[#1A1715] dark:text-[#fef08a] dark:hover:text-white disabled:opacity-50 cursor-pointer"
               >
                 {editEnriching ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -2089,7 +2098,7 @@ export const ManageTools = memo(function ManageTools({
                 </span>
               </button>
               {editEnrichMsg && (
-                <span className="text-[11px] text-white/85">{editEnrichMsg}</span>
+                <span className="text-[11px] text-[#625B54] dark:text-white/85">{editEnrichMsg}</span>
               )}
             </div>
 
@@ -2098,7 +2107,7 @@ export const ManageTools = memo(function ManageTools({
                 <div>
                   <label
                     htmlFor="edit-word"
-                    className="mb-1 block text-white/80"
+                    className="mb-1 block text-[#625B54] dark:text-white/80"
                   >
                     {t.wordFieldLabel}
                   </label>
@@ -2108,13 +2117,13 @@ export const ManageTools = memo(function ManageTools({
                     dir="ltr"
                     value={editWord}
                     onChange={(e) => setEditWord(e.target.value)}
-                    className="w-full rounded-xl border border-white/20 bg-black/55 px-3 py-2 text-sm text-white focus:border-[#facc15] focus:outline-none"
+                    className="w-full rounded-xl border border-[#1A1715]/16 bg-[#F1ECE1]/60 px-3 py-2 text-sm text-[#1A1715] focus:border-[#B45309] dark:border-white/20 dark:bg-black/55 dark:text-white dark:focus:border-[#facc15] focus:outline-none"
                   />
                 </div>
                 <div>
                   <label
                     htmlFor="edit-category"
-                    className="mb-1 block text-white/80"
+                    className="mb-1 block text-[#625B54] dark:text-white/80"
                   >
                     {t.categoryFieldLabel}
                   </label>
@@ -2122,7 +2131,7 @@ export const ManageTools = memo(function ManageTools({
                     id="edit-category"
                     value={editCategory}
                     onChange={(e) => setEditCategory(e.target.value)}
-                    className="w-full rounded-xl border border-white/20 bg-[#0b0d14] px-3 py-2.5 text-xs text-white focus:border-[#facc15] focus:outline-none"
+                    className="w-full rounded-xl border border-[#1A1715]/16 bg-[#FFFDF9] px-3 py-2.5 text-xs text-[#1A1715] focus:border-[#B45309] dark:border-white/20 dark:bg-[#0b0d14] dark:text-white dark:focus:border-[#facc15] focus:outline-none"
                   >
                     <option value="">{t.noCategory}</option>
                     {categories.map((cat) => (
@@ -2137,7 +2146,7 @@ export const ManageTools = memo(function ManageTools({
               <div>
                 <label
                   htmlFor="edit-meaning"
-                  className="mb-1 block text-white/80"
+                  className="mb-1 block text-[#625B54] dark:text-white/80"
                 >
                   {t.meaningFieldLabel}
                 </label>
@@ -2147,7 +2156,7 @@ export const ManageTools = memo(function ManageTools({
                   dir="auto"
                   value={editMeaning}
                   onChange={(e) => setEditMeaning(e.target.value)}
-                  className="w-full rounded-xl border border-white/20 bg-black/55 px-3 py-2 text-sm text-white focus:border-[#facc15] focus:outline-none"
+                  className="w-full rounded-xl border border-[#1A1715]/16 bg-[#F1ECE1]/60 px-3 py-2 text-sm text-[#1A1715] focus:border-[#B45309] dark:border-white/20 dark:bg-black/55 dark:text-white dark:focus:border-[#facc15] focus:outline-none"
                 />
               </div>
 
@@ -2155,7 +2164,7 @@ export const ManageTools = memo(function ManageTools({
                 <div>
                   <label
                     htmlFor="edit-phonetic"
-                    className="mb-1 block text-white/80"
+                    className="mb-1 block text-[#625B54] dark:text-white/80"
                   >
                     {t.phoneticLabel}
                   </label>
@@ -2166,13 +2175,13 @@ export const ManageTools = memo(function ManageTools({
                     value={editPhonetic}
                     onChange={(e) => setEditPhonetic(e.target.value)}
                     placeholder={t.phoneticPlaceholder}
-                    className="w-full rounded-xl border border-white/20 bg-black/55 px-3 py-2 text-xs text-white placeholder:text-white/45 focus:border-[#facc15] focus:outline-none"
+                    className="w-full rounded-xl border border-[#1A1715]/16 bg-[#F1ECE1]/60 px-3 py-2 text-xs text-[#1A1715] placeholder:text-[#8A8177] focus:border-[#B45309] dark:border-white/20 dark:bg-black/55 dark:text-white dark:placeholder:text-white/45 dark:focus:border-[#facc15] focus:outline-none"
                   />
                 </div>
                 <div>
                   <label
                     htmlFor="edit-pos"
-                    className="mb-1 block text-white/80"
+                    className="mb-1 block text-[#625B54] dark:text-white/80"
                   >
                     {t.partOfSpeechLabel}
                   </label>
@@ -2183,7 +2192,7 @@ export const ManageTools = memo(function ManageTools({
                     value={editPos}
                     onChange={(e) => setEditPos(e.target.value)}
                     placeholder={t.partOfSpeechPlaceholder}
-                    className="w-full rounded-xl border border-white/20 bg-black/55 px-3 py-2 text-xs text-white placeholder:text-white/45 focus:border-[#facc15] focus:outline-none"
+                    className="w-full rounded-xl border border-[#1A1715]/16 bg-[#F1ECE1]/60 px-3 py-2 text-xs text-[#1A1715] placeholder:text-[#8A8177] focus:border-[#B45309] dark:border-white/20 dark:bg-black/55 dark:text-white dark:placeholder:text-white/45 dark:focus:border-[#facc15] focus:outline-none"
                   />
                 </div>
               </div>
@@ -2191,7 +2200,7 @@ export const ManageTools = memo(function ManageTools({
               <div>
                 <label
                   htmlFor="edit-example"
-                  className="mb-1 block text-white/80"
+                  className="mb-1 block text-[#625B54] dark:text-white/80"
                 >
                   {t.exampleLabel}
                 </label>
@@ -2202,7 +2211,7 @@ export const ManageTools = memo(function ManageTools({
                   value={editExample}
                   onChange={(e) => setEditExample(e.target.value)}
                   placeholder={t.examplePlaceholder}
-                  className="w-full rounded-xl border border-white/20 bg-black/55 px-3 py-2 text-xs text-white placeholder:text-white/45 focus:border-[#facc15] focus:outline-none"
+                  className="w-full rounded-xl border border-[#1A1715]/16 bg-[#F1ECE1]/60 px-3 py-2 text-xs text-[#1A1715] placeholder:text-[#8A8177] focus:border-[#B45309] dark:border-white/20 dark:bg-black/55 dark:text-white dark:placeholder:text-white/45 dark:focus:border-[#facc15] focus:outline-none"
                 />
               </div>
 
@@ -2210,7 +2219,7 @@ export const ManageTools = memo(function ManageTools({
               <div>
                 <label
                   htmlFor="edit-syn-input"
-                  className="mb-1 block text-white/80"
+                  className="mb-1 block text-[#625B54] dark:text-white/80"
                 >
                   {t.synonyms}
                 </label>
@@ -2220,7 +2229,7 @@ export const ManageTools = memo(function ManageTools({
                       <span
                         key={syn}
                         dir="ltr"
-                        className="inline-flex items-center gap-1 rounded-md border border-[#facc15]/35 bg-[#facc15]/12 px-2 py-0.5 text-[11px] text-[#fef08a]"
+                        className="inline-flex items-center gap-1 rounded-md border border-[#B45309]/25 bg-[#FEF3C7] px-2 py-0.5 text-[11px] text-[#92400E] dark:border-[#facc15]/35 dark:bg-[#facc15]/12 dark:text-[#fef08a]"
                       >
                         <span>{syn}</span>
                         <button
@@ -2229,7 +2238,7 @@ export const ManageTools = memo(function ManageTools({
                             setEditSynonyms((prev) => prev.filter((x) => x !== syn))
                           }
                           aria-label={`${t.deleteAria} ${syn}`}
-                          className="text-[#fef08a]/75 hover:text-white cursor-pointer"
+                          className="tactile-btn-sm text-[#92400E]/75 hover:text-[#1A1715] dark:text-[#fef08a]/75 dark:hover:text-white cursor-pointer"
                         >
                           <X className="h-3 w-3" aria-hidden="true" />
                         </button>
@@ -2251,12 +2260,12 @@ export const ManageTools = memo(function ManageTools({
                       }
                     }}
                     placeholder={t.synonymsInputPlaceholder}
-                    className="flex-1 rounded-lg border border-white/20 bg-black/55 px-3 py-1.5 text-xs text-white placeholder:text-white/45 focus:border-[#facc15] focus:outline-none"
+                    className="flex-1 rounded-lg border border-[#1A1715]/16 bg-[#F1ECE1]/60 px-3 py-1.5 text-xs text-[#1A1715] placeholder:text-[#8A8177] focus:border-[#B45309] dark:border-white/20 dark:bg-black/55 dark:text-white dark:placeholder:text-white/45 dark:focus:border-[#facc15] focus:outline-none"
                   />
                   <button
                     type="button"
                     onClick={commitEditSyn}
-                    className="rounded-lg border border-white/20 bg-white/[0.06] px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-white/[0.12] cursor-pointer"
+                    className="tactile-btn-sm rounded-lg border border-[#1A1715]/16 bg-[#F1ECE1] px-2.5 py-1.5 text-[11px] font-medium text-[#1A1715] hover:bg-[#E7DFCE] dark:border-white/20 dark:bg-white/[0.06] dark:text-white dark:hover:bg-white/[0.12] cursor-pointer"
                   >
                     {t.addTagBtn}
                   </button>
@@ -2267,7 +2276,7 @@ export const ManageTools = memo(function ManageTools({
               <div>
                 <label
                   htmlFor="edit-ant-input"
-                  className="mb-1 block text-white/80"
+                  className="mb-1 block text-[#625B54] dark:text-white/80"
                 >
                   {t.antonymsLabel}
                 </label>
@@ -2277,7 +2286,7 @@ export const ManageTools = memo(function ManageTools({
                       <span
                         key={ant}
                         dir="ltr"
-                        className="inline-flex items-center gap-1 rounded-md border border-sky-400/35 bg-sky-400/12 px-2 py-0.5 text-[11px] text-sky-200"
+                        className="inline-flex items-center gap-1 rounded-md border border-[#0369A1]/25 bg-[#E0F2FE] px-2 py-0.5 text-[11px] text-[#0369A1] dark:border-sky-400/35 dark:bg-sky-400/12 dark:text-sky-200"
                       >
                         <span>{ant}</span>
                         <button
@@ -2286,7 +2295,7 @@ export const ManageTools = memo(function ManageTools({
                             setEditAntonyms((prev) => prev.filter((x) => x !== ant))
                           }
                           aria-label={`${t.deleteAria} ${ant}`}
-                          className="text-sky-200/75 hover:text-white cursor-pointer"
+                          className="tactile-btn-sm text-[#0369A1]/75 hover:text-[#1A1715] dark:text-sky-200/75 dark:hover:text-white cursor-pointer"
                         >
                           <X className="h-3 w-3" aria-hidden="true" />
                         </button>
@@ -2308,12 +2317,12 @@ export const ManageTools = memo(function ManageTools({
                       }
                     }}
                     placeholder={t.antonymsInputPlaceholder}
-                    className="flex-1 rounded-lg border border-white/20 bg-black/55 px-3 py-1.5 text-xs text-white placeholder:text-white/45 focus:border-[#facc15] focus:outline-none"
+                    className="flex-1 rounded-lg border border-[#1A1715]/16 bg-[#F1ECE1]/60 px-3 py-1.5 text-xs text-[#1A1715] placeholder:text-[#8A8177] focus:border-[#B45309] dark:border-white/20 dark:bg-black/55 dark:text-white dark:placeholder:text-white/45 dark:focus:border-[#facc15] focus:outline-none"
                   />
                   <button
                     type="button"
                     onClick={commitEditAnt}
-                    className="rounded-lg border border-white/20 bg-white/[0.06] px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-white/[0.12] cursor-pointer"
+                    className="tactile-btn-sm rounded-lg border border-[#1A1715]/16 bg-[#F1ECE1] px-2.5 py-1.5 text-[11px] font-medium text-[#1A1715] hover:bg-[#E7DFCE] dark:border-white/20 dark:bg-white/[0.06] dark:text-white dark:hover:bg-white/[0.12] cursor-pointer"
                   >
                     {t.addTagBtn}
                   </button>
@@ -2323,7 +2332,7 @@ export const ManageTools = memo(function ManageTools({
               <div>
                 <label
                   htmlFor="edit-notes"
-                  className="mb-1 block text-white/80"
+                  className="mb-1 block text-[#625B54] dark:text-white/80"
                 >
                   {t.notesLabel}
                 </label>
@@ -2334,12 +2343,12 @@ export const ManageTools = memo(function ManageTools({
                   value={editNotes}
                   onChange={(e) => setEditNotes(e.target.value)}
                   placeholder={t.notesPlaceholder}
-                  className="w-full resize-y rounded-xl border border-white/20 bg-black/55 px-3 py-2 text-xs text-white placeholder:text-white/45 focus:border-[#facc15] focus:outline-none"
+                  className="w-full resize-y rounded-xl border border-[#1A1715]/16 bg-[#F1ECE1]/60 px-3 py-2 text-xs text-[#1A1715] placeholder:text-[#8A8177] focus:border-[#B45309] dark:border-white/20 dark:bg-black/55 dark:text-white dark:placeholder:text-white/45 dark:focus:border-[#facc15] focus:outline-none"
                 />
               </div>
 
               {editError && (
-                <p role="alert" className="text-xs text-[#fca5a5]">
+                <p role="alert" className="text-xs text-rose-700 dark:text-[#fca5a5]">
                   {editError}
                 </p>
               )}
@@ -2349,14 +2358,14 @@ export const ManageTools = memo(function ManageTools({
                   type="button"
                   disabled={editSaving}
                   onClick={() => void handleSaveEditModal()}
-                  className="min-h-[42px] flex-1 rounded-full bg-gradient-to-r from-[#fef08a] via-[#facc15] to-[#f59e0b] py-2 text-xs font-bold text-black hover:brightness-105 disabled:opacity-50 cursor-pointer"
+                  className="tactile-btn min-h-[42px] flex-1 rounded-full bg-gradient-to-r from-[#fef08a] via-[#facc15] to-[#f59e0b] py-2 text-xs font-bold text-[#1A1715] dark:text-black hover:brightness-105 disabled:opacity-50 cursor-pointer"
                 >
                   {editSaving ? '...' : t.save}
                 </button>
                 <button
                   type="button"
                   onClick={() => setEditingCard(null)}
-                  className="min-h-[42px] flex-1 rounded-full border border-white/20 bg-white/[0.05] py-2 text-xs font-medium text-white hover:bg-white/[0.1] cursor-pointer"
+                  className="tactile-btn min-h-[42px] flex-1 rounded-full border border-[#1A1715]/16 bg-[#F1ECE1]/70 py-2 text-xs font-medium text-[#1A1715] hover:bg-[#E7DFCE] dark:border-white/20 dark:bg-white/[0.05] dark:text-white dark:hover:bg-white/[0.1] cursor-pointer"
                 >
                   {t.cancel}
                 </button>

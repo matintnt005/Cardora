@@ -1,4 +1,13 @@
-import { MASTERY_THRESHOLD, type DictionaryResult, type VocabCard } from '../types/vocab';
+import {
+  MASTERY_THRESHOLD,
+  type DailyStudyMergeInput,
+  type DailyStudyRecord,
+  type DictionaryResult,
+  type StudyPrefs,
+  type VocabCard,
+} from '../types/vocab';
+
+export type { DailyStudyMergeInput, DailyStudyRecord, StudyPrefs };
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const SRS_STAGE_INTERVAL_DAYS = [1, 3, 7, 14, 30] as const;
@@ -227,15 +236,6 @@ export type NewCardsPerDay = 5 | 10 | 15 | 20 | 30;
 export const NEW_CARDS_PER_DAY_OPTIONS: readonly NewCardsPerDay[] = [5, 10, 15, 20, 30];
 export const DEFAULT_NEW_CARDS_PER_DAY: NewCardsPerDay = 15;
 
-export interface DailyStudyRecord {
-  reviewed: number;
-  scheduled: number;
-  newWords: number;
-  extraNew: number;
-  goalAtTime: number;
-  mastered: number;
-}
-
 export interface UserStudyStats {
   date: string;
   completedToday: number;
@@ -336,7 +336,278 @@ function sanitizeDailyRecord(raw: unknown, fallbackGoal: number): DailyStudyReco
       ? Math.max(0, Math.floor(rec.extraNew))
       : Math.max(0, newWords - goalAtTime);
   const mastered = typeof rec.mastered === 'number' && Number.isFinite(rec.mastered) ? Math.max(0, Math.floor(rec.mastered)) : 0;
-  return { reviewed, scheduled, newWords, extraNew, goalAtTime, mastered };
+  const updatedAt =
+    typeof rec.updatedAt === 'number' && Number.isFinite(rec.updatedAt) && rec.updatedAt >= 0
+      ? Math.floor(rec.updatedAt)
+      : 0;
+  return { reviewed, scheduled, newWords, extraNew, goalAtTime, mastered, updatedAt };
+}
+
+export function computeStreakFromHistory(
+  dailyHistory: Record<string, DailyStudyRecord>,
+  todayKey: string = toLocalDateKey()
+): { streak: number; lastActiveDate: string | null } {
+  const activeDates = Object.entries(dailyHistory)
+    .filter(([key, rec]) => /^\d{4}-\d{2}-\d{2}$/.test(key) && rec && rec.reviewed > 0)
+    .map(([key]) => key)
+    .sort();
+  if (activeDates.length === 0) {
+    return { streak: 0, lastActiveDate: null };
+  }
+  const lastActiveDate = activeDates[activeDates.length - 1];
+  const activeSet = new Set(activeDates);
+
+  const [ty, tm, td] = todayKey.split('-').map(Number);
+  const cursor = new Date(ty, (tm || 1) - 1, td || 1);
+  if (!activeSet.has(todayKey)) {
+    cursor.setDate(cursor.getDate() - 1);
+    if (!activeSet.has(toLocalDateKey(cursor))) {
+      return { streak: 0, lastActiveDate };
+    }
+  }
+
+  let streak = 0;
+  while (activeSet.has(toLocalDateKey(cursor))) {
+    streak += 1;
+    cursor.setDate(cursor.getDate() - 1);
+    if (streak > 3650) break;
+  }
+  return { streak, lastActiveDate };
+}
+
+export function buildStudyStatsFromHistory(
+  dailyHistory: Record<string, DailyStudyRecord> | undefined,
+  todayKey: string = toLocalDateKey()
+): UserStudyStats {
+  const safeHistory = pruneDailyHistory(dailyHistory || {}, todayKey);
+  const todayRec = safeHistory[todayKey];
+  const { streak, lastActiveDate } = computeStreakFromHistory(safeHistory, todayKey);
+  return {
+    date: todayKey,
+    completedToday: todayRec?.reviewed ?? 0,
+    newStudiedToday: todayRec?.newWords ?? 0,
+    scheduledReviewedToday: todayRec?.scheduled ?? 0,
+    masteredToday: todayRec?.mastered ?? 0,
+    streak,
+    lastActiveDate,
+    dailyHistory: safeHistory,
+  };
+}
+
+export function mergeDailyHistories(
+  localHistory: Record<string, DailyStudyRecord> | undefined,
+  serverHistory: Record<string, DailyStudyRecord> | undefined,
+  fallbackGoal: number = DEFAULT_NEW_CARDS_PER_DAY
+): {
+  merged: Record<string, DailyStudyRecord>;
+  changedDays: DailyStudyMergeInput[];
+  hasLocalNewer: boolean;
+} {
+  const todayKey = toLocalDateKey();
+  const local = pruneDailyHistory(localHistory || {}, todayKey);
+  const server = pruneDailyHistory(serverHistory || {}, todayKey);
+  const allKeys = new Set([...Object.keys(local), ...Object.keys(server)]);
+  const merged: Record<string, DailyStudyRecord> = {};
+  const changedDays: DailyStudyMergeInput[] = [];
+
+  for (const key of allKeys) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) continue;
+    const lr = local[key] ? sanitizeDailyRecord(local[key], fallbackGoal) : undefined;
+    const sr = server[key] ? sanitizeDailyRecord(server[key], fallbackGoal) : undefined;
+
+    if (lr && !sr) {
+      merged[key] = lr;
+      if (lr.reviewed > 0 || lr.mastered > 0) {
+        changedDays.push({
+          dateKey: key,
+          reviewed: lr.reviewed,
+          scheduled: lr.scheduled,
+          newWords: lr.newWords,
+          extraNew: lr.extraNew,
+          goalAtTime: lr.goalAtTime,
+          mastered: lr.mastered,
+          updatedAt: lr.updatedAt || Date.now(),
+        });
+      }
+      continue;
+    }
+
+    if (sr && !lr) {
+      merged[key] = sr;
+      continue;
+    }
+
+    if (!lr || !sr) continue;
+    const reviewed = Math.max(lr.reviewed, sr.reviewed);
+    const scheduled = Math.max(lr.scheduled, sr.scheduled);
+    const newWords = Math.max(lr.newWords, sr.newWords);
+    const mastered = Math.max(lr.mastered, sr.mastered);
+    const lrTs = lr.updatedAt || 0;
+    const srTs = sr.updatedAt || 0;
+    const goalAtTime = lrTs >= srTs ? lr.goalAtTime : sr.goalAtTime;
+    const extraNew = Math.max(0, newWords - goalAtTime);
+    const updatedAt = Math.max(lrTs, srTs);
+
+    merged[key] = {
+      reviewed,
+      scheduled,
+      newWords,
+      extraNew,
+      goalAtTime,
+      mastered,
+      updatedAt,
+    };
+
+    const localHasMore =
+      lr.reviewed > sr.reviewed ||
+      lr.scheduled > sr.scheduled ||
+      lr.newWords > sr.newWords ||
+      lr.mastered > sr.mastered;
+    if (localHasMore) {
+      changedDays.push({
+        dateKey: key,
+        reviewed,
+        scheduled,
+        newWords,
+        extraNew,
+        goalAtTime,
+        mastered,
+        updatedAt: updatedAt || Date.now(),
+      });
+    }
+  }
+
+  return {
+    merged,
+    changedDays: changedDays.slice(0, 120),
+    hasLocalNewer: changedDays.length > 0,
+  };
+}
+
+export function saveStudyStatsToLocal(uid: string | null, stats: UserStudyStats): void {
+  if (!uid || typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(`cardio_study_stats_${uid}`, JSON.stringify(stats));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function readLocalStudyPrefsForMigration(uid: string | null): StudyPrefs {
+  if (typeof window === 'undefined') return {};
+  const prefs: StudyPrefs = {};
+  try {
+    const rawNew = localStorage.getItem('cardio_new_per_day');
+    if (rawNew !== null) {
+      const n = Number(rawNew);
+      if (n === 5 || n === 10 || n === 15 || n === 20 || n === 30) {
+        prefs.newCardsPerDay = n;
+      }
+    }
+  } catch {
+    // Ignore
+  }
+  if (!uid) return prefs;
+  try {
+    const rawBonus = localStorage.getItem(`cardio_bonus_new_${uid}`);
+    if (rawBonus) {
+      const parsed = JSON.parse(rawBonus) as { date?: unknown; extraQuota?: unknown };
+      if (typeof parsed.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.date)) {
+        prefs.bonusNewDate = parsed.date;
+        prefs.bonusNewQuota =
+          typeof parsed.extraQuota === 'number' && Number.isFinite(parsed.extraQuota)
+            ? Math.max(0, Math.floor(parsed.extraQuota))
+            : 0;
+      }
+    }
+  } catch {
+    // Ignore
+  }
+  try {
+    const rawHero = localStorage.getItem(`cardio_hero_cta_dismissed_${uid}`);
+    if (rawHero && /^\d{4}-\d{2}-\d{2}$/.test(rawHero)) {
+      prefs.heroDismissedDate = rawHero;
+    }
+  } catch {
+    // Ignore
+  }
+  return prefs;
+}
+
+export function applyStudyPrefsToLocalStorage(uid: string | null, prefs?: StudyPrefs): void {
+  if (typeof window === 'undefined' || !prefs) return;
+  try {
+    if (
+      prefs.newCardsPerDay === 5 ||
+      prefs.newCardsPerDay === 10 ||
+      prefs.newCardsPerDay === 15 ||
+      prefs.newCardsPerDay === 20 ||
+      prefs.newCardsPerDay === 30
+    ) {
+      localStorage.setItem('cardio_new_per_day', String(prefs.newCardsPerDay));
+    }
+    if (uid && typeof prefs.bonusNewDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(prefs.bonusNewDate)) {
+      localStorage.setItem(
+        `cardio_bonus_new_${uid}`,
+        JSON.stringify({
+          date: prefs.bonusNewDate,
+          extraQuota:
+            typeof prefs.bonusNewQuota === 'number' && Number.isFinite(prefs.bonusNewQuota)
+              ? Math.max(0, Math.floor(prefs.bonusNewQuota))
+              : 0,
+        })
+      );
+    }
+    if (uid && typeof prefs.heroDismissedDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(prefs.heroDismissedDate)) {
+      localStorage.setItem(`cardio_hero_cta_dismissed_${uid}`, prefs.heroDismissedDate);
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function buildMergedStudyPrefsPatch(
+  localPrefs: StudyPrefs,
+  serverPrefs?: StudyPrefs
+): { merged: StudyPrefs; patchToUpload?: StudyPrefs } {
+  const server = serverPrefs || {};
+  const merged: StudyPrefs = { ...server };
+  const patch: StudyPrefs = {};
+
+  if (server.newCardsPerDay !== undefined) {
+    merged.newCardsPerDay = server.newCardsPerDay;
+  } else if (localPrefs.newCardsPerDay !== undefined) {
+    merged.newCardsPerDay = localPrefs.newCardsPerDay;
+    patch.newCardsPerDay = localPrefs.newCardsPerDay;
+  }
+
+  if (localPrefs.bonusNewDate) {
+    const lq = Math.max(0, Math.floor(localPrefs.bonusNewQuota || 0));
+    const sq = Math.max(0, Math.floor(server.bonusNewQuota || 0));
+    if (!server.bonusNewDate || localPrefs.bonusNewDate > server.bonusNewDate) {
+      merged.bonusNewDate = localPrefs.bonusNewDate;
+      merged.bonusNewQuota = lq;
+      patch.bonusNewDate = localPrefs.bonusNewDate;
+      patch.bonusNewQuota = lq;
+    } else if (localPrefs.bonusNewDate === server.bonusNewDate && lq > sq) {
+      merged.bonusNewDate = localPrefs.bonusNewDate;
+      merged.bonusNewQuota = lq;
+      patch.bonusNewDate = localPrefs.bonusNewDate;
+      patch.bonusNewQuota = lq;
+    }
+  }
+
+  if (localPrefs.heroDismissedDate) {
+    if (!server.heroDismissedDate || localPrefs.heroDismissedDate > server.heroDismissedDate) {
+      merged.heroDismissedDate = localPrefs.heroDismissedDate;
+      patch.heroDismissedDate = localPrefs.heroDismissedDate;
+    }
+  }
+
+  return {
+    merged,
+    patchToUpload: Object.keys(patch).length > 0 ? patch : undefined,
+  };
 }
 
 function pruneDailyHistory(
@@ -508,6 +779,7 @@ export function recordStudyActivity(
     : current.masteredToday;
   const nextExtraNew = Math.max(0, nextNewWords - goalAtTime);
 
+  const nowMs = Date.now();
   const nextHistory = pruneDailyHistory(
     {
       ...current.dailyHistory,
@@ -518,15 +790,13 @@ export function recordStudyActivity(
         extraNew: nextExtraNew,
         goalAtTime,
         mastered: event.becameMastered ? Math.max(prevToday.mastered + 1, nextMastered) : nextMastered,
+        updatedAt: nowMs,
       },
     },
     today
   );
 
-  const nextStreak =
-    current.lastActiveDate === today
-      ? Math.max(1, current.streak)
-      : current.streak + 1;
+  const computed = computeStreakFromHistory(nextHistory, today);
 
   const next: UserStudyStats = {
     date: today,
@@ -534,18 +804,12 @@ export function recordStudyActivity(
     newStudiedToday: nextNewWords,
     scheduledReviewedToday: nextScheduled,
     masteredToday: nextMastered,
-    streak: nextStreak,
-    lastActiveDate: today,
+    streak: Math.max(computed.streak, current.lastActiveDate === today ? current.streak : current.streak + 1),
+    lastActiveDate: computed.lastActiveDate || today,
     dailyHistory: nextHistory,
   };
 
-  if (uid && typeof window !== 'undefined') {
-    try {
-      localStorage.setItem(`cardio_study_stats_${uid}`, JSON.stringify(next));
-    } catch {
-      // Ignore storage quota errors
-    }
-  }
+  saveStudyStatsToLocal(uid, next);
   return next;
 }
 
@@ -628,14 +892,32 @@ function appendUniqueWord(
   target.push(clean);
 }
 
+const lookupInFlight = new Map<string, Promise<DictionaryResult>>();
+
 export async function lookupEnglishWord(word: string): Promise<DictionaryResult> {
   const query = word.replace(/\s+/g, ' ').trim();
   if (!query) {
     throw new Error('NOT_FOUND');
   }
 
-  const encoded = encodeURIComponent(query);
   const lowerQuery = query.toLowerCase();
+  const existing = lookupInFlight.get(lowerQuery);
+  if (existing) {
+    return existing;
+  }
+
+  const promise = performLookupEnglishWord(query, lowerQuery).finally(() => {
+    lookupInFlight.delete(lowerQuery);
+  });
+  lookupInFlight.set(lowerQuery, promise);
+  return promise;
+}
+
+async function performLookupEnglishWord(
+  query: string,
+  lowerQuery: string
+): Promise<DictionaryResult> {
+  const encoded = encodeURIComponent(query);
   const isPhrase = query.includes(' ');
 
   const [dictSettled, synSettled, antSettled] = await Promise.allSettled([
@@ -980,7 +1262,7 @@ function triggerFileDownload(content: string, mimeType: string, filename: string
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function exportCardsAsJson(cards: VocabCard[], filenamePrefix = 'cardio-vocab'): void {
+export function exportCardsAsJson(cards: VocabCard[], filenamePrefix = 'cardora'): void {
   const dateStamp = new Date().toISOString().slice(0, 10);
   triggerFileDownload(
     buildCardsJsonExport(cards),
@@ -989,7 +1271,7 @@ export function exportCardsAsJson(cards: VocabCard[], filenamePrefix = 'cardio-v
   );
 }
 
-export function exportCardsAsCsv(cards: VocabCard[], filenamePrefix = 'cardio-vocab'): void {
+export function exportCardsAsCsv(cards: VocabCard[], filenamePrefix = 'cardora'): void {
   const dateStamp = new Date().toISOString().slice(0, 10);
   triggerFileDownload(
     buildCardsCsvExport(cards),

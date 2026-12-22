@@ -109,8 +109,8 @@ export function PWAInstallButton({ lang }: { lang: Lang }) {
         onClick={() => {
           void install();
         }}
-        aria-label={lang === 'fa' ? 'نصب اپلیکیشن Cardio Vocab' : 'Install Cardio Vocab app'}
-        className="liquid-glass inline-flex items-center gap-1.5 rounded-full bg-[#fde047]/15 px-2.5 py-1.5 sm:px-3 sm:py-2 text-[10px] sm:text-xs font-semibold text-[#fef08a] hover:bg-[#fde047]/25 active:scale-[0.98] transition-all whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#facc15]"
+        aria-label={lang === 'fa' ? 'نصب اپلیکیشن Cardora' : 'Install Cardora app'}
+        className="liquid-glass tactile-btn-sm inline-flex items-center gap-1.5 rounded-full bg-[#FEF3C7] px-2.5 py-1.5 sm:px-3 sm:py-2 text-[10px] sm:text-xs font-semibold text-[#92400E] hover:bg-[#FDE68A]/85 dark:bg-[#fde047]/15 dark:text-[#fef08a] dark:hover:bg-[#fde047]/25 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B45309] dark:focus-visible:ring-[#facc15]"
       >
         <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
         <span className="hidden sm:inline">{label}</span>
@@ -125,7 +125,7 @@ export function PWAInstallButton({ lang }: { lang: Lang }) {
           type="button"
           onClick={() => setShowIOSGuide(true)}
           aria-label={lang === 'fa' ? 'راهنمای نصب در آیفون' : 'Install on iPhone or iPad'}
-          className="liquid-glass inline-flex items-center gap-1.5 rounded-full bg-[#fde047]/15 px-2.5 py-1.5 sm:px-3 sm:py-2 text-[10px] sm:text-xs font-semibold text-[#fef08a] hover:bg-[#fde047]/25 active:scale-[0.98] transition-all whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#facc15]"
+          className="liquid-glass tactile-btn-sm inline-flex items-center gap-1.5 rounded-full bg-[#FEF3C7] px-2.5 py-1.5 sm:px-3 sm:py-2 text-[10px] sm:text-xs font-semibold text-[#92400E] hover:bg-[#FDE68A]/85 dark:bg-[#fde047]/15 dark:text-[#fef08a] dark:hover:bg-[#fde047]/25 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B45309] dark:focus-visible:ring-[#facc15]"
         >
           <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span className="hidden sm:inline">{iosLabel}</span>
@@ -140,52 +140,52 @@ export function PWAInstallButton({ lang }: { lang: Lang }) {
               onClick={(e) => {
                 if (e.target === e.currentTarget) setShowIOSGuide(false);
               }}
-              className="fixed inset-0 z-[70] flex items-center justify-center bg-black/80 px-4 pt-[calc(1rem+env(safe-area-inset-top))] pb-[calc(1rem+env(safe-area-inset-bottom))] backdrop-blur-sm"
+              className="fixed inset-0 z-[70] flex items-center justify-center bg-[#1A1715]/45 dark:bg-black/80 px-4 pt-[calc(1rem+env(safe-area-inset-top))] pb-[calc(1rem+env(safe-area-inset-bottom))] backdrop-blur-sm"
             >
               <div
                 dir={lang === 'fa' ? 'rtl' : 'ltr'}
-                className="liquid-glass w-full max-w-sm rounded-3xl bg-[#07090e]/95 p-6 text-white shadow-2xl"
+                className="liquid-glass w-full max-w-sm rounded-3xl bg-[#FFFDF9]/98 p-6 text-[#1A1715] dark:bg-[#07090e]/95 dark:text-white shadow-2xl"
               >
                 <div className="flex items-center justify-between gap-3">
-                  <h3 className="text-base font-semibold text-[#fef08a]">
+                  <h3 className="text-base font-semibold text-[#B45309] dark:text-[#fef08a]">
                     {lang === 'fa' ? 'نصب در آیفون و آیپد' : 'Install on iPhone / iPad'}
                   </h3>
                   <button
                     type="button"
                     onClick={() => setShowIOSGuide(false)}
                     aria-label={lang === 'fa' ? 'بستن' : 'Close'}
-                    className="rounded-full p-1.5 text-white/55 hover:bg-white/10 hover:text-white cursor-pointer"
+                    className="tactile-btn-sm rounded-full p-1.5 text-[#625B54] hover:bg-[#1A1715]/[0.06] hover:text-[#1A1715] dark:text-white/55 dark:hover:bg-white/10 dark:hover:text-white cursor-pointer"
                   >
                     <X className="h-4 w-4" aria-hidden="true" />
                   </button>
                 </div>
-                <ol className="mt-3 space-y-2.5 text-xs leading-relaxed text-white/80">
+                <ol className="mt-3 space-y-2.5 text-xs leading-relaxed text-[#625B54] dark:text-white/80">
                   <li className="flex items-start gap-2">
-                    <span className="font-mono-nums text-[#fde047]">1.</span>
+                    <span className="font-mono-nums font-semibold text-[#B45309] dark:text-[#fde047]">1.</span>
                     <span>
                       {lang === 'fa' ? (
                         <>
                           دکمه{' '}
                           <Share
-                            className="mx-0.5 inline h-3.5 w-3.5 text-[#fde047]"
+                            className="mx-0.5 inline h-3.5 w-3.5 text-[#B45309] dark:text-[#fde047]"
                             aria-hidden="true"
                           />{' '}
-                          <strong>Share</strong> در پایین سافاری را بزنید.
+                          <strong className="text-[#1A1715] dark:text-white">Share</strong> در پایین سافاری را بزنید.
                         </>
                       ) : (
                         <>
                           Tap the{' '}
                           <Share
-                            className="mx-0.5 inline h-3.5 w-3.5 text-[#fde047]"
+                            className="mx-0.5 inline h-3.5 w-3.5 text-[#B45309] dark:text-[#fde047]"
                             aria-hidden="true"
                           />{' '}
-                          <strong>Share</strong> button in Safari.
+                          <strong className="text-[#1A1715] dark:text-white">Share</strong> button in Safari.
                         </>
                       )}
                     </span>
                   </li>
                   <li className="flex items-start gap-2">
-                    <span className="font-mono-nums text-[#fde047]">2.</span>
+                    <span className="font-mono-nums font-semibold text-[#B45309] dark:text-[#fde047]">2.</span>
                     <span>
                       {lang === 'fa'
                         ? 'به پایین اسکرول کنید و گزینه Add to Home Screen را انتخاب کنید.'
@@ -196,7 +196,7 @@ export function PWAInstallButton({ lang }: { lang: Lang }) {
                 <button
                   type="button"
                   onClick={() => setShowIOSGuide(false)}
-                  className="mt-5 w-full rounded-full bg-gradient-to-r from-[#fef08a] via-[#facc15] to-[#f59e0b] py-2.5 text-xs font-bold text-black hover:brightness-105 cursor-pointer"
+                  className="tactile-btn mt-5 w-full rounded-full bg-gradient-to-r from-[#fef08a] via-[#facc15] to-[#f59e0b] py-2.5 text-xs font-bold text-[#1A1715] dark:text-black hover:brightness-105 cursor-pointer"
                 >
                   {lang === 'fa' ? 'متوجه شدم' : 'Got it'}
                 </button>
@@ -253,8 +253,8 @@ export function OfflineSyncIndicator({
       className="fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] left-4 z-40 max-w-[calc(100vw-2rem)]"
     >
       {!isOnline ? (
-        <div className="liquid-glass inline-flex items-center gap-2 rounded-full bg-black/80 px-3.5 py-2 text-[11px] font-medium text-[#fef08a] shadow-xl">
-          <WifiOff className="h-3.5 w-3.5 shrink-0 text-[#fbbf24]" aria-hidden="true" />
+        <div className="liquid-glass inline-flex items-center gap-2 rounded-full bg-[#FFFDF9]/95 px-3.5 py-2 text-[11px] font-medium text-[#92400E] dark:bg-black/80 dark:text-[#fef08a] shadow-xl">
+          <WifiOff className="h-3.5 w-3.5 shrink-0 text-[#D97706] dark:text-[#fbbf24]" aria-hidden="true" />
           <span>
             {isFa
               ? sync.pendingCount > 0
@@ -266,7 +266,7 @@ export function OfflineSyncIndicator({
           </span>
         </div>
       ) : sync.isSyncing ? (
-        <div className="liquid-glass inline-flex items-center gap-2 rounded-full bg-black/80 px-3.5 py-2 text-[11px] font-medium text-[#fde047] shadow-xl">
+        <div className="liquid-glass inline-flex items-center gap-2 rounded-full bg-[#FFFDF9]/95 px-3.5 py-2 text-[11px] font-medium text-[#B45309] dark:bg-black/80 dark:text-[#fde047] shadow-xl">
           <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
           <span>
             {isFa
@@ -278,7 +278,7 @@ export function OfflineSyncIndicator({
         <button
           type="button"
           onClick={onRetrySync}
-          className="liquid-glass inline-flex items-center gap-2 rounded-full bg-black/80 px-3.5 py-2 text-[11px] font-medium text-[#fde047] hover:bg-white/[0.1] transition-colors shadow-xl cursor-pointer"
+          className="liquid-glass tactile-btn-sm inline-flex items-center gap-2 rounded-full bg-[#FFFDF9]/95 px-3.5 py-2 text-[11px] font-medium text-[#B45309] hover:bg-[#FEF3C7] dark:bg-black/80 dark:text-[#fde047] dark:hover:bg-white/[0.1] shadow-xl cursor-pointer"
         >
           <RefreshCw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span>
@@ -288,7 +288,7 @@ export function OfflineSyncIndicator({
           </span>
         </button>
       ) : (
-        <div className="liquid-glass inline-flex items-center gap-2 rounded-full bg-black/80 px-3.5 py-2 text-[11px] font-medium text-[#7dd3fc] shadow-xl">
+        <div className="liquid-glass inline-flex items-center gap-2 rounded-full bg-[#FFFDF9]/95 px-3.5 py-2 text-[11px] font-medium text-[#0369A1] dark:bg-black/80 dark:text-[#7dd3fc] shadow-xl">
           <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span>
             {isFa ? 'همه تغییرات با سرور همگام شد' : 'Synced with cloud'}

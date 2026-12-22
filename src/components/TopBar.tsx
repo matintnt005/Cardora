@@ -1,13 +1,19 @@
 import { memo, useEffect, useRef, useState } from 'react';
-import { Globe } from 'lucide-react';
-import type { Lang } from '../types/vocab';
+import { ShieldCheck } from 'lucide-react';
+import type { Lang, Theme } from '../types/vocab';
 import { translations } from '../lib/i18n';
 import { PWAInstallButton } from './PWAControls';
+import { CardoraLogo } from './CardoraLogo';
+import { ThemeLunarToggle } from './ThemeLunarToggle';
 
 interface TopBarProps {
+  theme: Theme;
+  onToggleTheme: () => void;
   lang: Lang;
   onToggleLang: () => void;
   currentUser: string | null;
+  hasRecoveryKey?: boolean;
+  onOpenSecurity?: () => void;
   onLogout: () => void;
 }
 
@@ -22,7 +28,16 @@ interface RainGrain {
   spark: boolean;
 }
 
-export const TopBar = memo(function TopBar({ lang, onToggleLang, currentUser, onLogout }: TopBarProps) {
+export const TopBar = memo(function TopBar({
+  theme,
+  onToggleTheme,
+  lang,
+  onToggleLang,
+  currentUser,
+  hasRecoveryKey = true,
+  onOpenSecurity,
+  onLogout,
+}: TopBarProps) {
   const t = translations[lang];
 
   const [barHovered, setBarHovered] = useState(false);
@@ -82,9 +97,9 @@ export const TopBar = memo(function TopBar({ lang, onToggleLang, currentUser, on
       const { w, h } = syncSize();
       const hovering = barHoveredRef.current;
 
-      // Advance or gently drain the golden fill level of "Cardio Vocab"
+      // Advance or gently drain the golden fill level of "Cardora" in sync with CardoraLogo (~1400ms in / ~950ms out)
       const target = hovering ? 1 : 0;
-      const rate = hovering ? 0.85 : 1.5;
+      const rate = hovering ? 1 / 1.4 : 1 / 0.95;
       const prevFill = goldFillRef.current;
       let nextFill = prevFill;
       if (prevFill < target) {
@@ -119,10 +134,12 @@ export const TopBar = memo(function TopBar({ lang, onToggleLang, currentUser, on
 
       ctx.clearRect(0, 0, w, h);
 
-      // Compute current fill surface Y inside the brand area so grains sparkle as they land!
+      // Compute current eased fill surface Y inside the brand area so grains sparkle as they land!
       const textTopY = h * 0.24;
       const textBottomY = h * 0.8;
-      const surfaceY = textBottomY - goldFillRef.current * (textBottomY - textTopY);
+      const f = goldFillRef.current;
+      const easedSurfaceFill = f * f * (3 - 2 * f);
+      const surfaceY = textBottomY - easedSurfaceFill * (textBottomY - textTopY);
 
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
@@ -185,19 +202,20 @@ export const TopBar = memo(function TopBar({ lang, onToggleLang, currentUser, on
     };
   }, [barHovered]);
 
-  const fillTopInset = ((1 - goldFill) * 100).toFixed(1);
+  const easedGoldFill = goldFill * goldFill * (3 - 2 * goldFill);
+  const fillTopInset = ((1 - easedGoldFill) * 100).toFixed(1);
 
   return (
     <header
       dir="ltr"
-      className="fixed inset-x-0 top-0 z-50 pointer-events-none bg-gradient-to-b from-black from-45% via-black/85 via-75% to-transparent px-3 pt-[calc(0.75rem+env(safe-area-inset-top))] pb-3 sm:px-6 sm:pt-[calc(1rem+env(safe-area-inset-top))] sm:pb-4"
+      className="fixed inset-x-0 top-0 z-50 pointer-events-none bg-gradient-to-b from-[#F7F4EE] from-45% via-[#F7F4EE]/85 via-75% to-transparent dark:from-black dark:from-45% dark:via-black/85 dark:via-75% px-2.5 pt-[calc(0.65rem+env(safe-area-inset-top))] pb-3 sm:px-6 sm:pt-[calc(1rem+env(safe-area-inset-top))] sm:pb-4"
     >
       <div
         onMouseEnter={() => setBarHovered(true)}
         onMouseLeave={() => setBarHovered(false)}
-        className={`liquid-glass pointer-events-auto relative mx-auto flex w-full max-w-5xl items-center justify-between gap-2 sm:gap-6 rounded-full bg-[#05070c]/88 backdrop-blur-xl px-3.5 py-2 sm:px-6 sm:py-2.5 shadow-[0_8px_28px_rgba(0,0,0,0.8)] transition-[box-shadow,background-color] duration-500 ${
+        className={`liquid-glass pointer-events-auto relative mx-auto flex w-full max-w-5xl items-center justify-between gap-1.5 sm:gap-5 rounded-full bg-[#FFFDF9]/85 dark:bg-[#05070c]/88 backdrop-blur-xl px-2.5 py-1.5 sm:px-5 sm:py-2.5 shadow-[0_8px_24px_rgba(26,23,21,0.08)] dark:shadow-[0_8px_28px_rgba(0,0,0,0.8)] transition-[box-shadow,background-color] duration-500 ${
           barHovered
-            ? 'bg-[#080b12]/95 shadow-[0_0_28px_rgba(250,204,21,0.28),0_0_64px_rgba(245,158,11,0.14),inset_0_1px_1.5px_rgba(254,240,138,0.45)]'
+            ? 'bg-[#FFFDF9]/95 shadow-[0_8px_28px_rgba(180,83,9,0.14),inset_0_1px_1.5px_rgba(217,119,6,0.28)] dark:bg-[#080b12]/95 dark:shadow-[0_0_28px_rgba(250,204,21,0.28),0_0_64px_rgba(245,158,11,0.14),inset_0_1px_1.5px_rgba(254,240,138,0.45)]'
             : ''
         }`}
       >
@@ -209,7 +227,9 @@ export const TopBar = memo(function TopBar({ lang, onToggleLang, currentUser, on
           }`}
           style={{
             boxShadow:
-              'inset 0 0 22px rgba(250, 204, 21, 0.16), inset 0 1px 0 rgba(254, 240, 138, 0.5)',
+              theme === 'light'
+                ? 'inset 0 0 18px rgba(217, 119, 6, 0.10), inset 0 1px 0 rgba(217, 119, 6, 0.35)'
+                : 'inset 0 0 22px rgba(250, 204, 21, 0.16), inset 0 1px 0 rgba(254, 240, 138, 0.5)',
           }}
         />
 
@@ -217,27 +237,20 @@ export const TopBar = memo(function TopBar({ lang, onToggleLang, currentUser, on
         <a
           ref={brandWrapRef}
           href="#orbit-stage"
-          className="relative flex min-w-0 items-center gap-2 sm:gap-2.5 py-0.5 text-sm sm:text-base font-semibold tracking-tight text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#facc15] rounded-full"
+          className="group relative flex min-w-0 items-center gap-1.5 sm:gap-2.5 py-0.5 text-sm sm:text-base font-semibold tracking-tight text-[#1A1715] dark:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#facc15] rounded-full"
         >
-          {/* Retina mini-canvas pouring golden dust down onto "Cardio Vocab" */}
+          {/* Retina mini-canvas pouring golden dust down onto "Cardora" */}
           <canvas
             ref={rainCanvasRef}
             aria-hidden="true"
             className="pointer-events-none absolute -inset-x-2 -inset-y-2 z-20 h-[calc(100%+16px)] w-[calc(100%+16px)]"
           />
 
-          <Globe
-            className={`relative z-10 h-4 w-4 sm:h-5 sm:w-5 shrink-0 transition-all duration-500 ${
-              barHovered
-                ? 'text-[#fde047] drop-shadow-[0_0_10px_rgba(250,204,21,0.85)]'
-                : 'text-white'
-            }`}
-            aria-hidden="true"
-          />
+          <CardoraLogo active={barHovered} theme={theme} />
 
-          <span className="relative z-10 inline-block truncate text-[15px] sm:text-lg font-semibold tracking-tight">
-            {/* Base crisp white wordmark */}
-            <span className="text-white">{t.brandName}</span>
+          <span className="relative z-10 inline-block truncate text-[14px] sm:text-lg font-semibold tracking-tight">
+            {/* Base crisp espresso/white wordmark */}
+            <span className="text-[#1A1715] dark:text-white">{t.brandName}</span>
 
             {/* Rising molten-gold fill layer revealed progressively from bottom to top */}
             <span
@@ -245,11 +258,15 @@ export const TopBar = memo(function TopBar({ lang, onToggleLang, currentUser, on
               style={{
                 clipPath: `inset(${fillTopInset}% 0 0 0)`,
                 filter:
-                  goldFill > 0.05
-                    ? `drop-shadow(0 0 ${Math.round(4 + goldFill * 8)}px rgba(250,204,21,0.65))`
+                  easedGoldFill > 0.04
+                    ? theme === 'light'
+                      ? `drop-shadow(0 0 ${Math.round(2 + easedGoldFill * 4)}px rgba(217,119,6,0.35))`
+                      : `drop-shadow(0 0 ${Math.round(4 + easedGoldFill * 8)}px rgba(250,204,21,0.65))`
                     : 'none',
               }}
-              className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#f59e0b] via-[#fde047] to-[#fefce8] bg-clip-text text-transparent"
+              className={`pointer-events-none absolute inset-0 bg-gradient-to-t from-[#B45309] via-[#D97706] to-[#F59E0B] dark:from-[#f59e0b] dark:via-[#fde047] dark:to-[#fefce8] bg-clip-text text-transparent transition-[filter] motion-reduce:transition-none ${
+                barHovered ? 'duration-[1100ms] ease-out' : 'duration-[800ms] ease-in'
+              }`}
             >
               {t.brandName}
             </span>
@@ -260,29 +277,29 @@ export const TopBar = memo(function TopBar({ lang, onToggleLang, currentUser, on
         {currentUser ? (
           <nav
             aria-label="Primary"
-            className="relative z-10 hidden md:flex items-center gap-7 text-sm font-medium text-white/75"
+            className="relative z-10 hidden md:flex items-center gap-5 lg:gap-7 text-sm font-medium text-[#625B54] dark:text-white/75"
           >
             <a
               href="#orbit-stage"
-              className="hover:text-[#fef08a] transition-colors whitespace-nowrap shrink-0"
+              className="tactile-btn-sm inline-flex items-center rounded-full px-2 py-0.5 hover:bg-[#1A1715]/[0.05] hover:text-[#B45309] dark:hover:bg-transparent dark:hover:text-[#fef08a] whitespace-nowrap shrink-0"
             >
               {t.navOrbit}
             </a>
             <a
               href="#study-section"
-              className="hover:text-[#fef08a] transition-colors whitespace-nowrap shrink-0"
+              className="tactile-btn-sm inline-flex items-center rounded-full px-2 py-0.5 hover:bg-[#1A1715]/[0.05] hover:text-[#B45309] dark:hover:bg-transparent dark:hover:text-[#fef08a] whitespace-nowrap shrink-0"
             >
               {t.navStudy}
             </a>
             <a
               href="#add-section"
-              className="hover:text-[#fef08a] transition-colors whitespace-nowrap shrink-0"
+              className="tactile-btn-sm inline-flex items-center rounded-full px-2 py-0.5 hover:bg-[#1A1715]/[0.05] hover:text-[#B45309] dark:hover:bg-transparent dark:hover:text-[#fef08a] whitespace-nowrap shrink-0"
             >
               {t.navAdd}
             </a>
             <a
               href="#library-section"
-              className="hover:text-[#fef08a] transition-colors whitespace-nowrap shrink-0"
+              className="tactile-btn-sm inline-flex items-center rounded-full px-2 py-0.5 hover:bg-[#1A1715]/[0.05] hover:text-[#B45309] dark:hover:bg-transparent dark:hover:text-[#fef08a] whitespace-nowrap shrink-0"
             >
               {t.navLibrary}
             </a>
@@ -291,35 +308,65 @@ export const TopBar = memo(function TopBar({ lang, onToggleLang, currentUser, on
           <div className="hidden md:block" />
         )}
 
-        {/* Zone 3: PWA Install + Language Switcher (EN / FA) + Primary Logout action */}
+        {/* Zone 3: PWA Install + Theme Toggle + Language Switcher (EN / FA) + Security + Logout */}
         <div className="relative z-10 flex items-center gap-1.5 sm:gap-2 shrink-0">
           <PWAInstallButton lang={lang} />
+
+          <ThemeLunarToggle theme={theme} onToggle={onToggleTheme} lang={lang} />
 
           <button
             type="button"
             onClick={onToggleLang}
             aria-label={lang === 'fa' ? 'Switch language to English (EN)' : 'Switch language to Persian (FA)'}
             dir="ltr"
-            className="liquid-glass inline-flex items-center gap-1 rounded-full bg-white/[0.06] px-2.5 py-1.5 sm:px-3 sm:py-2 text-[10px] sm:text-[11px] font-semibold tracking-wider text-white/70 hover:bg-white/[0.12] active:scale-[0.98] transition-all whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#facc15]"
+            className="liquid-glass tactile-btn-sm inline-flex items-center gap-0.5 sm:gap-1 rounded-full bg-[#1A1715]/[0.04] hover:bg-[#1A1715]/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.12] px-2 py-1.5 sm:px-3 sm:py-2 text-[10px] sm:text-[11px] font-semibold tracking-wider text-[#625B54] dark:text-white/70 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#facc15]"
           >
             <span
               className={`transition-colors ${
-                lang === 'en' ? 'text-[#fef08a]' : 'text-white/40'
+                lang === 'en'
+                  ? 'text-[#B45309] dark:text-[#fef08a]'
+                  : 'text-[#8A8177] dark:text-white/40'
               }`}
             >
               EN
             </span>
-            <span aria-hidden="true" className="text-white/25">
+            <span aria-hidden="true" className="text-[#1A1715]/25 dark:text-white/25">
               /
             </span>
             <span
               className={`transition-colors ${
-                lang === 'fa' ? 'text-[#fef08a]' : 'text-white/40'
+                lang === 'fa'
+                  ? 'text-[#B45309] dark:text-[#fef08a]'
+                  : 'text-[#8A8177] dark:text-white/40'
               }`}
             >
               FA
             </span>
           </button>
+
+          {currentUser && onOpenSecurity && (
+            <button
+              type="button"
+              onClick={onOpenSecurity}
+              aria-label={t.securitySettingsAria}
+              title={t.securitySettingsTitle}
+              className="liquid-glass tactile-btn-sm relative inline-flex h-7 w-7 sm:h-9 sm:w-9 items-center justify-center rounded-full bg-[#1A1715]/[0.04] hover:bg-[#1A1715]/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.12] shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#facc15]"
+            >
+              <ShieldCheck
+                className={`h-3.5 w-3.5 sm:h-4 sm:w-4 transition-colors ${
+                  hasRecoveryKey
+                    ? 'text-[#B45309] dark:text-[#fde047]'
+                    : 'text-[#625B54] dark:text-white/80'
+                }`}
+              />
+              {!hasRecoveryKey && (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-0.5 end-0.5 sm:top-1 sm:end-1 h-1.5 w-1.5 rounded-full bg-amber-500 dark:bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.9)]"
+                />
+              )}
+            </button>
+          )}
 
           {currentUser && (
             <button
@@ -329,9 +376,9 @@ export const TopBar = memo(function TopBar({ lang, onToggleLang, currentUser, on
               onMouseLeave={() => setLogoutHovered(false)}
               onFocus={() => setLogoutHovered(true)}
               onBlur={() => setLogoutHovered(false)}
-              className={`liquid-glass group relative inline-flex items-center gap-1.5 rounded-full bg-white/[0.06] px-3 py-1.5 sm:px-4 sm:py-2 text-[11px] sm:text-xs font-medium text-white hover:bg-white/[0.12] active:scale-[0.98] transition-all whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#facc15] ${
+              className={`liquid-glass tactile-btn-sm group relative inline-flex items-center gap-1 sm:gap-1.5 rounded-full bg-[#1A1715]/[0.04] hover:bg-[#1A1715]/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.12] px-2 py-1.5 sm:px-4 sm:py-2 text-[11px] sm:text-xs font-medium text-[#1A1715] dark:text-white whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#facc15] ${
                 logoutHovered
-                  ? 'shadow-[0_0_20px_rgba(250,204,21,0.28)]'
+                  ? 'shadow-[0_0_16px_rgba(217,119,6,0.20)] dark:shadow-[0_0_20px_rgba(250,204,21,0.28)]'
                   : ''
               }`}
             >
@@ -349,7 +396,9 @@ export const TopBar = memo(function TopBar({ lang, onToggleLang, currentUser, on
                   strokeLinecap="round"
                   strokeLinejoin="round"
                   className={`h-3.5 w-3.5 transition-colors duration-200 ${
-                    logoutHovered ? 'text-white/65' : 'text-white'
+                    logoutHovered
+                      ? 'text-[#625B54] dark:text-white/65'
+                      : 'text-[#1A1715] dark:text-white'
                   }`}
                 >
                   <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
@@ -359,8 +408,8 @@ export const TopBar = memo(function TopBar({ lang, onToggleLang, currentUser, on
                 <span
                   className={`pointer-events-none absolute inset-0 inline-flex items-center justify-center ${
                     logoutHovered
-                      ? 'text-[#fde047] drop-shadow-[0_0_6px_rgba(250,204,21,0.95)] animate-logout-arrow-ltr'
-                      : 'text-white transition-transform duration-300'
+                      ? 'text-[#B45309] dark:text-[#fde047] dark:drop-shadow-[0_0_6px_rgba(250,204,21,0.95)] animate-logout-arrow-ltr'
+                      : 'text-[#1A1715] dark:text-white transition-transform duration-300'
                   }`}
                 >
                   <svg
@@ -378,8 +427,8 @@ export const TopBar = memo(function TopBar({ lang, onToggleLang, currentUser, on
                 </span>
               </span>
 
-              {/* Horizontally Sliceable Logout Label */}
-              <span className="relative inline-block leading-none py-0.5">
+              {/* Horizontally Sliceable Logout Label (compact icon-only on very narrow mobile so TopBar stays crisp on 1 line) */}
+              <span className="relative hidden sm:inline-block leading-none py-0.5">
                 {/* Invisible width/height spacer so button never jitters */}
                 <span className="invisible">{t.logout}</span>
 
@@ -393,7 +442,9 @@ export const TopBar = memo(function TopBar({ lang, onToggleLang, currentUser, on
                       : 'translate3d(0, 0, 0) rotate(0deg)',
                   }}
                   className={`pointer-events-none absolute inset-0 flex items-center justify-center transition-[transform,color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                    logoutHovered ? 'delay-100 text-[#fef08a]' : 'delay-0 text-white'
+                    logoutHovered
+                      ? 'delay-100 text-[#B45309] dark:text-[#fef08a]'
+                      : 'delay-0 text-[#1A1715] dark:text-white'
                   }`}
                 >
                   {t.logout}
@@ -409,7 +460,9 @@ export const TopBar = memo(function TopBar({ lang, onToggleLang, currentUser, on
                       : 'translate3d(0, 0, 0) rotate(0deg)',
                   }}
                   className={`pointer-events-none absolute inset-0 flex items-center justify-center transition-[transform,color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                    logoutHovered ? 'delay-100 text-white/75' : 'delay-0 text-white'
+                    logoutHovered
+                      ? 'delay-100 text-[#625B54] dark:text-white/75'
+                      : 'delay-0 text-[#1A1715] dark:text-white'
                   }`}
                 >
                   {t.logout}
@@ -419,7 +472,7 @@ export const TopBar = memo(function TopBar({ lang, onToggleLang, currentUser, on
                 {logoutHovered && (
                   <span
                     aria-hidden="true"
-                    className="pointer-events-none absolute inset-x-[-4px] top-1/2 h-[1.5px] -translate-y-1/2 origin-left rounded-full bg-gradient-to-r from-transparent via-[#fef08a] to-transparent shadow-[0_0_8px_rgba(250,204,21,0.95)] opacity-0 animate-slice-beam"
+                    className="pointer-events-none absolute inset-x-[-4px] top-1/2 h-[1.5px] -translate-y-1/2 origin-left rounded-full bg-gradient-to-r from-transparent via-[#D97706] dark:via-[#fef08a] to-transparent shadow-[0_0_8px_rgba(217,119,6,0.75)] dark:shadow-[0_0_8px_rgba(250,204,21,0.95)] opacity-0 animate-slice-beam"
                   />
                 )}
               </span>

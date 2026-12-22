@@ -21,10 +21,10 @@ export default defineConfig(({command}) => {
         ],
         manifest: {
           id: '/',
-          name: 'Cardio Vocab',
-          short_name: 'CardioVocab',
+          name: 'Cardora',
+          short_name: 'Cardora',
           description:
-            'Keep WORDS in here and in your mind — interactive vocabulary flashcards with offline sync and 5-stage mastery.',
+            'Cardora — keep WORDS in here and in your mind. Interactive vocabulary flashcards with offline sync and 5-stage mastery.',
           theme_color: '#000000',
           background_color: '#000000',
           display: 'standalone',

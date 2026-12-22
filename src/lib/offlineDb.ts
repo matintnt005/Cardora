@@ -1,4 +1,10 @@
-import type { Gender, VocabCard, WorkspaceSnapshot } from '../types/vocab';
+import type {
+  DailyStudyMergeInput,
+  Gender,
+  StudyPrefs,
+  VocabCard,
+  WorkspaceSnapshot,
+} from '../types/vocab';
 
 const DB_NAME = 'cardio_vocab_offline';
 const DB_VERSION = 1;
@@ -114,6 +120,17 @@ export type SyncOperation =
       retryCount?: number;
       type: 'DELETE_CARD';
       payload: { cardId: string };
+    }
+  | {
+      id: string;
+      uid: string;
+      createdAt: number;
+      retryCount?: number;
+      type: 'SYNC_STUDY_STATS';
+      payload: {
+        days?: DailyStudyMergeInput[];
+        prefs?: StudyPrefs;
+      };
     };
 
 export type NewSyncOperation =
@@ -140,7 +157,15 @@ export type NewSyncOperation =
         patch: CardMutableFields;
       };
     }
-  | { uid: string; type: 'DELETE_CARD'; payload: { cardId: string } };
+  | { uid: string; type: 'DELETE_CARD'; payload: { cardId: string } }
+  | {
+      uid: string;
+      type: 'SYNC_STUDY_STATS';
+      payload: {
+        days?: DailyStudyMergeInput[];
+        prefs?: StudyPrefs;
+      };
+    };
 
 interface StoredWorkspaceRecord extends WorkspaceSnapshot {
   uid: string;
@@ -225,6 +250,8 @@ export async function saveWorkspaceOffline(ws: WorkspaceSnapshot): Promise<void>
     uid: ws.user.uid,
     user: ws.user,
     cards: ws.cards,
+    ...(ws.studyDailyHistory ? { studyDailyHistory: ws.studyDailyHistory } : {}),
+    ...(ws.studyPrefs ? { studyPrefs: ws.studyPrefs } : {}),
     updatedAt: Date.now(),
   };
   tx.objectStore(STORE_WORKSPACES).put(record);
@@ -240,7 +267,16 @@ export async function loadWorkspaceOffline(uid: string): Promise<WorkspaceSnapsh
     tx.objectStore(STORE_WORKSPACES).get(uid)
   )) as StoredWorkspaceRecord | undefined;
   if (!rec) return null;
-  return { user: rec.user, cards: Array.isArray(rec.cards) ? rec.cards : [] };
+  return {
+    user: rec.user,
+    cards: Array.isArray(rec.cards) ? rec.cards : [],
+    ...(rec.studyDailyHistory && typeof rec.studyDailyHistory === 'object'
+      ? { studyDailyHistory: rec.studyDailyHistory }
+      : {}),
+    ...(rec.studyPrefs && typeof rec.studyPrefs === 'object'
+      ? { studyPrefs: rec.studyPrefs }
+      : {}),
+  };
 }
 
 export async function getActiveOfflineUid(): Promise<string | null> {

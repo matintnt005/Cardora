@@ -1,5 +1,8 @@
 import type {
+  DailyStudyMergeInput,
+  DailyStudyRecord,
   Gender,
+  StudyPrefs,
   VocabCard,
   WorkspaceSnapshot,
   WorkspaceUser,
@@ -19,6 +22,16 @@ import {
   type NewSyncOperation,
   type QueuedAddCardItem,
 } from './offlineDb';
+import {
+  applyStudyPrefsToLocalStorage,
+  buildMergedStudyPrefsPatch,
+  buildStudyStatsFromHistory,
+  loadNewCardsPerDay,
+  loadStudyStats,
+  mergeDailyHistories,
+  readLocalStudyPrefsForMigration,
+  saveStudyStatsToLocal,
+} from './speechAndUtils';
 
 export type { WorkspaceUser, WorkspaceSnapshot };
 
@@ -43,6 +56,10 @@ const MAX_SYNC_RETRIES = 5;
 let inMemoryBearerToken: string | null = null;
 let activeUid: string | null = null;
 let flushInFlight: Promise<WorkspaceSnapshot | null> | null = null;
+let workspaceFetchInFlight: Promise<{
+  workspace: WorkspaceSnapshot | null;
+  authExpired: boolean;
+}> | null = null;
 
 let syncStatus: SyncStatus = {
   pendingCount: 0,
@@ -107,7 +124,7 @@ function makeTempCardId(): string {
 
 async function apiRequest<T>(
   url: string,
-  options: { method?: string; body?: unknown } = {}
+  options: { method?: string; body?: unknown; timeoutMs?: number } = {}
 ): Promise<T> {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     throw new ApiAuthError('auth/network-request-failed');
@@ -123,6 +140,14 @@ async function apiRequest<T>(
     headers['Authorization'] = `Bearer ${inMemoryBearerToken}`;
   }
 
+  const isAuthOrBoot = url.startsWith('/api/me') || url.startsWith('/api/auth/');
+  const timeoutMs = options.timeoutMs ?? (isAuthOrBoot ? 25000 : 12000);
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer =
+    controller && typeof setTimeout === 'function'
+      ? setTimeout(() => controller.abort(), timeoutMs)
+      : null;
+
   let res: Response;
   try {
     res = await fetch(url, {
@@ -130,9 +155,12 @@ async function apiRequest<T>(
       headers,
       credentials: 'include',
       body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      ...(controller ? { signal: controller.signal } : {}),
     });
   } catch {
     throw new ApiAuthError('auth/network-request-failed');
+  } finally {
+    if (timer !== null) clearTimeout(timer);
   }
 
   const data = await res.json().catch(() => ({}));
@@ -169,6 +197,8 @@ async function queueOfflineMutation(
   const next = mutator({
     user: { ...current.user, categories: [...current.user.categories] },
     cards: current.cards.map((c) => ({ ...c })),
+    ...(current.studyDailyHistory ? { studyDailyHistory: { ...current.studyDailyHistory } } : {}),
+    ...(current.studyPrefs ? { studyPrefs: { ...current.studyPrefs } } : {}),
   });
   await saveWorkspaceOffline(next);
   await enqueueSyncOperation(opBuilder(current.user.uid));
@@ -283,6 +313,25 @@ export async function flushSyncQueue(targetUid?: string): Promise<WorkspaceSnaps
                 throw err;
               }
             }
+          } else if (op.type === 'SYNC_STUDY_STATS') {
+            const res = await apiRequest<{
+              studyDailyHistory: Record<string, DailyStudyRecord>;
+              studyPrefs: StudyPrefs;
+            }>('/api/stats/merge', {
+              method: 'POST',
+              body: op.payload,
+            });
+            const ws = await loadWorkspaceOffline(uid);
+            if (ws) {
+              const updatedWs: WorkspaceSnapshot = {
+                ...ws,
+                studyDailyHistory: res.studyDailyHistory,
+                studyPrefs: res.studyPrefs,
+              };
+              await saveWorkspaceOffline(updatedWs);
+            }
+            saveStudyStatsToLocal(uid, buildStudyStatsFromHistory(res.studyDailyHistory));
+            applyStudyPrefsToLocalStorage(uid, res.studyPrefs);
           }
 
           await removeSyncOperation(op.id);
@@ -339,71 +388,304 @@ export async function flushSyncQueue(targetUid?: string): Promise<WorkspaceSnaps
   return flushInFlight;
 }
 
-export async function fetchCurrentWorkspace(): Promise<WorkspaceSnapshot | null> {
-  try {
-    const serverWs = await apiRequest<WorkspaceSnapshot>('/api/me');
-    activeUid = serverWs.user.uid;
+function isExplicitAuthExpiryError(err: unknown): boolean {
+  if (!(err instanceof ApiAuthError)) return false;
+  return (
+    err.code === 'http/401' ||
+    err.code === 'auth/unauthenticated' ||
+    err.code === 'auth/invalid-session' ||
+    err.code === 'auth/session-expired' ||
+    err.code === 'auth/user-not-found'
+  );
+}
 
-    // Replay any queued offline changes BEFORE overwriting local state
-    const pendingCount = await getSyncQueueCount(serverWs.user.uid);
-    if (pendingCount > 0) {
-      const synced = await flushSyncQueue(serverWs.user.uid);
-      if (synced) {
-        activeUid = synced.user.uid;
-        await saveWorkspaceOffline(synced);
-        return synced;
+async function reconcileWorkspaceStatsAndPrefs(
+  serverWs: WorkspaceSnapshot
+): Promise<WorkspaceSnapshot> {
+  const uid = serverWs.user.uid;
+  const fallbackGoal =
+    serverWs.studyPrefs?.newCardsPerDay &&
+    (serverWs.studyPrefs.newCardsPerDay === 5 ||
+      serverWs.studyPrefs.newCardsPerDay === 10 ||
+      serverWs.studyPrefs.newCardsPerDay === 15 ||
+      serverWs.studyPrefs.newCardsPerDay === 20 ||
+      serverWs.studyPrefs.newCardsPerDay === 30)
+      ? serverWs.studyPrefs.newCardsPerDay
+      : loadNewCardsPerDay();
+
+  const localStats = loadStudyStats(uid);
+  const cachedWs = await loadWorkspaceOffline(uid);
+  const { merged: combinedLocalHistory } = mergeDailyHistories(
+    localStats.dailyHistory,
+    cachedWs?.studyDailyHistory,
+    fallbackGoal
+  );
+
+  const { merged, changedDays, hasLocalNewer } = mergeDailyHistories(
+    combinedLocalHistory,
+    serverWs.studyDailyHistory,
+    fallbackGoal
+  );
+
+  const localPrefs = readLocalStudyPrefsForMigration(uid);
+  const { merged: mergedPrefs, patchToUpload } = buildMergedStudyPrefsPatch(
+    localPrefs,
+    serverWs.studyPrefs
+  );
+
+  let finalHistory = merged;
+  let finalPrefs = mergedPrefs;
+
+  if (hasLocalNewer || patchToUpload) {
+    try {
+      const uploaded = await apiRequest<{
+        studyDailyHistory: Record<string, DailyStudyRecord>;
+        studyPrefs: StudyPrefs;
+      }>('/api/stats/merge', {
+        method: 'POST',
+        body: {
+          ...(changedDays.length > 0 ? { days: changedDays } : {}),
+          ...(patchToUpload ? { prefs: patchToUpload } : {}),
+        },
+      });
+      finalHistory = uploaded.studyDailyHistory || merged;
+      finalPrefs = uploaded.studyPrefs || mergedPrefs;
+    } catch (err) {
+      if (isNetworkFailure(err)) {
+        await enqueueSyncOperation({
+          uid,
+          type: 'SYNC_STUDY_STATS',
+          payload: {
+            ...(changedDays.length > 0 ? { days: changedDays } : {}),
+            ...(patchToUpload ? { prefs: patchToUpload } : {}),
+          },
+        });
+        await refreshPendingCount(uid);
       }
-      const cached = await loadWorkspaceOffline(serverWs.user.uid);
-      await refreshPendingCount(serverWs.user.uid);
-      return cached || serverWs;
     }
+  }
 
-    await saveWorkspaceOffline(serverWs);
-    await refreshPendingCount(serverWs.user.uid);
-    return serverWs;
-  } catch (err) {
-    if (isNetworkFailure(err)) {
+  saveStudyStatsToLocal(uid, buildStudyStatsFromHistory(finalHistory));
+  applyStudyPrefsToLocalStorage(uid, finalPrefs);
+
+  return {
+    ...serverWs,
+    studyDailyHistory: finalHistory,
+    studyPrefs: finalPrefs,
+  };
+}
+
+export async function loadCachedWorkspaceInstant(): Promise<WorkspaceSnapshot | null> {
+  const uid = activeUid || (await getActiveOfflineUid());
+  if (!uid) return null;
+  const cached = await loadWorkspaceOffline(uid);
+  if (!cached) return null;
+  activeUid = cached.user.uid;
+  await refreshPendingCount(cached.user.uid);
+  return cached;
+}
+
+export async function fetchCurrentWorkspaceWithMeta(): Promise<{
+  workspace: WorkspaceSnapshot | null;
+  authExpired: boolean;
+}> {
+  if (workspaceFetchInFlight) {
+    return workspaceFetchInFlight;
+  }
+
+  workspaceFetchInFlight = (async () => {
+    try {
+      const serverWs = await apiRequest<WorkspaceSnapshot>('/api/me');
+      activeUid = serverWs.user.uid;
+
+      // Replay any queued offline changes BEFORE overwriting local state
+      const pendingCount = await getSyncQueueCount(serverWs.user.uid);
+      if (pendingCount > 0) {
+        const synced = await flushSyncQueue(serverWs.user.uid);
+        if (synced) {
+          const reconciled = await reconcileWorkspaceStatsAndPrefs(synced);
+          activeUid = reconciled.user.uid;
+          await saveWorkspaceOffline(reconciled);
+          return { workspace: reconciled, authExpired: false };
+        }
+        const cached = await loadWorkspaceOffline(serverWs.user.uid);
+        await refreshPendingCount(serverWs.user.uid);
+        return { workspace: cached || serverWs, authExpired: false };
+      }
+
+      const reconciled = await reconcileWorkspaceStatsAndPrefs(serverWs);
+      await saveWorkspaceOffline(reconciled);
+      await refreshPendingCount(reconciled.user.uid);
+      return { workspace: reconciled, authExpired: false };
+    } catch (err) {
+      if (isExplicitAuthExpiryError(err)) {
+        activeUid = null;
+        await setActiveOfflineUid(null);
+        await refreshPendingCount(null);
+        return { workspace: null, authExpired: true };
+      }
+
+      // Network failure, timeout, or transient 5xx: keep cached offline workspace intact
       const offlineUid = activeUid || (await getActiveOfflineUid());
       if (offlineUid) {
         const cached = await loadWorkspaceOffline(offlineUid);
         if (cached) {
           activeUid = cached.user.uid;
           await refreshPendingCount(offlineUid);
-          return cached;
+          return { workspace: cached, authExpired: false };
         }
       }
-      return null;
+      return { workspace: null, authExpired: false };
+    } finally {
+      workspaceFetchInFlight = null;
     }
+  })();
 
-    // Explicit 401 from reachable server: clear active offline pointer
-    if (err instanceof ApiAuthError && err.code.startsWith('auth/')) {
-      activeUid = null;
-      await setActiveOfflineUid(null);
-      await refreshPendingCount(null);
-      return null;
+  return workspaceFetchInFlight;
+}
+
+export async function fetchCurrentWorkspace(): Promise<WorkspaceSnapshot | null> {
+  const { workspace } = await fetchCurrentWorkspaceWithMeta();
+  return workspace;
+}
+
+export async function mergeStudyStats(payload: {
+  days?: DailyStudyMergeInput[];
+  prefs?: StudyPrefs;
+}): Promise<{
+  studyDailyHistory: Record<string, DailyStudyRecord>;
+  studyPrefs: StudyPrefs;
+} | null> {
+  const uid = activeUid || (await getActiveOfflineUid());
+  if (!uid) return null;
+
+  const fallbackGoal = loadNewCardsPerDay();
+
+  // Immediately persist merged history/prefs in IndexedDB for instant offline safety
+  const existingWs = await loadWorkspaceOffline(uid);
+  const incomingMap: Record<string, DailyStudyRecord> = {};
+  for (const d of payload.days || []) {
+    incomingMap[d.dateKey] = {
+      reviewed: d.reviewed,
+      scheduled: d.scheduled,
+      newWords: d.newWords,
+      extraNew: d.extraNew,
+      goalAtTime: d.goalAtTime,
+      mastered: d.mastered,
+      updatedAt: d.updatedAt,
+    };
+  }
+  const { merged: localHistory } = mergeDailyHistories(
+    incomingMap,
+    existingWs?.studyDailyHistory,
+    fallbackGoal
+  );
+  const localPrefs: StudyPrefs = { ...(existingWs?.studyPrefs || {}) };
+  if (payload.prefs) {
+    if (payload.prefs.newCardsPerDay !== undefined) {
+      localPrefs.newCardsPerDay = payload.prefs.newCardsPerDay;
     }
-    return null;
+    if (payload.prefs.bonusNewDate !== undefined) {
+      if (
+        !localPrefs.bonusNewDate ||
+        (payload.prefs.bonusNewDate && payload.prefs.bonusNewDate > localPrefs.bonusNewDate)
+      ) {
+        localPrefs.bonusNewDate = payload.prefs.bonusNewDate;
+        localPrefs.bonusNewQuota = payload.prefs.bonusNewQuota ?? 0;
+      } else if (payload.prefs.bonusNewDate === localPrefs.bonusNewDate) {
+        localPrefs.bonusNewQuota = Math.max(
+          localPrefs.bonusNewQuota || 0,
+          payload.prefs.bonusNewQuota || 0
+        );
+      }
+    }
+    if (
+      payload.prefs.heroDismissedDate &&
+      (!localPrefs.heroDismissedDate ||
+        payload.prefs.heroDismissedDate > localPrefs.heroDismissedDate)
+    ) {
+      localPrefs.heroDismissedDate = payload.prefs.heroDismissedDate;
+    }
+  }
+
+  if (existingWs) {
+    await saveWorkspaceOffline({
+      ...existingWs,
+      studyDailyHistory: localHistory,
+      studyPrefs: localPrefs,
+    });
+  }
+
+  const enqueueOffline = async () => {
+    await enqueueSyncOperation({
+      uid,
+      type: 'SYNC_STUDY_STATS',
+      payload,
+    });
+    await refreshPendingCount(uid);
+    return { studyDailyHistory: localHistory, studyPrefs: localPrefs };
+  };
+
+  if (await shouldQueueFirst(uid)) {
+    return enqueueOffline();
+  }
+
+  try {
+    const res = await apiRequest<{
+      studyDailyHistory: Record<string, DailyStudyRecord>;
+      studyPrefs: StudyPrefs;
+    }>('/api/stats/merge', {
+      method: 'POST',
+      body: payload,
+    });
+    const latestWs = await loadWorkspaceOffline(uid);
+    if (latestWs) {
+      await saveWorkspaceOffline({
+        ...latestWs,
+        studyDailyHistory: res.studyDailyHistory,
+        studyPrefs: res.studyPrefs,
+      });
+    }
+    return res;
+  } catch (err) {
+    if (isNetworkFailure(err)) {
+      return enqueueOffline();
+    }
+    return { studyDailyHistory: localHistory, studyPrefs: localPrefs };
   }
 }
 
 export async function signUpWithUsername(
   username: string,
   password: string,
-  gender: Gender
-): Promise<WorkspaceSnapshot> {
-  const res = await apiRequest<WorkspaceSnapshot & { token?: string }>(
-    '/api/auth/signup',
-    {
-      method: 'POST',
-      body: { username, password, gender },
-    }
-  );
+  gender: Gender,
+  email?: string
+): Promise<WorkspaceSnapshot & { recoveryKey?: string }> {
+  const res = await apiRequest<
+    WorkspaceSnapshot & { token?: string; recoveryKey?: string }
+  >('/api/auth/signup', {
+    method: 'POST',
+    body: {
+      username,
+      password,
+      gender,
+      ...(email ? { email } : {}),
+    },
+  });
   if (res.token) inMemoryBearerToken = res.token;
-  const ws: WorkspaceSnapshot = { user: res.user, cards: res.cards };
+  const ws: WorkspaceSnapshot = {
+    user: res.user,
+    cards: res.cards,
+    studyDailyHistory: res.studyDailyHistory || {},
+    studyPrefs: res.studyPrefs || {},
+  };
   activeUid = ws.user.uid;
   await saveWorkspaceOffline(ws);
   await refreshPendingCount(ws.user.uid);
-  return ws;
+  return {
+    ...ws,
+    ...(res.recoveryKey ? { recoveryKey: res.recoveryKey } : {}),
+  };
 }
 
 export async function signInWithUsername(
@@ -418,7 +700,12 @@ export async function signInWithUsername(
     }
   );
   if (res.token) inMemoryBearerToken = res.token;
-  let ws: WorkspaceSnapshot = { user: res.user, cards: res.cards };
+  let ws: WorkspaceSnapshot = {
+    user: res.user,
+    cards: res.cards,
+    studyDailyHistory: res.studyDailyHistory || {},
+    studyPrefs: res.studyPrefs || {},
+  };
   activeUid = ws.user.uid;
 
   const pending = await getSyncQueueCount(ws.user.uid);
@@ -426,9 +713,122 @@ export async function signInWithUsername(
     const synced = await flushSyncQueue(ws.user.uid);
     if (synced) ws = synced;
   }
+  ws = await reconcileWorkspaceStatsAndPrefs(ws);
   await saveWorkspaceOffline(ws);
   await refreshPendingCount(ws.user.uid);
   return ws;
+}
+
+export async function updateAccountEmail(
+  password: string,
+  email: string
+): Promise<{ email: string | null }> {
+  const res = await apiRequest<{ email: string | null }>('/api/account/email', {
+    method: 'PATCH',
+    body: { password, email },
+  });
+  const uid = activeUid || (await getActiveOfflineUid());
+  if (uid) {
+    const ws = await loadWorkspaceOffline(uid);
+    if (ws) {
+      await saveWorkspaceOffline({
+        ...ws,
+        user: { ...ws.user, email: res.email },
+      });
+    }
+  }
+  return res;
+}
+
+export async function regenerateRecoveryKey(
+  password: string
+): Promise<{ recoveryKey: string }> {
+  const res = await apiRequest<{ recoveryKey: string }>('/api/account/recovery-key', {
+    method: 'POST',
+    body: { password },
+  });
+  const uid = activeUid || (await getActiveOfflineUid());
+  if (uid) {
+    const ws = await loadWorkspaceOffline(uid);
+    if (ws) {
+      await saveWorkspaceOffline({
+        ...ws,
+        user: { ...ws.user, hasRecoveryKey: true },
+      });
+    }
+  }
+  return res;
+}
+
+export async function changeAccountPassword(
+  currentPassword: string,
+  newPassword: string
+): Promise<{ ok: boolean }> {
+  return apiRequest<{ ok: boolean }>('/api/account/password', {
+    method: 'PATCH',
+    body: { currentPassword, newPassword },
+  });
+}
+
+export async function recoverUsernameWithKey(
+  recoveryKey: string
+): Promise<{ username: string; maskedEmail: string | null }> {
+  return apiRequest<{ username: string; maskedEmail: string | null }>(
+    '/api/auth/recover-username',
+    {
+      method: 'POST',
+      body: { recoveryKey },
+    }
+  );
+}
+
+export async function resetPasswordWithKey(
+  recoveryKey: string,
+  newPassword: string,
+  identifier?: string
+): Promise<{ username: string; recoveryKey: string }> {
+  return apiRequest<{ username: string; recoveryKey: string }>(
+    '/api/auth/reset-password/key',
+    {
+      method: 'POST',
+      body: {
+        recoveryKey,
+        newPassword,
+        ...(identifier ? { identifier } : {}),
+      },
+    }
+  );
+}
+
+export function downloadRecoveryKeyBackup(
+  username: string,
+  recoveryKey: string
+): void {
+  const safeUser = username.replace(/[^a-zA-Z0-9_.-]/g, '') || 'account';
+  const dateStr = new Date().toISOString().slice(0, 10);
+  const content = [
+    'Cardora — Account Recovery Backup',
+    '=================================',
+    `Username: ${username}`,
+    `Recovery Key: ${recoveryKey}`,
+    `Generated: ${dateStr}`,
+    '',
+    'Keep this file in a safe place (like a password manager or private folder).',
+    'You can use this key on the login screen under "Forgot username or password?"',
+    'to find your username or reset your password without email.',
+    'Note: Resetting your password rotates this key to a new one.',
+    '',
+  ].join('\n');
+
+  const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `cardora-recovery-${safeUser}.txt`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export async function logOutUser(): Promise<void> {

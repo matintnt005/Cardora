@@ -826,11 +826,75 @@ export const OrbitalStage = memo(function OrbitalStage({
   };
 
   return (
-    <section id="orbit-stage" className="relative flex w-full flex-col bg-black">
-      {/* PART A: Full-bleed faithful 8K hero vista (controls live cleanly BELOW) */}
+    <section id="orbit-stage" className="relative flex w-full flex-col bg-[#F7F4EE] dark:bg-black">
+      {/* Editorial Inscription: on ivory above framed gallery in Light Mode, overlaid inside hero sky in Dark Mode */}
+      <div className="pointer-events-none relative z-30 flex flex-col items-center px-5 pt-[calc(5.1rem+env(safe-area-inset-top))] pb-4 text-center sm:pt-[calc(5.65rem+env(safe-area-inset-top))] sm:pb-5 dark:absolute dark:inset-x-0 dark:top-0 dark:pb-0 dark:sm:pt-[calc(5.85rem+env(safe-area-inset-top))]">
+        <h1
+          dir="ltr"
+          className="font-instrument text-balance text-[1.5rem] leading-tight tracking-[0.015em] text-[#1A1715] sm:text-3xl md:text-[2.2rem] dark:text-white/80 dark:drop-shadow-[0_2px_18px_rgba(0,0,0,0.85)]"
+        >
+          Keep WORDS in here and in your{' '}
+          <em className="italic text-[#B45309] dark:text-[#fef08a]/95">mind</em>
+        </h1>
+
+        {/* Quick-Start Study Access: calm daily count, dismisses for the rest of today on first click */}
+        {!heroDismissedToday &&
+          (scheduledDueCount > 0 || remainingNewTodayCount > 0) &&
+          (activeCards.length > 0 || masteredCards.length > 0) && (
+            <div
+              className={`mt-3.5 flex flex-wrap items-center justify-center gap-2 transition-all duration-300 ${
+                ctaExiting
+                  ? 'pointer-events-none -translate-y-2 opacity-0'
+                  : 'pointer-events-auto translate-y-0 opacity-100'
+              }`}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  if (ctaExiting) return;
+                  setCtaExiting(true);
+                  if (ctaTimerRef.current !== null) {
+                    window.clearTimeout(ctaTimerRef.current);
+                  }
+                  ctaTimerRef.current = window.setTimeout(() => {
+                    onStartDueReview();
+                  }, 260);
+                }}
+                className="tactile-btn inline-flex min-h-[42px] items-center gap-2 rounded-full bg-gradient-to-r from-[#F59E0B] via-[#D97706] to-[#B45309] px-5 py-2 text-xs font-bold text-[#FFFDF9] shadow-[0_8px_24px_rgba(180,83,9,0.28)] hover:brightness-105 cursor-pointer sm:text-[13px] dark:from-[#fef08a] dark:via-[#facc15] dark:to-[#f59e0b] dark:text-black dark:shadow-[0_8px_28px_rgba(250,204,21,0.35)]"
+              >
+                <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                <span className="font-mono-nums">
+                  {t.startTodaysReviewSmart(scheduledDueCount, remainingNewTodayCount)}
+                </span>
+              </button>
+            </div>
+          )}
+
+        {/* Compact Empty State CTA kept high above the head when user has 0 active & 0 mastered cards */}
+        {activeCards.length === 0 && masteredCards.length === 0 && (
+          <div className="liquid-glass pointer-events-auto mt-4 w-full max-w-sm rounded-2xl bg-[#FFFDF9]/92 px-4 py-3.5 text-center dark:bg-black/60">
+            <p className="text-xs font-semibold text-[#1A1715] dark:text-white">{t.orbitEmptyTitle}</p>
+            <p className="mt-1 text-[11px] leading-relaxed text-[#625B54] dark:text-white/70">
+              {t.orbitEmptySub}
+            </p>
+            <button
+              type="button"
+              disabled={addingStarter}
+              onClick={onAddStarterPack}
+              className="tactile-btn mt-3 inline-flex min-h-[40px] items-center gap-2 rounded-full bg-[#1A1715] px-4 py-2 text-xs font-semibold text-[#FFFDF9] hover:bg-[#2F2924] disabled:opacity-50 cursor-pointer dark:bg-white dark:text-black dark:hover:bg-white/90"
+            >
+              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{addingStarter ? t.addingStarterPack : t.addStarterPack}</span>
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* PART A: Framed night-gallery container in Light Mode, full-bleed faithful 8K hero vista in Dark Mode */}
+      <div className="mx-3 mb-4 sm:mx-6 sm:mb-5 dark:mx-0 dark:mb-0">
       <div
         ref={vistaRef}
-        className="relative h-[78vh] min-h-[540px] max-h-[860px] w-full overflow-hidden bg-black sm:h-[86vh] sm:min-h-[660px]"
+        className="dark-gallery-frame relative h-[60vh] min-h-[420px] max-h-[680px] w-full overflow-hidden rounded-[28px] bg-black shadow-[0_24px_60px_rgba(26,23,21,0.18)] ring-1 ring-[#1A1715]/10 sm:h-[68vh] sm:min-h-[520px] sm:rounded-[36px] dark:h-[78vh] dark:min-h-[540px] dark:max-h-[860px] dark:rounded-none dark:shadow-none dark:ring-0 dark:sm:h-[86vh] dark:sm:min-h-[660px]"
       >
         {/* Faithful 8K remaster of the exact original poster artwork */}
         <img
@@ -1037,94 +1101,33 @@ export const OrbitalStage = memo(function OrbitalStage({
           })}
         </div>
 
-        {/* Understated Editorial Inscription tucked softly at the top so the vista breathes */}
-        <div className="pointer-events-none relative z-20 flex flex-col items-center px-5 pt-[calc(5.1rem+env(safe-area-inset-top))] text-center sm:pt-[calc(5.85rem+env(safe-area-inset-top))]">
-          <h1
-            dir="ltr"
-            className="font-instrument text-balance text-[1.45rem] leading-tight tracking-[0.015em] text-white/80 sm:text-3xl md:text-[2.2rem] drop-shadow-[0_2px_18px_rgba(0,0,0,0.85)]"
-          >
-            Keep WORDS in here and in your{' '}
-            <em className="italic text-[#fef08a]/95">mind</em>
-          </h1>
-
-          {/* Quick-Start Study Access: calm daily count, dismisses for the rest of today on first click */}
-          {!heroDismissedToday &&
-            (scheduledDueCount > 0 || remainingNewTodayCount > 0) &&
-            (activeCards.length > 0 || masteredCards.length > 0) && (
-              <div
-                className={`mt-3.5 flex flex-wrap items-center justify-center gap-2 transition-all duration-300 ${
-                  ctaExiting
-                    ? 'pointer-events-none -translate-y-2 opacity-0'
-                    : 'pointer-events-auto translate-y-0 opacity-100'
-                }`}
-              >
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (ctaExiting) return;
-                    setCtaExiting(true);
-                    if (ctaTimerRef.current !== null) {
-                      window.clearTimeout(ctaTimerRef.current);
-                    }
-                    ctaTimerRef.current = window.setTimeout(() => {
-                      onStartDueReview();
-                    }, 260);
-                  }}
-                  className="inline-flex min-h-[42px] items-center gap-2 rounded-full bg-gradient-to-r from-[#fef08a] via-[#facc15] to-[#f59e0b] px-5 py-2 text-xs font-bold text-black shadow-[0_8px_28px_rgba(250,204,21,0.35)] hover:brightness-105 active:scale-[0.98] transition-all cursor-pointer sm:text-[13px]"
-                >
-                  <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-                  <span className="font-mono-nums">
-                    {t.startTodaysReviewSmart(scheduledDueCount, remainingNewTodayCount)}
-                  </span>
-                </button>
-              </div>
-            )}
-
-          {/* Compact Empty State CTA kept high above the head when user has 0 active & 0 mastered cards */}
-          {activeCards.length === 0 && masteredCards.length === 0 && (
-            <div className="liquid-glass pointer-events-auto mt-4 w-full max-w-sm rounded-2xl bg-black/60 px-4 py-3.5 text-center">
-              <p className="text-xs font-semibold text-white">{t.orbitEmptyTitle}</p>
-              <p className="mt-1 text-[11px] leading-relaxed text-white/70">
-                {t.orbitEmptySub}
-              </p>
-              <button
-                type="button"
-                disabled={addingStarter}
-                onClick={onAddStarterPack}
-                className="mt-3 inline-flex min-h-[40px] items-center gap-2 rounded-full bg-white px-4 py-2 text-xs font-semibold text-black hover:bg-white/90 disabled:opacity-50 transition-all cursor-pointer"
-              >
-                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{addingStarter ? t.addingStarterPack : t.addStarterPack}</span>
-              </button>
-            </div>
-          )}
-        </div>
+      </div>
       </div>
 
       {/* PART B: Workspace & 5-Stage Yellow Legend Docked Cleanly BELOW the Hero Vista */}
-      <div className="relative z-10 w-full border-t border-white/[0.08] bg-black px-3 py-4 sm:px-6 sm:py-5">
+      <div className="relative z-10 w-full border-t border-[#1A1715]/10 bg-[#F7F4EE] px-3 py-4 sm:px-6 sm:py-5 dark:border-white/[0.08] dark:bg-black">
         <div className="mx-auto w-full max-w-5xl">
-          <div className="liquid-glass flex flex-col gap-3 rounded-2xl bg-white/[0.02] px-4 py-3 text-xs sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:rounded-full sm:px-5">
+          <div className="liquid-glass flex flex-col gap-3 rounded-2xl bg-[#FFFDF9]/85 px-4 py-3 text-xs sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:rounded-full sm:px-5 dark:bg-white/[0.02]">
             {/* Account & Deck Unboxed Metadata */}
-            <div className="flex flex-wrap items-center justify-between gap-2 text-white/75 sm:justify-start">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[#625B54] sm:justify-start dark:text-white/75">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-medium text-white">
+                <span className="font-medium text-[#1A1715] dark:text-white">
                   {t.hello}
                   {username}
                 </span>
-                <span aria-hidden="true" className="text-white/25">
+                <span aria-hidden="true" className="text-[#1A1715]/25 dark:text-white/25">
                   ·
                 </span>
-                <span className="font-mono-nums text-white/65">
+                <span className="font-mono-nums text-[#625B54] dark:text-white/65">
                   {activeCards.length} {t.activeLabel}
                 </span>
-                <span aria-hidden="true" className="text-white/25">
+                <span aria-hidden="true" className="text-[#1A1715]/25 dark:text-white/25">
                   ·
                 </span>
                 <button
                   type="button"
                   onClick={onOpenMastered}
-                  className="inline-flex items-center gap-1.5 text-[#fde047] hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 font-medium text-[#B45309] hover:text-[#1A1715] transition-colors cursor-pointer whitespace-nowrap dark:font-normal dark:text-[#fde047] dark:hover:text-white"
                 >
                   <GraduationCap className="h-3.5 w-3.5" aria-hidden="true" />
                   <span className="font-mono-nums">
@@ -1137,7 +1140,7 @@ export const OrbitalStage = memo(function OrbitalStage({
             {/* 5-Stage Yellow Intensity Legend (clickable filter!) */}
             <div className="flex flex-wrap items-center justify-between gap-2 sm:justify-center">
               <div className="flex items-center gap-1.5">
-                <span className="text-[11px] text-white/50">
+                <span className="text-[11px] text-[#8A8177] dark:text-white/50">
                   {t.stageLegendLabel}
                 </span>
                 <div className="flex items-center gap-1">
@@ -1157,8 +1160,8 @@ export const OrbitalStage = memo(function OrbitalStage({
                         aria-pressed={isSelected}
                         className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[10px] font-mono-nums transition-all cursor-pointer ${
                           isSelected
-                            ? 'bg-white/15 text-white ring-1 ring-[#fde047]'
-                            : 'text-white/60 hover:bg-white/[0.07] hover:text-white'
+                            ? 'bg-[#FEF3C7] text-[#92400E] ring-1 ring-[#B45309] dark:bg-white/15 dark:text-white dark:ring-[#fde047]'
+                            : 'text-[#625B54] hover:bg-[#1A1715]/[0.06] hover:text-[#1A1715] dark:text-white/60 dark:hover:bg-white/[0.07] dark:hover:text-white'
                         }`}
                       >
                         <span
@@ -1169,7 +1172,7 @@ export const OrbitalStage = memo(function OrbitalStage({
                             background: `radial-gradient(circle at 35% 35%, ${st.core}, ${st.mid})`,
                             boxShadow: `0 0 8px ${st.glow}`,
                           }}
-                          className="rounded-full"
+                          className="rounded-full ring-1 ring-[#1A1715]/15 dark:ring-0"
                         />
                         <span>{st.stage}</span>
                       </button>
@@ -1184,7 +1187,7 @@ export const OrbitalStage = memo(function OrbitalStage({
                   <button
                     type="button"
                     onClick={() => setIsPaused((p) => !p)}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.04] px-3 py-1.5 text-[11px] font-medium text-white/80 hover:bg-white/[0.1] hover:text-white transition-colors whitespace-nowrap cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[#1A1715]/15 bg-[#1A1715]/[0.04] px-3 py-1.5 text-[11px] font-medium text-[#1A1715] hover:bg-[#1A1715]/[0.09] transition-colors whitespace-nowrap cursor-pointer dark:border-white/12 dark:bg-white/[0.04] dark:text-white/80 dark:hover:bg-white/[0.1] dark:hover:text-white"
                   >
                     {isPaused ? (
                       <>
@@ -1204,7 +1207,7 @@ export const OrbitalStage = memo(function OrbitalStage({
                   type="button"
                   onClick={onToggleLang}
                   aria-label="Toggle language (EN / FA)"
-                  className="perspective-800 h-[28px] w-[50px] shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#fde047] rounded-full"
+                  className="perspective-800 h-[28px] w-[50px] shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B45309] dark:focus-visible:ring-[#fde047] rounded-full"
                 >
                   <div
                     className={`relative h-full w-full preserve-3d transition-transform duration-500 ${
@@ -1213,7 +1216,7 @@ export const OrbitalStage = memo(function OrbitalStage({
                   >
                     <span
                       style={{ transform: 'translateZ(1px)' }}
-                      className={`backface-hidden absolute inset-0 flex items-center justify-center rounded-full border border-white/15 bg-white/[0.06] text-[10px] font-semibold tracking-wider text-white transition-[opacity] duration-75 ${
+                      className={`backface-hidden absolute inset-0 flex items-center justify-center rounded-full border border-[#1A1715]/15 bg-[#1A1715]/[0.05] text-[10px] font-semibold tracking-wider text-[#1A1715] transition-[opacity] duration-75 dark:border-white/15 dark:bg-white/[0.06] dark:text-white ${
                         lang === 'fa' ? 'opacity-0 delay-[180ms]' : 'opacity-100 delay-[180ms]'
                       }`}
                     >
@@ -1221,7 +1224,7 @@ export const OrbitalStage = memo(function OrbitalStage({
                     </span>
                     <span
                       style={{ transform: 'rotateY(180deg) translateZ(1px)' }}
-                      className={`backface-hidden absolute inset-0 flex items-center justify-center rounded-full border border-[#fde047]/35 bg-white/[0.08] text-[10px] font-semibold tracking-wider text-[#fef08a] transition-[opacity] duration-75 ${
+                      className={`backface-hidden absolute inset-0 flex items-center justify-center rounded-full border border-[#B45309]/35 bg-[#FEF3C7] text-[10px] font-semibold tracking-wider text-[#92400E] transition-[opacity] duration-75 dark:border-[#fde047]/35 dark:bg-white/[0.08] dark:text-[#fef08a] ${
                         lang === 'fa' ? 'opacity-100 delay-[180ms]' : 'opacity-0 delay-[180ms]'
                       }`}
                     >
@@ -1234,7 +1237,7 @@ export const OrbitalStage = memo(function OrbitalStage({
           </div>
 
           {(activeCards.length > 0 || masteredCards.length > 0) && (
-            <p className="mt-2.5 text-center text-[11px] text-white/45">
+            <p className="mt-2.5 text-center text-[11px] text-[#8A8177] dark:text-white/45">
               {t.orbitClickHint}
             </p>
           )}
@@ -1261,7 +1264,7 @@ export const OrbitalStage = memo(function OrbitalStage({
                 setExpandedFlipped(false);
               }
             }}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-[3px]"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-[#1A1715]/45 p-4 backdrop-blur-[4px] dark:bg-black/60 dark:backdrop-blur-[3px]"
           >
             <div
               className={`w-full max-w-md ${
@@ -1269,31 +1272,31 @@ export const OrbitalStage = memo(function OrbitalStage({
               }`}
             >
               {/* Stationary Liquid-Glass Word Card */}
-              <div className="liquid-glass rounded-3xl bg-[#07090e]/92 p-5 sm:p-6 shadow-[0_24px_80px_rgba(0,0,0,0.85)]">
+              <div className="liquid-glass rounded-3xl bg-[#FFFDF9]/98 p-5 sm:p-6 shadow-[0_24px_64px_rgba(26,23,21,0.22)] dark:bg-[#07090e]/92 dark:shadow-[0_24px_80px_rgba(0,0,0,0.85)]">
                 {/* Top metadata row */}
                 <div className="mb-4 flex items-center justify-between gap-3 text-xs">
-                  <div className="flex items-center gap-2 text-white/75 min-w-0">
+                  <div className="flex items-center gap-2 text-[#625B54] min-w-0 dark:text-white/75">
                     <span
                       aria-hidden="true"
                       style={{
-                        backgroundColor: isMastered ? '#7dd3fc' : stageStyle.mid,
+                        backgroundColor: isMastered ? '#38bdf8' : stageStyle.mid,
                         boxShadow: isMastered
-                          ? '0 0 12px rgba(56, 189, 248, 0.85)'
-                          : `0 0 12px ${stageStyle.glow}`,
+                          ? '0 0 10px rgba(3, 105, 161, 0.5)'
+                          : `0 0 10px ${stageStyle.glow}`,
                       }}
                       className="h-2.5 w-2.5 shrink-0 rounded-full"
                     />
-                    <span className="truncate font-medium text-white">
+                    <span className="truncate font-medium text-[#1A1715] dark:text-white">
                       {expandedCard.category
                         ? formatCategoryName(expandedCard.category, lang)
                         : t.noCategory}
                     </span>
-                    <span aria-hidden="true" className="text-white/30">
+                    <span aria-hidden="true" className="text-[#1A1715]/30 dark:text-white/30">
                       ·
                     </span>
                     <span
                       className={`font-mono-nums shrink-0 ${
-                        isMastered ? 'text-[#7dd3fc]' : 'text-[#fde047]'
+                        isMastered ? 'text-[#0369A1] dark:text-[#7dd3fc]' : 'text-[#B45309] dark:text-[#fde047]'
                       }`}
                     >
                       {reviewCount}/{MASTERY_THRESHOLD}
@@ -1308,7 +1311,7 @@ export const OrbitalStage = memo(function OrbitalStage({
                       setExpandedFlipped(false);
                     }}
                     aria-label={t.closeCard}
-                    className="rounded-full p-1.5 text-white/60 hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
+                    className="rounded-full p-1.5 text-[#625B54] hover:bg-[#1A1715]/[0.08] hover:text-[#1A1715] transition-colors cursor-pointer dark:text-white/60 dark:hover:bg-white/10 dark:hover:text-white"
                   >
                     <X className="h-4 w-4" aria-hidden="true" />
                   </button>
@@ -1326,47 +1329,42 @@ export const OrbitalStage = memo(function OrbitalStage({
                         setExpandedFlipped((f) => !f);
                       }
                     }}
-                    className={`preserve-3d relative h-full w-full cursor-pointer transition-transform duration-500 rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#facc15] ${
+                    className={`preserve-3d relative h-full w-full cursor-pointer transition-transform duration-500 rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B45309] dark:focus-visible:ring-[#facc15] ${
                       expandedFlipped ? 'rotate-y-180' : ''
                     }`}
                   >
                     {/* Front: English Word */}
                     <div
                       aria-hidden={expandedFlipped}
-                      style={{
-                        transform: 'translateZ(2px)',
-                        borderColor: isMastered
-                          ? 'rgba(125, 211, 252, 0.55)'
-                          : stageStyle.ring,
-                      }}
+                      style={{ transform: 'translateZ(2px)' }}
                       className={`backface-hidden absolute inset-0 flex flex-col items-center justify-center rounded-2xl border p-5 text-center transition-[opacity,visibility] duration-75 ${
                         expandedFlipped
                           ? 'pointer-events-none invisible opacity-0 delay-[180ms]'
                           : 'pointer-events-auto visible opacity-100 delay-[180ms]'
                       } ${
                         isMastered
-                          ? 'bg-[radial-gradient(110%_90%_at_50%_0%,rgba(56,189,248,0.18),transparent_65%),rgba(6,12,22,0.94)]'
-                          : 'bg-[radial-gradient(110%_90%_at_50%_0%,rgba(250,204,21,0.16),transparent_65%),rgba(8,10,16,0.92)]'
+                          ? 'border-[#0369A1]/35 bg-[radial-gradient(110%_90%_at_50%_0%,rgba(3,105,161,0.12),transparent_65%),#FAF6EE] dark:border-[#7dd3fc]/55 dark:bg-[radial-gradient(110%_90%_at_50%_0%,rgba(56,189,248,0.18),transparent_65%),rgba(6,12,22,0.94)]'
+                          : 'border-[#B45309]/30 bg-[radial-gradient(110%_90%_at_50%_0%,rgba(245,158,11,0.12),transparent_65%),#FAF6EE] dark:border-[#fde047]/45 dark:bg-[radial-gradient(110%_90%_at_50%_0%,rgba(250,204,21,0.16),transparent_65%),rgba(8,10,16,0.92)]'
                       }`}
                     >
-                      <span className="absolute top-3 end-4 text-[10px] text-white/55">
+                      <span className="absolute top-3 end-4 text-[10px] text-[#8A8177] dark:text-white/55">
                         {expandedCard.partOfSpeech || t.wordLabel}
                       </span>
                       <span
                         dir="ltr"
-                        className="max-w-full break-words text-3xl font-semibold tracking-tight text-white"
+                        className="max-w-full break-words text-3xl font-semibold tracking-tight text-[#1A1715] dark:text-white"
                       >
                         {expandedCard.word}
                       </span>
                       {expandedCard.phonetic && (
                         <span
                           dir="ltr"
-                          className="mt-1 font-mono-nums text-xs text-[#fde047]/85"
+                          className="mt-1 font-mono-nums text-xs text-[#B45309] dark:text-[#fde047]/85"
                         >
                           {expandedCard.phonetic}
                         </span>
                       )}
-                      <span className="mt-3 inline-flex items-center gap-1.5 text-[11px] text-white/55">
+                      <span className="mt-3 inline-flex items-center gap-1.5 text-[11px] text-[#8A8177] dark:text-white/55">
                         <RotateCw className="h-3 w-3" aria-hidden="true" />
                         <span>{t.tapToFlipCard}</span>
                       </span>
@@ -1376,27 +1374,27 @@ export const OrbitalStage = memo(function OrbitalStage({
                     <div
                       aria-hidden={!expandedFlipped}
                       style={{ transform: 'rotateY(180deg) translateZ(2px)' }}
-                      className={`backface-hidden absolute inset-0 flex flex-col justify-center overflow-y-auto rounded-2xl border border-[#f59e0b]/45 bg-[radial-gradient(110%_90%_at_50%_100%,rgba(245,158,11,0.22),transparent_65%),rgba(12,10,8,0.95)] p-5 text-center transition-[opacity,visibility] duration-75 ${
+                      className={`backface-hidden absolute inset-0 flex flex-col justify-center overflow-y-auto rounded-2xl border border-[#B45309]/35 bg-[radial-gradient(110%_90%_at_50%_100%,rgba(217,119,6,0.12),transparent_65%),#FAF6EE] p-5 text-center transition-[opacity,visibility] duration-75 dark:border-[#f59e0b]/45 dark:bg-[radial-gradient(110%_90%_at_50%_100%,rgba(245,158,11,0.22),transparent_65%),rgba(12,10,8,0.95)] ${
                         expandedFlipped
                           ? 'pointer-events-auto visible opacity-100 delay-[180ms]'
                           : 'pointer-events-none invisible opacity-0 delay-[180ms]'
                       }`}
                     >
-                      <span className="mb-1 text-[10px] uppercase tracking-wider text-white/50">
+                      <span className="mb-1 text-[10px] uppercase tracking-wider text-[#8A8177] dark:text-white/50">
                         {expandedCard.partOfSpeech
                           ? `${t.meaningLabel} · ${expandedCard.partOfSpeech}`
                           : t.meaningLabel}
                       </span>
                       <span
                         dir="auto"
-                        className="max-w-full break-words text-xl font-semibold leading-relaxed text-[#fefce8] sm:text-2xl"
+                        className="max-w-full break-words text-xl font-semibold leading-relaxed text-[#1A1715] sm:text-2xl dark:text-[#fefce8]"
                       >
                         {expandedCard.meaning}
                       </span>
                       {expandedCard.example && (
                         <p
                           dir="auto"
-                          className="mt-2.5 text-xs leading-relaxed text-white/80 italic"
+                          className="mt-2.5 text-xs leading-relaxed text-[#625B54] italic dark:text-white/80"
                         >
                           “
                           {highlightWordInExample(
@@ -1406,7 +1404,7 @@ export const OrbitalStage = memo(function OrbitalStage({
                             chunk.match ? (
                               <span
                                 key={i}
-                                className="font-semibold not-italic text-[#fef08a] underline decoration-[#facc15]/60 underline-offset-2"
+                                className="font-semibold not-italic text-[#92400E] underline decoration-[#D97706]/60 underline-offset-2 dark:text-[#fef08a] dark:decoration-[#facc15]/60"
                               >
                                 {chunk.text}
                               </span>
@@ -1418,21 +1416,21 @@ export const OrbitalStage = memo(function OrbitalStage({
                         </p>
                       )}
                       {expandedCard.synonyms && expandedCard.synonyms.length > 0 && (
-                        <p dir="ltr" className="mt-2 text-[11px] text-[#fde047]/85">
-                          <span className="text-white/50">{t.synonyms}: </span>
+                        <p dir="ltr" className="mt-2 text-[11px] text-[#92400E] dark:text-[#fde047]/85">
+                          <span className="text-[#8A8177] dark:text-white/50">{t.synonyms}: </span>
                           {expandedCard.synonyms.slice(0, 6).join(', ')}
                         </p>
                       )}
                       {expandedCard.antonyms && expandedCard.antonyms.length > 0 && (
-                        <p dir="ltr" className="mt-1 text-[11px] text-sky-300/85">
-                          <span className="text-white/50">{t.antonymsLabel}: </span>
+                        <p dir="ltr" className="mt-1 text-[11px] text-[#0369A1] dark:text-sky-300/85">
+                          <span className="text-[#8A8177] dark:text-white/50">{t.antonymsLabel}: </span>
                           {expandedCard.antonyms.slice(0, 4).join(', ')}
                         </p>
                       )}
                       {expandedCard.notes && (
                         <p
                           dir="auto"
-                          className="mt-2 rounded-lg bg-white/[0.04] px-2.5 py-1.5 text-[11px] text-white/75"
+                          className="mt-2 rounded-lg bg-[#1A1715]/[0.05] px-2.5 py-1.5 text-[11px] text-[#625B54] dark:bg-white/[0.04] dark:text-white/75"
                         >
                           {expandedCard.notes}
                         </p>
@@ -1442,14 +1440,14 @@ export const OrbitalStage = memo(function OrbitalStage({
                 </div>
 
                 {/* Progress Bar */}
-                <div className="mt-4 h-1 w-full overflow-hidden rounded-full bg-white/10">
+                <div className="mt-4 h-1 w-full overflow-hidden rounded-full bg-[#1A1715]/10 dark:bg-white/10">
                   <div
                     className="h-full transition-all duration-300"
                     style={{
                       width: `${Math.max(8, progressPct)}%`,
                       background: isMastered
-                        ? 'linear-gradient(90deg, #fef08a, #38bdf8)'
-                        : `linear-gradient(90deg, #fef08a, ${stageStyle.mid})`,
+                        ? 'linear-gradient(90deg, #F59E0B, #0369A1)'
+                        : `linear-gradient(90deg, #F59E0B, ${stageStyle.mid})`,
                     }}
                   />
                 </div>
@@ -1460,7 +1458,7 @@ export const OrbitalStage = memo(function OrbitalStage({
                     type="button"
                     onClick={() => speakWord(expandedCard.word)}
                     aria-label={t.pronounceAria}
-                    className="liquid-glass inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/[0.04] text-white/85 hover:bg-white/[0.12] transition-colors cursor-pointer"
+                    className="tactile-btn-sm liquid-glass inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#1A1715]/[0.05] text-[#1A1715] hover:bg-[#1A1715]/[0.1] cursor-pointer dark:bg-white/[0.04] dark:text-white/85 dark:hover:bg-white/[0.12]"
                   >
                     <Volume2 className="h-4 w-4" aria-hidden="true" />
                   </button>
@@ -1470,7 +1468,7 @@ export const OrbitalStage = memo(function OrbitalStage({
                       type="button"
                       disabled={reviewingBusy}
                       onClick={handleExpandedUnmaster}
-                      className="inline-flex flex-1 items-center justify-center gap-2 rounded-full border border-[#7dd3fc]/40 bg-[#38bdf8]/15 px-4 py-2.5 text-xs font-semibold text-[#e0f2fe] hover:bg-[#38bdf8]/25 disabled:opacity-50 active:scale-[0.98] transition-all cursor-pointer"
+                      className="tactile-btn inline-flex flex-1 items-center justify-center gap-2 rounded-full border border-[#0369A1]/35 bg-[#E0F2FE] px-4 py-2.5 text-xs font-semibold text-[#0369A1] hover:bg-[#BAE6FD]/70 disabled:opacity-50 cursor-pointer dark:border-[#7dd3fc]/40 dark:bg-[#38bdf8]/15 dark:text-[#e0f2fe] dark:hover:bg-[#38bdf8]/25"
                     >
                       <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>{t.unmasterAria}</span>
@@ -1481,7 +1479,7 @@ export const OrbitalStage = memo(function OrbitalStage({
                         type="button"
                         disabled={reviewingBusy}
                         onClick={handleExpandedMarkReviewed}
-                        className="inline-flex flex-1 items-center justify-center gap-2 rounded-full bg-gradient-to-r from-[#fde047] via-[#facc15] to-[#f59e0b] px-4 py-2.5 text-xs font-bold text-black hover:brightness-105 disabled:opacity-50 active:scale-[0.98] transition-all cursor-pointer"
+                        className="tactile-btn inline-flex flex-1 items-center justify-center gap-2 rounded-full bg-gradient-to-r from-[#F59E0B] via-[#D97706] to-[#B45309] px-4 py-2.5 text-xs font-bold text-[#FFFDF9] hover:brightness-105 disabled:opacity-50 cursor-pointer dark:from-[#fde047] dark:via-[#facc15] dark:to-[#f59e0b] dark:text-black"
                       >
                         <Check className="h-4 w-4 stroke-[2.5]" aria-hidden="true" />
                         <span>
@@ -1499,7 +1497,7 @@ export const OrbitalStage = memo(function OrbitalStage({
                             .getElementById('study-section')
                             ?.scrollIntoView({ behavior: 'smooth' });
                         }}
-                        className="liquid-glass inline-flex shrink-0 items-center justify-center rounded-full bg-white/[0.04] px-3.5 py-2.5 text-xs font-medium text-white/85 hover:bg-white/[0.12] transition-colors whitespace-nowrap cursor-pointer"
+                        className="tactile-btn-sm liquid-glass inline-flex shrink-0 items-center justify-center rounded-full bg-[#1A1715]/[0.05] px-3.5 py-2.5 text-xs font-medium text-[#1A1715] hover:bg-[#1A1715]/[0.1] whitespace-nowrap cursor-pointer dark:bg-white/[0.04] dark:text-white/85 dark:hover:bg-white/[0.12]"
                       >
                         {t.openInDeck}
                       </button>
