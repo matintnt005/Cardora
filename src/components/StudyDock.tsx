@@ -44,6 +44,8 @@ import {
 } from '../lib/speechAndUtils';
 import { getYellowStageStyle } from './OrbitalStage';
 import { SectionErrorBoundary } from './SectionErrorBoundary';
+import { MeaningDisplay } from './MeaningPills';
+import { isMeaningAnswerMatch, splitMeanings } from '../lib/meanings';
 
 const ProgressChart = lazy(() =>
   import('./ProgressChart').then((m) => ({ default: m.ProgressChart }))
@@ -1863,12 +1865,13 @@ export const StudyDock = memo(function StudyDock({
                 <div className="space-y-4">
                   <div className="text-center">
                     <span className="text-[11px] text-[#8A8177] dark:text-white/55">{t.meaningLabel}</span>
-                    <p
-                      dir="auto"
-                      className="mt-1.5 text-xl font-semibold leading-relaxed text-[#1A1715] sm:text-2xl dark:text-[#fefce8]"
-                    >
-                      {currentCard.meaning}
-                    </p>
+                    <div className="mt-2">
+                      <MeaningDisplay
+                        meaning={currentCard.meaning}
+                        variant="card"
+                        className="text-xl font-semibold leading-relaxed text-[#1A1715] sm:text-2xl dark:text-[#fefce8]"
+                      />
+                    </div>
                   </div>
 
                   <div className="flex flex-col gap-2 sm:flex-row">
@@ -1933,6 +1936,14 @@ export const StudyDock = memo(function StudyDock({
                           <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
                         </button>
                       </div>
+                      {splitMeanings(currentCard.meaning).length > 1 && (
+                        <div className="mt-2.5 flex flex-col items-center gap-1">
+                          <span className="text-[10px] font-medium uppercase tracking-wider text-[#625B54] dark:text-white/60">
+                            {t.meaningLabel}
+                          </span>
+                          <MeaningDisplay meaning={currentCard.meaning} variant="compact" />
+                        </div>
+                      )}
                       {renderRichBackDetails(currentCard)}
                     </div>
                   )}
@@ -1966,7 +1977,7 @@ export const StudyDock = memo(function StudyDock({
 
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                     {quizChoices.map((option) => {
-                      const isCorrect = option === currentCard.meaning;
+                      const isCorrect = isMeaningAnswerMatch(option, currentCard.meaning);
                       const isChosen = quizChosenMeaning === option;
                       const answered = quizChosenMeaning !== null;
                       return (
@@ -2114,12 +2125,11 @@ export const StudyDock = memo(function StudyDock({
                       <span className="mb-1 text-[11px] text-[#8A8177] dark:text-white/55">
                         {t.meaningLabel}
                       </span>
-                      <span
-                        dir="auto"
+                      <MeaningDisplay
+                        meaning={currentCard.meaning}
+                        variant="card"
                         className="max-w-full break-words px-4 text-2xl font-semibold leading-relaxed text-[#1A1715] sm:text-3xl dark:text-[#fefce8]"
-                      >
-                        {currentCard.meaning}
-                      </span>
+                      />
                     </>
                   )}
 
@@ -2155,12 +2165,11 @@ export const StudyDock = memo(function StudyDock({
                       <span className="mb-1 text-[11px] text-[#8A8177] dark:text-white/55">
                         {t.meaningLabel}
                       </span>
-                      <span
-                        dir="auto"
+                      <MeaningDisplay
+                        meaning={currentCard.meaning}
+                        variant="card"
                         className="max-w-full break-words px-3 text-xl font-semibold leading-relaxed text-[#1A1715] sm:text-2xl dark:text-[#fefce8]"
-                      >
-                        {currentCard.meaning}
-                      </span>
+                      />
                       {renderRichBackDetails(currentCard)}
                     </>
                   ) : (

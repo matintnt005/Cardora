@@ -6,8 +6,15 @@ import {
   type StudyPrefs,
   type VocabCard,
 } from '../types/vocab';
+import {
+  isMeaningAnswerMatch,
+  joinMeanings,
+  mergeMeanings,
+  splitMeanings,
+} from './meanings';
 
 export type { DailyStudyMergeInput, DailyStudyRecord, StudyPrefs };
+export { isMeaningAnswerMatch, joinMeanings, mergeMeanings, splitMeanings };
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const SRS_STAGE_INTERVAL_DAYS = [1, 3, 7, 14, 30] as const;
@@ -20,11 +27,53 @@ export function categoryHue(name: string): number {
   return Math.abs(hash) % 360;
 }
 
+const HAS_PERSIAN_ARABIC_RE = /[\u0600-\u06FF]/;
+const HAS_LATIN_RE = /[A-Za-z]/;
+
+function isMixedScript(left: string, right: string): boolean {
+  const leftFa = HAS_PERSIAN_ARABIC_RE.test(left);
+  const leftEn = HAS_LATIN_RE.test(left);
+  const rightFa = HAS_PERSIAN_ARABIC_RE.test(right);
+  const rightEn = HAS_LATIN_RE.test(right);
+  return (
+    (leftEn && !leftFa && rightFa && !rightEn) ||
+    (leftFa && !leftEn && rightEn && !rightFa)
+  );
+}
+
+const SYN_TAG_RE = /^(?:syn|synonyms?|مترادف|هم‌معنی|هم معنی)\s*[:：]\s*(.*)$/i;
+const ANT_TAG_RE = /^(?:ant|antonyms?|متضاد)\s*[:：]\s*(.*)$/i;
+const CAT_TAG_RE = /^(?:cat|category|دسته|دسته‌بندی|دسته بندی)\s*[:：]\s*(.*)$/i;
+const MEAN_TAG_RE = /^(?:mean|meanings?|معنی|معانی)\s*[:：]\s*(.*)$/i;
+
+function matchTaggedSegment(
+  seg: string
+): { kind: 'syn' | 'ant' | 'cat' | 'mean'; value: string } | null {
+  const syn = seg.match(SYN_TAG_RE);
+  if (syn) return { kind: 'syn', value: syn[1].trim() };
+  const ant = seg.match(ANT_TAG_RE);
+  if (ant) return { kind: 'ant', value: ant[1].trim() };
+  const cat = seg.match(CAT_TAG_RE);
+  if (cat) return { kind: 'cat', value: cat[1].trim() };
+  const mean = seg.match(MEAN_TAG_RE);
+  if (mean) return { kind: 'mean', value: mean[1].trim() };
+  return null;
+}
+
+/**
+ * Extract (word, meaning) from a single line or first pipe column using strict priority:
+ * 1. Spaced dash (" - ", " – ", " — ")
+ * 2. Colon (":", "：") or equals ("=") (ignoring explicit tag prefixes)
+ * 3. Unspaced en-dash / em-dash ("–", "—")
+ * 4. Unspaced hyphen ("-") ONLY when mixed-script (e.g. happy-شاد) or no comma follows
+ * 5. Last resort: first comma (",", "،") — keeping everything after as the multi-meaning block
+ */
 export function parseBulkLine(line: string): { word: string; meaning: string } | null {
   const trimmed = line.trim();
   if (!trimmed) return null;
-  const delims = [' - ', ' – ', ' — ', ':', '=', '،', ',', '-'];
-  for (const d of delims) {
+
+  // Priority 1: Spaced dash
+  for (const d of [' - ', ' – ', ' — ']) {
     const idx = trimmed.indexOf(d);
     if (idx > 0 && idx < trimmed.length - d.length) {
       const word = trimmed.slice(0, idx).trim();
@@ -32,27 +81,71 @@ export function parseBulkLine(line: string): { word: string; meaning: string } |
       if (word && meaning) return { word, meaning };
     }
   }
+
+  // Priority 2: Colon or equals (skip if whole line is a tag prefix like syn: ...)
+  if (!matchTaggedSegment(trimmed)) {
+    for (const d of [':', '：', '=']) {
+      const idx = trimmed.indexOf(d);
+      if (idx > 0 && idx < trimmed.length - d.length) {
+        const word = trimmed.slice(0, idx).trim();
+        const meaning = trimmed.slice(idx + d.length).trim();
+        if (word && meaning) return { word, meaning };
+      }
+    }
+  }
+
+  // Priority 3: Unspaced en-dash / em-dash
+  for (const d of ['–', '—']) {
+    const idx = trimmed.indexOf(d);
+    if (idx > 0 && idx < trimmed.length - d.length) {
+      const word = trimmed.slice(0, idx).trim();
+      const meaning = trimmed.slice(idx + d.length).trim();
+      if (word && meaning) return { word, meaning };
+    }
+  }
+
+  // Priority 4: Unspaced hyphen ONLY when it won't break hyphenated words like "well-known, معروف"
+  const hyphenIdx = trimmed.indexOf('-');
+  if (hyphenIdx > 0 && hyphenIdx < trimmed.length - 1) {
+    const word = trimmed.slice(0, hyphenIdx).trim();
+    const meaning = trimmed.slice(hyphenIdx + 1).trim();
+    const hasCommaAfter = /[,،;؛]/.test(meaning);
+    if (word && meaning && (isMixedScript(word, meaning) || !hasCommaAfter)) {
+      return { word, meaning };
+    }
+  }
+
+  // Priority 5 (last resort): First comma or Persian virgool
+  let commaIdx = -1;
+  const engComma = trimmed.indexOf(',');
+  const faComma = trimmed.indexOf('،');
+  if (engComma > 0 && faComma > 0) commaIdx = Math.min(engComma, faComma);
+  else commaIdx = engComma > 0 ? engComma : faComma;
+
+  if (commaIdx > 0 && commaIdx < trimmed.length - 1) {
+    const word = trimmed.slice(0, commaIdx).trim();
+    const meaning = trimmed.slice(commaIdx + 1).trim();
+    if (word && meaning) return { word, meaning };
+  }
+
   return null;
 }
 
 export interface ParsedBulkEntry {
   word: string;
   meaning: string;
+  meanings: string[];
   synonyms: string[];
   antonyms: string[];
   category: string | null;
   hasInlineCategory: boolean;
 }
 
-const SYN_TAG_RE = /^(?:syn|synonyms?|مترادف|هم‌معنی|هم معنی)\s*[:：]\s*(.*)$/i;
-const ANT_TAG_RE = /^(?:ant|antonyms?|متضاد)\s*[:：]\s*(.*)$/i;
-const CAT_TAG_RE = /^(?:cat|category|دسته|دسته‌بندی|دسته بندی)\s*[:：]\s*(.*)$/i;
-
 function splitWordList(raw: string, max: number): string[] {
   if (!raw.trim()) return [];
   const seen = new Set<string>();
   const out: string[] = [];
-  for (const part of raw.split(/[,،;]/)) {
+  for (const part of raw.split(/[,،;؛/]/)) {
     const clean = part.replace(/\s+/g, ' ').trim();
     if (!clean) continue;
     const key = clean.toLowerCase();
@@ -62,18 +155,6 @@ function splitWordList(raw: string, max: number): string[] {
     if (out.length >= max) break;
   }
   return out;
-}
-
-function matchTaggedSegment(
-  seg: string
-): { kind: 'syn' | 'ant' | 'cat'; value: string } | null {
-  const syn = seg.match(SYN_TAG_RE);
-  if (syn) return { kind: 'syn', value: syn[1].trim() };
-  const ant = seg.match(ANT_TAG_RE);
-  if (ant) return { kind: 'ant', value: ant[1].trim() };
-  const cat = seg.match(CAT_TAG_RE);
-  if (cat) return { kind: 'cat', value: cat[1].trim() };
-  return null;
 }
 
 export function parseBulkEntry(
@@ -95,11 +176,11 @@ export function parseBulkEntry(
     const rawSegs = trimmed.split(sep).map((s) => s.trim());
     if (rawSegs.length < 2) return null;
 
-    // Detect if any segment after index 0 uses an explicit tag prefix (syn:, ant:, cat:)
+    // Detect if any segment after index 0 uses an explicit tag prefix (syn:, ant:, cat:, mean:)
     const hasTaggedSeg = rawSegs.slice(1).some((seg) => matchTaggedSegment(seg) !== null);
 
     let word = '';
-    let meaning = '';
+    let meaningParts: string[] = [];
     let synList: string[] = [];
     let antList: string[] = [];
     let inlineCat: string | null = null;
@@ -112,19 +193,18 @@ export function parseBulkEntry(
       const firstPair = parseBulkLine(firstSeg);
       if (firstPair && secondIsTag) {
         word = firstPair.word;
-        meaning = firstPair.meaning;
+        meaningParts.push(firstPair.meaning);
         tagStartIdx = 1;
       } else if (secondIsTag) {
         word = firstSeg;
-        meaning = '';
         tagStartIdx = 1;
       } else {
         word = firstSeg;
-        meaning = rawSegs[1] || '';
+        if (rawSegs[1]) meaningParts.push(rawSegs[1]);
         tagStartIdx = 2;
       }
 
-      for (let i = tagStartIdx; i < rawSegs.length; i++) {
+      for (let i = tagStartIdx; i < rawSegs.length; i += 1) {
         const seg = rawSegs[i];
         if (!seg) continue;
         const tagged = matchTaggedSegment(seg);
@@ -135,20 +215,30 @@ export function parseBulkEntry(
             antList = splitWordList([...antList, tagged.value].join(','), 16);
           } else if (tagged.kind === 'cat' && tagged.value) {
             inlineCat = tagged.value.slice(0, 60);
+          } else if (tagged.kind === 'mean' && tagged.value) {
+            meaningParts.push(tagged.value);
           }
         }
       }
     } else {
-      // Positional columns: word | meaning | syn1, syn2 | ant1, ant2 | category
-      word = rawSegs[0] || '';
-      meaning = rawSegs[1] || '';
+      // Positional columns: word | meaning1, meaning2 | syn1, syn2 | ant1, ant2 | category
+      // Also support mixed format if col 0 has "word - meaning" and col 1 looks like empty/extra
+      const firstPair = rawSegs.length === 2 ? parseBulkLine(rawSegs[0]) : null;
+      if (firstPair && !rawSegs[1]) {
+        word = firstPair.word;
+        meaningParts.push(firstPair.meaning);
+      } else {
+        word = rawSegs[0] || '';
+        if (rawSegs[1]) meaningParts.push(rawSegs[1]);
+      }
       if (rawSegs[2]) synList = splitWordList(rawSegs[2], 24);
       if (rawSegs[3]) antList = splitWordList(rawSegs[3], 16);
       if (rawSegs[4]) inlineCat = rawSegs[4].slice(0, 60);
     }
 
     word = word.replace(/\s+/g, ' ').trim();
-    meaning = meaning.trim();
+    const meanings = splitMeanings(meaningParts.join('\n'));
+    const meaning = joinMeanings(meanings);
     if (!word || word.length > 200 || meaning.length > 800) return null;
 
     const hasEnrichment = Boolean(
@@ -159,6 +249,7 @@ export function parseBulkEntry(
     return {
       word,
       meaning,
+      meanings,
       synonyms: synList,
       antonyms: antList,
       category: inlineCat || cleanDefaultCat,
@@ -171,9 +262,14 @@ export function parseBulkEntry(
     return null;
   }
 
+  const meanings = splitMeanings(simple.meaning);
+  const normalizedMeaning = joinMeanings(meanings);
+  if (!normalizedMeaning) return null;
+
   return {
     word: simple.word,
-    meaning: simple.meaning,
+    meaning: normalizedMeaning,
+    meanings,
     synonyms: [],
     antonyms: [],
     category: cleanDefaultCat,

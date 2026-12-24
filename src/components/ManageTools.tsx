@@ -38,6 +38,7 @@ import {
   isCardDueForReview,
   isCardMissingDetails,
   lookupEnglishWord,
+  mergeMeanings,
   parseBulkEntry,
   speakWord,
   type ParsedBulkEntry,
@@ -45,6 +46,8 @@ import {
 import { getYellowStageStyle } from './OrbitalStage';
 import { CardoraWheelSelect } from './CardoraWheelSelect';
 import { MorphingSearchBar } from './MorphingSearchBar';
+import { MeaningChipField, MeaningDisplay } from './MeaningPills';
+import { joinMeanings, splitMeanings } from '../lib/meanings';
 
 interface ManageToolsProps {
   uid: string;
@@ -359,7 +362,7 @@ export const ManageTools = memo(function ManageTools({
   const handleAddSingle = async () => {
     setFormError(null);
     const w = word.trim();
-    const m = meaning.trim();
+    const m = joinMeanings(splitMeanings(meaning));
     if (!w || !m) {
       setFormError(t.errNeedBoth);
       return;
@@ -518,18 +521,17 @@ export const ManageTools = memo(function ManageTools({
     }
 
     const lines = bulkText.split('\n');
-    const previewItems: Array<{
-      entry: ParsedBulkEntry;
-      mode: 'new' | 'update';
-      matchedCard?: VocabCard;
-    }> = [];
-    const seenBatchWords = new Set<string>();
+    const consolidatedMap = new Map<
+      string,
+      {
+        entry: ParsedBulkEntry;
+        mode: 'new' | 'update';
+        matchedCard?: VocabCard;
+      }
+    >();
+    const consolidatedOrder: string[] = [];
     const newCats = new Set<string>();
-    let newCount = 0;
-    let updateCount = 0;
     let skipped = 0;
-    let synCount = 0;
-    let antCount = 0;
 
     for (const line of lines) {
       if (!line.trim()) continue;
@@ -541,33 +543,68 @@ export const ManageTools = memo(function ManageTools({
       const key = entry.word.trim().toLowerCase();
       const matchedCard = bulkMergeExisting ? cardByWord.get(key) : undefined;
 
-      if (matchedCard) {
-        updateCount++;
-        synCount += entry.synonyms.length;
-        antCount += entry.antonyms.length;
-        if (entry.category) newCats.add(entry.category);
-        previewItems.push({ entry, mode: 'update', matchedCard });
-      } else {
-        if (!entry.meaning) {
-          skipped++;
-          continue;
-        }
-        // Track duplicates within the same paste cleanly
-        if (!seenBatchWords.has(key)) {
-          seenBatchWords.add(key);
-        }
-        newCount++;
-        synCount += entry.synonyms.length;
-        antCount += entry.antonyms.length;
-        if (entry.category) newCats.add(entry.category);
-        previewItems.push({ entry, mode: 'new' });
+      const existingBatch = consolidatedMap.get(key);
+      if (existingBatch) {
+        const mergedMeaning = mergeMeanings(existingBatch.entry.meaning, entry.meaning);
+        const mergedMeanings = splitMeanings(mergedMeaning);
+        const mergedSyns = mergeUniqueWords(existingBatch.entry.synonyms, entry.synonyms, 24);
+        const mergedAnts = mergeUniqueWords(existingBatch.entry.antonyms, entry.antonyms, 16);
+        const chosenCat = entry.hasInlineCategory
+          ? entry.category
+          : existingBatch.entry.hasInlineCategory
+          ? existingBatch.entry.category
+          : entry.category || existingBatch.entry.category;
+        existingBatch.entry = {
+          word: existingBatch.entry.word,
+          meaning: mergedMeaning,
+          meanings: mergedMeanings,
+          synonyms: mergedSyns,
+          antonyms: mergedAnts,
+          category: chosenCat,
+          hasInlineCategory:
+            existingBatch.entry.hasInlineCategory || entry.hasInlineCategory,
+        };
+        if (chosenCat) newCats.add(chosenCat);
+        continue;
       }
+
+      if (!matchedCard && !entry.meaning) {
+        skipped++;
+        continue;
+      }
+
+      if (entry.category) newCats.add(entry.category);
+      consolidatedMap.set(key, {
+        entry,
+        mode: matchedCard ? 'update' : 'new',
+        matchedCard,
+      });
+      consolidatedOrder.push(key);
+    }
+
+    const previewItems = consolidatedOrder.map((k) => consolidatedMap.get(k)!);
+    let newCount = 0;
+    let updateCount = 0;
+    let meanCount = 0;
+    let hasMultiMeaning = false;
+    let synCount = 0;
+    let antCount = 0;
+
+    for (const item of previewItems) {
+      if (item.mode === 'update') updateCount++;
+      else newCount++;
+      meanCount += item.entry.meanings.length;
+      if (item.entry.meanings.length > 1) hasMultiMeaning = true;
+      synCount += item.entry.synonyms.length;
+      antCount += item.entry.antonyms.length;
     }
 
     return {
       previewItems,
       newCount,
       updateCount,
+      meanCount,
+      hasMultiMeaning,
       skipped,
       synCount,
       antCount,
@@ -607,14 +644,14 @@ export const ManageTools = memo(function ManageTools({
     const sample =
       lang === 'fa'
         ? [
-            'luminous | درخشان، نورانی | bright, radiant | dark, dim | IELTS',
-            'ephemeral - زودگذر | syn: fleeting, brief | ant: permanent | cat: Academic',
-            'resilient | | tough, adaptable | fragile',
+            'luminous | درخشان، نورانی، تابناک | shining, vivid | dark, dim | IELTS',
+            'ephemeral - زودگذر، کوتاه‌مدت | syn: brief, transient | ant: permanent | cat: IELTS',
+            'luminous | radiant, تابناک | syn: glowing | ant: dull',
           ].join('\n')
         : [
-            'luminous | glowing or bright | bright, radiant | dark, dim | IELTS',
-            'ephemeral - lasting a short time | syn: fleeting, brief | ant: permanent | cat: Academic',
-            'resilient | | tough, adaptable | fragile',
+            'luminous | glowing, radiant, bright | shining, vivid | dark, dim | IELTS',
+            'ephemeral - short-lived, fleeting | syn: brief, transient | ant: permanent | cat: IELTS',
+            'luminous | radiant, shining | syn: glowing | ant: dull',
           ].join('\n');
     setBulkText(sample);
     setBulkMessage(null);
@@ -676,8 +713,14 @@ export const ManageTools = memo(function ManageTools({
           if (entry.category && entry.category !== matchedCard.category) {
             nextPatch.category = entry.category;
           }
-          if (entry.meaning && entry.meaning !== matchedCard.meaning) {
-            nextPatch.meaning = entry.meaning;
+          const baseMeaning = existingRecord
+            ? existingRecord.patch.meaning ?? matchedCard.meaning
+            : matchedCard.meaning;
+          if (entry.meaning) {
+            const mergedMeaning = mergeMeanings(baseMeaning, entry.meaning);
+            if (mergedMeaning && mergedMeaning !== matchedCard.meaning) {
+              nextPatch.meaning = mergedMeaning;
+            }
           }
 
           if (Object.keys(nextPatch).length > 0) {
@@ -816,7 +859,7 @@ export const ManageTools = memo(function ManageTools({
   const handleSaveEditModal = async () => {
     if (!editingCard) return;
     const w = editWord.trim();
-    const m = editMeaning.trim();
+    const m = joinMeanings(splitMeanings(editMeaning));
     if (!w || !m) {
       setEditError(t.errNeedBoth);
       return;
@@ -1551,18 +1594,16 @@ export const ManageTools = memo(function ManageTools({
           >
             {t.meaningFieldLabel}
           </label>
-          <input
-            id="meaning-input"
-            type="text"
-            dir="auto"
-            value={meaning}
-            onChange={(e) => setMeaning(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') handleAddSingle();
-            }}
-            placeholder={t.meaningPlaceholder}
-            className="mb-3 w-full rounded-xl border border-[#1A1715]/16 bg-[#F1ECE1]/60 px-3.5 py-2.5 text-sm text-[#1A1715] placeholder:text-[#8A8177] focus:border-[#B45309] dark:border-white/20 dark:bg-black/55 dark:text-white dark:placeholder:text-white/50 dark:focus:border-[#facc15] focus:outline-none"
-          />
+          <div className="mb-3">
+            <MeaningChipField
+              id="meaning-input"
+              lang={lang}
+              value={meaning}
+              onChange={setMeaning}
+              onEnter={handleAddSingle}
+              placeholder={t.meaningPlaceholder}
+            />
+          </div>
 
           {/* Explicit Category Selector inside Add & Organize */}
           <div className="mb-3">
@@ -1957,7 +1998,7 @@ export const ManageTools = memo(function ManageTools({
                           dir="ltr"
                           className="block overflow-x-auto rounded-lg border border-[#1A1715]/10 bg-[#F1ECE1]/70 px-2 py-1 font-mono text-[10px] text-[#92400E] dark:border-white/10 dark:bg-white/[0.04] dark:text-[#fef08a]"
                         >
-                          word | meaning | syn1, syn2 | ant1, ant2 | category
+                          luminous | glowing, radiant, bright | shining, vivid | dark, dim | IELTS
                         </code>
                       </div>
                       <div>
@@ -1968,7 +2009,7 @@ export const ManageTools = memo(function ManageTools({
                           dir="ltr"
                           className="block overflow-x-auto rounded-lg border border-[#1A1715]/10 bg-[#F1ECE1]/70 px-2 py-1 font-mono text-[10px] text-[#0369A1] dark:border-white/10 dark:bg-white/[0.04] dark:text-sky-200"
                         >
-                          word - meaning | syn: bright, radiant | ant: dark | cat: IELTS
+                          ephemeral - short-lived, fleeting | syn: brief, transient | ant: permanent | cat: IELTS
                         </code>
                       </div>
                       <div>
@@ -1979,7 +2020,7 @@ export const ManageTools = memo(function ManageTools({
                           dir="ltr"
                           className="block overflow-x-auto rounded-lg border border-[#1A1715]/10 bg-[#F1ECE1]/70 px-2 py-1 font-mono text-[10px] text-[#625B54] dark:border-white/10 dark:bg-white/[0.04] dark:text-white/80"
                         >
-                          luminous | syn: bright, radiant | ant: dark, dim
+                          luminous | radiant, تابناک | syn: glowing | ant: dull
                         </code>
                       </div>
                     </div>
@@ -1997,8 +2038,8 @@ export const ManageTools = memo(function ManageTools({
                   }}
                   placeholder={
                     lang === 'fa'
-                      ? 'luminous | درخشان | bright, radiant | dark | IELTS\nephemeral - زودگذر | syn: brief, fleeting | ant: permanent'
-                      : 'luminous | glowing | bright, radiant | dark | IELTS\nephemeral - short-lived | syn: brief, fleeting | ant: permanent'
+                      ? 'luminous | درخشان، نورانی، تابناک | shining, vivid | dark, dim | IELTS\nephemeral - زودگذر، کوتاه‌مدت | syn: brief, transient | ant: permanent | cat: IELTS'
+                      : 'luminous | glowing, radiant, bright | shining, vivid | dark, dim | IELTS\nephemeral - short-lived, fleeting | syn: brief, transient | ant: permanent | cat: IELTS'
                   }
                   className="w-full resize-y rounded-xl border border-[#1A1715]/15 bg-[#FFFDF9] p-3 text-xs leading-relaxed text-[#1A1715] placeholder:text-[#8A8177] focus:border-[#B45309] dark:border-white/15 dark:bg-black/60 dark:text-white dark:placeholder:text-white/40 dark:focus:border-[#facc15] focus:outline-none"
                 />
@@ -2020,6 +2061,11 @@ export const ManageTools = memo(function ManageTools({
                           {bulkAnalysis.updateCount > 0 && (
                             <span className="rounded-md border border-[#0369A1]/25 bg-[#E0F2FE] px-1.5 py-0.5 text-[#0369A1] dark:border-sky-400/35 dark:bg-sky-400/15 dark:text-sky-200">
                               {t.bulkPreviewUpdates(bulkAnalysis.updateCount)}
+                            </span>
+                          )}
+                          {bulkAnalysis.hasMultiMeaning && (
+                            <span className="rounded-md border border-amber-600/25 bg-amber-50 px-1.5 py-0.5 text-amber-800 dark:border-amber-400/35 dark:bg-amber-500/12 dark:text-amber-200">
+                              {t.bulkPreviewMeanings(bulkAnalysis.meanCount)}
                             </span>
                           )}
                           {bulkAnalysis.synCount > 0 && (
@@ -2060,14 +2106,28 @@ export const ManageTools = memo(function ManageTools({
                                   >
                                     {item.entry.word}
                                   </span>
-                                  {item.entry.meaning && (
+                                  {item.entry.meanings.length > 1 ? (
+                                    <span
+                                      dir="auto"
+                                      className="inline-flex flex-wrap items-center gap-1"
+                                    >
+                                      {item.entry.meanings.map((m, mIdx) => (
+                                        <span
+                                          key={`m-${mIdx}-${m}`}
+                                          className="rounded border border-[#B45309]/20 bg-[#FEF3C7]/75 px-1.5 py-0.5 text-[10px] font-medium text-[#92400E] dark:border-[#fde047]/25 dark:bg-[#facc15]/10 dark:text-[#fef08a]"
+                                        >
+                                          {m}
+                                        </span>
+                                      ))}
+                                    </span>
+                                  ) : item.entry.meaning ? (
                                     <span
                                       dir="auto"
                                       className="truncate text-[#625B54] dark:text-white/75"
                                     >
                                       — {item.entry.meaning}
                                     </span>
-                                  )}
+                                  ) : null}
                                 </div>
                                 <div className="flex shrink-0 items-center gap-1.5 text-[10px]">
                                   {item.entry.category && (
@@ -2444,9 +2504,11 @@ export const ManageTools = memo(function ManageTools({
                               <span aria-hidden="true" className="text-[#8A8177]/65 dark:text-white/40">
                                 —
                               </span>
-                              <span dir="auto" className="text-sm text-[#625B54] dark:text-white/85">
-                                {card.meaning}
-                              </span>
+                              <MeaningDisplay
+                                meaning={card.meaning}
+                                variant="library"
+                                className="text-sm text-[#625B54] dark:text-white/85"
+                              />
                               <span aria-hidden="true" className="text-[#8A8177]/60 dark:text-white/35 text-xs">
                                 ·
                               </span>
@@ -2681,13 +2743,13 @@ export const ManageTools = memo(function ManageTools({
                 >
                   {t.meaningFieldLabel}
                 </label>
-                <input
+                <MeaningChipField
                   id="edit-meaning"
-                  type="text"
-                  dir="auto"
+                  lang={lang}
+                  compact
                   value={editMeaning}
-                  onChange={(e) => setEditMeaning(e.target.value)}
-                  className="w-full rounded-xl border border-[#1A1715]/16 bg-[#F1ECE1]/60 px-3 py-2 text-sm text-[#1A1715] focus:border-[#B45309] dark:border-white/20 dark:bg-black/55 dark:text-white dark:focus:border-[#facc15] focus:outline-none"
+                  onChange={setEditMeaning}
+                  placeholder={t.meaningPlaceholder}
                 />
               </div>
 

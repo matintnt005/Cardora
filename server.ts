@@ -3041,14 +3041,6 @@ async function startServer(): Promise<void> {
     }
   });
 
-  // Centralized error responder (never leaks stack traces or DB credentials)
-  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
-    console.error('Server error:', err instanceof Error ? err.message : 'Unexpected error');
-    if (!res.headersSent) {
-      res.status(500).json({ error: 'Internal server error.' });
-    }
-  });
-
   const httpServer = http.createServer(app);
 
   // ---------- Frontend Serving (Vite Dev Middleware or Built Dist) ----------
@@ -3232,6 +3224,14 @@ async function startServer(): Promise<void> {
       });
     });
   }
+
+  // Centralized error responder (placed after all API, static, and SPA routes)
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    console.error('Server error:', err instanceof Error ? err.message : 'Unexpected error');
+    if (!res.headersSent) {
+      res.status(500).json({ error: 'Internal server error.' });
+    }
+  });
 
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`Cardora server listening on http://0.0.0.0:${PORT}`);

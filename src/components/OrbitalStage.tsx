@@ -16,6 +16,7 @@ import {
   type VocabCard,
 } from '../types/vocab';
 import { formatCategoryName, translations } from '../lib/i18n';
+import { MeaningDisplay } from './MeaningPills';
 import { highlightWordInExample, speakWord } from '../lib/speechAndUtils';
 import heroArtworkSrc from '../assets/images/hero_mind_remaster_hd_1797351350653.jpg';
 
@@ -1385,12 +1386,11 @@ export const OrbitalStage = memo(function OrbitalStage({
                           ? `${t.meaningLabel} · ${expandedCard.partOfSpeech}`
                           : t.meaningLabel}
                       </span>
-                      <span
-                        dir="auto"
+                      <MeaningDisplay
+                        meaning={expandedCard.meaning}
+                        variant="card"
                         className="max-w-full break-words text-xl font-semibold leading-relaxed text-[#1A1715] sm:text-2xl dark:text-[#fefce8]"
-                      >
-                        {expandedCard.meaning}
-                      </span>
+                      />
                       {expandedCard.example && (
                         <p
                           dir="auto"

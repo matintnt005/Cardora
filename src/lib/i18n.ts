@@ -330,6 +330,7 @@ export interface Translations {
   bulkPreviewTitle: string;
   bulkPreviewNew: TranslationFn1;
   bulkPreviewUpdates: TranslationFn1;
+  bulkPreviewMeanings: TranslationFn1;
   bulkPreviewSyns: TranslationFn1;
   bulkPreviewAnts: TranslationFn1;
   bulkPreviewCats: TranslationFn1;
@@ -439,7 +440,7 @@ export const translations: Record<Lang, Translations> = {
     wordPlaceholder: 'مثلاً ephemeral',
     dictionarySearch: 'دیکشنری',
     meaningFieldLabel: 'معنی',
-    meaningPlaceholder: 'مثلاً زودگذر، کوتاه‌مدت',
+    meaningPlaceholder: 'مثلاً درخشان، نورانی (چند معنی را با , یا / جدا کن)',
     categoryFieldLabel: 'دسته',
     addCard: 'افزودن کارت',
     addStudioTitle: 'افزودن و مدیریت واژگان',
@@ -476,7 +477,7 @@ export const translations: Record<Lang, Translations> = {
     printTitle: 'کارت‌های واژگان',
     printSub: (n) => `${n} کلمه`,
     bulkToggle: 'افزودن گروهی کلمات',
-    bulkFormatHint: 'هر خط یه کلمه، به این شکل: کلمه - معنی (مثلاً: apple - سیب). می‌تونی به‌جای خط‌تیره از «:» یا «،» هم استفاده کنی.',
+    bulkFormatHint: 'هر خط یک کلمه: کلمه - معنی ۱، معنی ۲ (چند معنی را با «،» یا «,» یا «;» یا «/» جدا کن). می‌توانی از «:» یا «|» هم استفاده کنی.',
     bulkConfirm: 'افزودن همه',
     bulkEmptyError: 'حداقل یه خط بنویس.',
     bulkAddedCount: (n) => `${n} کلمه اضافه شد.`,
@@ -707,6 +708,7 @@ export const translations: Record<Lang, Translations> = {
     bulkPreviewTitle: 'پیش‌نمایش زنده',
     bulkPreviewNew: (n) => `${n} جدید`,
     bulkPreviewUpdates: (n) => `${n} به‌روزرسانی`,
+    bulkPreviewMeanings: (n) => `${n} معنی`,
     bulkPreviewSyns: (n) => `${n} هم‌معنی`,
     bulkPreviewAnts: (n) => `${n} متضاد`,
     bulkPreviewCats: (n) => `${n} دسته`,
@@ -820,7 +822,7 @@ export const translations: Record<Lang, Translations> = {
     wordPlaceholder: 'e.g. ephemeral',
     dictionarySearch: 'Dictionary',
     meaningFieldLabel: 'Meaning',
-    meaningPlaceholder: 'e.g. lasting for a very short time',
+    meaningPlaceholder: 'e.g. glowing, radiant (separate multiple with , or /)',
     categoryFieldLabel: 'Category',
     addCard: 'Add card',
     addStudioTitle: 'Add & Organize',
@@ -857,7 +859,7 @@ export const translations: Record<Lang, Translations> = {
     printTitle: 'Vocabulary Cards',
     printSub: (n) => `${n} word${n === 1 ? '' : 's'}`,
     bulkToggle: 'Bulk add words',
-    bulkFormatHint: 'One word per line, like: word - meaning (e.g. apple - a red fruit). You can also use ":" or "," instead of the dash.',
+    bulkFormatHint: 'One word per line: word - meaning 1, meaning 2 (separate multiple meanings with , ، ; or /). You can also use ":" or "|".',
     bulkConfirm: 'Add all',
     bulkEmptyError: 'Write at least one line.',
     bulkAddedCount: (n) => `${n} word${n === 1 ? '' : 's'} added.`,
@@ -1088,6 +1090,7 @@ export const translations: Record<Lang, Translations> = {
     bulkPreviewTitle: 'Live preview',
     bulkPreviewNew: (n) => `${n} New`,
     bulkPreviewUpdates: (n) => `${n} Update${n === 1 ? '' : 's'}`,
+    bulkPreviewMeanings: (n) => `${n} Meaning${n === 1 ? '' : 's'}`,
     bulkPreviewSyns: (n) => `${n} Synonym${n === 1 ? '' : 's'}`,
     bulkPreviewAnts: (n) => `${n} Antonym${n === 1 ? '' : 's'}`,
     bulkPreviewCats: (n) => `${n} Categor${n === 1 ? 'y' : 'ies'}`,
