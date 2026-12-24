@@ -8,6 +8,7 @@ import {
   DatabaseBackup,
   FileDown,
   FileSpreadsheet,
+  HelpCircle,
   Layers,
   Loader2,
   Orbit,
@@ -15,7 +16,6 @@ import {
   Pencil,
   Plus,
   RefreshCw,
-  Search,
   Sparkles,
   Tags,
   Trash2,
@@ -38,10 +38,13 @@ import {
   isCardDueForReview,
   isCardMissingDetails,
   lookupEnglishWord,
-  parseBulkLine,
+  parseBulkEntry,
   speakWord,
+  type ParsedBulkEntry,
 } from '../lib/speechAndUtils';
 import { getYellowStageStyle } from './OrbitalStage';
+import { CardoraWheelSelect } from './CardoraWheelSelect';
+import { MorphingSearchBar } from './MorphingSearchBar';
 
 interface ManageToolsProps {
   uid: string;
@@ -55,8 +58,11 @@ interface ManageToolsProps {
     category: string | null,
     extras?: CardExtrasInput
   ) => Promise<void>;
+  onAddCategories: (names: string[]) => Promise<string[]>;
   onBulkAdd: (
-    items: Array<{ word: string; meaning: string; category: string | null }>
+    items: Array<
+      { word: string; meaning: string; category: string | null } & CardExtrasInput
+    >
   ) => Promise<void>;
   onUpdateCard: (cardId: string, patch: CardMutableFields) => Promise<void>;
   onBulkEnrich: (
@@ -137,6 +143,7 @@ export const ManageTools = memo(function ManageTools({
   categories,
   activeCategory,
   onAddCard,
+  onAddCategories,
   onBulkAdd,
   onUpdateCard,
   onBulkEnrich,
@@ -183,7 +190,19 @@ export const ManageTools = memo(function ManageTools({
   // Bulk add state
   const [showBulk, setShowBulk] = useState(false);
   const [bulkText, setBulkText] = useState('');
-  const [bulkMessage, setBulkMessage] = useState<string | null>(null);
+  const [bulkDefaultCat, setBulkDefaultCat] = useState<string>(() =>
+    activeCategory !== '__all__' && activeCategory !== '__nocat__' ? activeCategory : ''
+  );
+  const [bulkCatTouched, setBulkCatTouched] = useState(false);
+  const [bulkAddingNewCat, setBulkAddingNewCat] = useState(false);
+  const [bulkNewCatName, setBulkNewCatName] = useState('');
+  const [bulkNewCatBusy, setBulkNewCatBusy] = useState(false);
+  const [bulkMergeExisting, setBulkMergeExisting] = useState(true);
+  const [bulkShowGuide, setBulkShowGuide] = useState(false);
+  const [bulkMessage, setBulkMessage] = useState<{
+    text: string;
+    kind: 'success' | 'error' | 'info';
+  } | null>(null);
   const [bulkBusy, setBulkBusy] = useState(false);
 
   // Auto categorize state
@@ -249,6 +268,16 @@ export const ManageTools = memo(function ManageTools({
       setSelectedAddCategory('');
     }
   }, [activeCategory, categoryTouched]);
+
+  // Keep Bulk Add default category synced unless user changed it manually
+  useEffect(() => {
+    if (bulkCatTouched) return;
+    if (activeCategory !== '__all__' && activeCategory !== '__nocat__') {
+      setBulkDefaultCat(activeCategory);
+    } else {
+      setBulkDefaultCat('');
+    }
+  }, [activeCategory, bulkCatTouched]);
 
   // Reset category filter if deleted
   useEffect(() => {
@@ -480,32 +509,215 @@ export const ManageTools = memo(function ManageTools({
     }
   };
 
-  const handleBulkSubmit = async () => {
+  const bulkAnalysis = useMemo(() => {
+    const defaultCat = bulkDefaultCat.trim() || null;
+    const cardByWord = new Map<string, VocabCard>();
+    for (const c of cards) {
+      const k = c.word.trim().toLowerCase();
+      if (k && !cardByWord.has(k)) cardByWord.set(k, c);
+    }
+
     const lines = bulkText.split('\n');
-    const parsed: Array<{ word: string; meaning: string; category: string | null }> = [];
+    const previewItems: Array<{
+      entry: ParsedBulkEntry;
+      mode: 'new' | 'update';
+      matchedCard?: VocabCard;
+    }> = [];
+    const seenBatchWords = new Set<string>();
+    const newCats = new Set<string>();
+    let newCount = 0;
+    let updateCount = 0;
     let skipped = 0;
+    let synCount = 0;
+    let antCount = 0;
 
-    lines.forEach((line) => {
-      if (!line.trim()) return;
-      const item = parseBulkLine(line);
-      if (item) parsed.push({ ...item, category: targetCategoryForAdd });
-      else skipped++;
-    });
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      const entry = parseBulkEntry(line, defaultCat);
+      if (!entry) {
+        skipped++;
+        continue;
+      }
+      const key = entry.word.trim().toLowerCase();
+      const matchedCard = bulkMergeExisting ? cardByWord.get(key) : undefined;
 
-    if (!parsed.length) {
-      setBulkMessage(t.bulkEmptyError);
+      if (matchedCard) {
+        updateCount++;
+        synCount += entry.synonyms.length;
+        antCount += entry.antonyms.length;
+        if (entry.category) newCats.add(entry.category);
+        previewItems.push({ entry, mode: 'update', matchedCard });
+      } else {
+        if (!entry.meaning) {
+          skipped++;
+          continue;
+        }
+        // Track duplicates within the same paste cleanly
+        if (!seenBatchWords.has(key)) {
+          seenBatchWords.add(key);
+        }
+        newCount++;
+        synCount += entry.synonyms.length;
+        antCount += entry.antonyms.length;
+        if (entry.category) newCats.add(entry.category);
+        previewItems.push({ entry, mode: 'new' });
+      }
+    }
+
+    return {
+      previewItems,
+      newCount,
+      updateCount,
+      skipped,
+      synCount,
+      antCount,
+      catCount: newCats.size,
+      categoriesUsed: Array.from(newCats),
+      totalValid: newCount + updateCount,
+    };
+  }, [bulkText, bulkDefaultCat, cards, bulkMergeExisting]);
+
+  const handleCommitBulkNewCategory = async () => {
+    const clean = bulkNewCatName.trim().slice(0, 60);
+    if (!clean) {
+      setBulkAddingNewCat(false);
+      setBulkNewCatName('');
       return;
     }
-    setBulkBusy(true);
+    setBulkNewCatBusy(true);
     try {
-      await onBulkAdd(parsed);
-      setBulkText('');
-      setBulkMessage(
-        t.bulkAddedCount(parsed.length) +
-          (skipped ? t.bulkSkippedCount(skipped) : '')
+      const existing = categories.find(
+        (c) => c.trim().toLowerCase() === clean.toLowerCase()
       );
+      if (existing) {
+        setBulkDefaultCat(existing);
+      } else {
+        await onAddCategories([clean]);
+        setBulkDefaultCat(clean);
+      }
+      setBulkCatTouched(true);
+      setBulkAddingNewCat(false);
+      setBulkNewCatName('');
+    } finally {
+      setBulkNewCatBusy(false);
+    }
+  };
+
+  const handlePasteBulkSample = () => {
+    const sample =
+      lang === 'fa'
+        ? [
+            'luminous | درخشان، نورانی | bright, radiant | dark, dim | IELTS',
+            'ephemeral - زودگذر | syn: fleeting, brief | ant: permanent | cat: Academic',
+            'resilient | | tough, adaptable | fragile',
+          ].join('\n')
+        : [
+            'luminous | glowing or bright | bright, radiant | dark, dim | IELTS',
+            'ephemeral - lasting a short time | syn: fleeting, brief | ant: permanent | cat: Academic',
+            'resilient | | tough, adaptable | fragile',
+          ].join('\n');
+    setBulkText(sample);
+    setBulkMessage(null);
+  };
+
+  const handleBulkSubmit = async () => {
+    if (!bulkAnalysis.previewItems.length) {
+      setBulkMessage({ text: t.bulkEmptyError, kind: 'error' });
+      return;
+    }
+
+    setBulkBusy(true);
+    setBulkMessage(null);
+    try {
+      // 1. Auto-create any new default/inline categories before cards are saved
+      const existingLower = new Set(categories.map((c) => c.trim().toLowerCase()));
+      const catsToCreate = bulkAnalysis.categoriesUsed.filter(
+        (c) => c.trim() && !existingLower.has(c.trim().toLowerCase())
+      );
+      if (catsToCreate.length > 0) {
+        await onAddCategories(catsToCreate);
+      }
+
+      // 2. Build merged updates for matched existing cards & new cards list
+      const updateMap = new Map<
+        string,
+        { card: VocabCard; patch: CardMutableFields }
+      >();
+      const toAdd: Array<
+        { word: string; meaning: string; category: string | null } & CardExtrasInput
+      > = [];
+
+      for (const item of bulkAnalysis.previewItems) {
+        const { entry, mode, matchedCard } = item;
+        if (mode === 'update' && matchedCard) {
+          const existingRecord = updateMap.get(matchedCard.id);
+          const baseSyns = existingRecord
+            ? existingRecord.patch.synonyms ?? matchedCard.synonyms ?? []
+            : matchedCard.synonyms ?? [];
+          const baseAnts = existingRecord
+            ? existingRecord.patch.antonyms ?? matchedCard.antonyms ?? []
+            : matchedCard.antonyms ?? [];
+          const nextPatch: CardMutableFields = existingRecord
+            ? { ...existingRecord.patch }
+            : {};
+
+          if (entry.synonyms.length > 0) {
+            const mergedSyns = mergeUniqueWords(baseSyns, entry.synonyms, 24);
+            if (mergedSyns.length > (matchedCard.synonyms?.length ?? 0)) {
+              nextPatch.synonyms = mergedSyns;
+            }
+          }
+          if (entry.antonyms.length > 0) {
+            const mergedAnts = mergeUniqueWords(baseAnts, entry.antonyms, 16);
+            if (mergedAnts.length > (matchedCard.antonyms?.length ?? 0)) {
+              nextPatch.antonyms = mergedAnts;
+            }
+          }
+          if (entry.category && entry.category !== matchedCard.category) {
+            nextPatch.category = entry.category;
+          }
+          if (entry.meaning && entry.meaning !== matchedCard.meaning) {
+            nextPatch.meaning = entry.meaning;
+          }
+
+          if (Object.keys(nextPatch).length > 0) {
+            updateMap.set(matchedCard.id, { card: matchedCard, patch: nextPatch });
+          }
+        } else {
+          toAdd.push({
+            word: entry.word,
+            meaning: entry.meaning,
+            category: entry.category,
+            ...(entry.synonyms.length > 0 ? { synonyms: entry.synonyms } : {}),
+            ...(entry.antonyms.length > 0 ? { antonyms: entry.antonyms } : {}),
+          });
+        }
+      }
+
+      const updates = Array.from(updateMap.entries()).map(([cardId, { patch }]) => ({
+        cardId,
+        patch,
+      }));
+
+      if (!toAdd.length && !updates.length) {
+        setBulkMessage({ text: t.bulkNoChangesNotice, kind: 'info' });
+        return;
+      }
+
+      if (updates.length > 0) {
+        await onBulkEnrich(updates);
+      }
+      if (toAdd.length > 0) {
+        await onBulkAdd(toAdd);
+      }
+
+      setBulkText('');
+      setBulkMessage({
+        text: t.bulkResultSummary(toAdd.length, updates.length, bulkAnalysis.skipped),
+        kind: 'success',
+      });
     } catch {
-      setBulkMessage(t.bulkFailed);
+      setBulkMessage({ text: t.bulkFailed, kind: 'error' });
     } finally {
       setBulkBusy(false);
     }
@@ -1360,22 +1572,24 @@ export const ManageTools = memo(function ManageTools({
             >
               {t.categorySelectLabel}
             </label>
-            <select
+            <CardoraWheelSelect
               id="add-category-select"
+              lang={lang}
               value={selectedAddCategory}
-              onChange={(e) => {
+              onChange={(nextVal) => {
                 setCategoryTouched(true);
-                setSelectedAddCategory(e.target.value);
+                setSelectedAddCategory(nextVal);
               }}
-              className="w-full rounded-xl border border-[#1A1715]/16 bg-[#FFFDF9] px-3.5 py-2.5 text-xs font-medium text-[#1A1715] focus:border-[#B45309] dark:border-white/20 dark:bg-[#0b0d14] dark:text-white dark:focus:border-[#facc15] focus:outline-none"
-            >
-              <option value="">{t.noCategory}</option>
-              {categories.map((cat) => (
-                <option key={cat} value={cat}>
-                  {formatCategoryName(cat, lang)}
-                </option>
-              ))}
-            </select>
+              ariaLabel={t.categorySelectLabel}
+              className="w-full"
+              options={[
+                { value: '', label: t.noCategory },
+                ...categories.map((cat) => ({
+                  value: cat,
+                  label: formatCategoryName(cat, lang),
+                })),
+              ]}
+            />
           </div>
 
           {/* Collapsible Rich Fields (Phonetic, POS, Example, Synonyms, Antonyms, Notes) */}
@@ -1616,24 +1830,325 @@ export const ManageTools = memo(function ManageTools({
             </button>
 
             {showBulk && (
-              <div className="rounded-xl border border-[#1A1715]/12 bg-[#F1ECE1]/55 p-3.5 dark:border-white/15 dark:bg-black/55">
-                <p className="mb-2 text-[11px] leading-relaxed text-[#625B54] dark:text-white/75">
-                  {t.bulkFormatHint}
-                </p>
+              <div className="space-y-3 rounded-2xl border border-[#1A1715]/12 bg-[#F1ECE1]/55 p-3.5 sm:p-4 dark:border-white/15 dark:bg-black/55">
+                {/* Default Category Selector + Inline "+ New" */}
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="bulk-default-category"
+                      className="text-[11px] font-medium text-[#625B54] dark:text-white/75"
+                    >
+                      {t.bulkDefaultCategoryLabel}
+                    </label>
+                    {!bulkAddingNewCat && (
+                      <button
+                        type="button"
+                        onClick={() => setBulkAddingNewCat(true)}
+                        className="tactile-btn-sm inline-flex min-h-[28px] items-center gap-1 rounded-lg border border-[#B45309]/30 bg-[#FEF3C7]/80 px-2 py-0.5 text-[11px] font-semibold text-[#92400E] hover:bg-[#FEF3C7] dark:border-[#fde047]/35 dark:bg-[#facc15]/10 dark:text-[#fef08a] dark:hover:bg-[#facc15]/20 cursor-pointer whitespace-nowrap"
+                      >
+                        <Plus className="h-3 w-3" aria-hidden="true" />
+                        <span>{t.bulkNewCatBtn}</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {bulkAddingNewCat ? (
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        dir="auto"
+                        autoFocus
+                        value={bulkNewCatName}
+                        onChange={(e) => setBulkNewCatName(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            void handleCommitBulkNewCategory();
+                          } else if (e.key === 'Escape') {
+                            setBulkAddingNewCat(false);
+                            setBulkNewCatName('');
+                          }
+                        }}
+                        placeholder={t.bulkNewCatPlaceholder}
+                        className="min-h-[40px] flex-1 rounded-xl border border-[#B45309] bg-[#FFFDF9] px-3 py-2 text-xs text-[#1A1715] placeholder:text-[#8A8177] focus:outline-none dark:border-[#facc15] dark:bg-[#0b0d14] dark:text-white dark:placeholder:text-white/45"
+                      />
+                      <button
+                        type="button"
+                        disabled={bulkNewCatBusy || !bulkNewCatName.trim()}
+                        onClick={() => void handleCommitBulkNewCategory()}
+                        aria-label={t.save}
+                        className="tactile-btn-sm inline-flex min-h-[40px] w-10 shrink-0 items-center justify-center rounded-xl bg-[#D97706] text-[#FFFDF9] hover:brightness-105 disabled:opacity-45 dark:bg-[#facc15] dark:text-black cursor-pointer"
+                      >
+                        {bulkNewCatBusy ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <Check className="h-4 w-4" aria-hidden="true" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBulkAddingNewCat(false);
+                          setBulkNewCatName('');
+                        }}
+                        aria-label={t.cancel}
+                        className="tactile-btn-sm inline-flex min-h-[40px] w-10 shrink-0 items-center justify-center rounded-xl border border-[#1A1715]/15 bg-[#FFFDF9] text-[#625B54] hover:text-[#1A1715] dark:border-white/15 dark:bg-white/[0.06] dark:text-white/75 dark:hover:text-white cursor-pointer"
+                      >
+                        <X className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                    </div>
+                  ) : (
+                    <CardoraWheelSelect
+                      id="bulk-default-category"
+                      lang={lang}
+                      value={bulkDefaultCat}
+                      onChange={(nextVal) => {
+                        setBulkCatTouched(true);
+                        setBulkDefaultCat(nextVal);
+                      }}
+                      ariaLabel={t.bulkDefaultCategoryLabel}
+                      className="w-full"
+                      options={[
+                        { value: '', label: t.noCategory },
+                        ...categories.map((cat) => ({
+                          value: cat,
+                          label: formatCategoryName(cat, lang),
+                        })),
+                      ]}
+                    />
+                  )}
+                </div>
+
+                {/* Format Guide Toggle + Paste Sample */}
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <button
+                      type="button"
+                      aria-expanded={bulkShowGuide}
+                      onClick={() => setBulkShowGuide((v) => !v)}
+                      className="tactile-btn-sm inline-flex min-h-[30px] items-center gap-1 text-[#B45309] hover:text-[#92400E] dark:text-[#fef08a] dark:hover:text-white cursor-pointer"
+                    >
+                      <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span className="font-medium underline decoration-[#B45309]/40 underline-offset-2 dark:decoration-[#fde047]/40">
+                        {t.bulkFormatGuideToggle}
+                      </span>
+                    </button>
+
+                    {!bulkText.trim() && (
+                      <button
+                        type="button"
+                        onClick={handlePasteBulkSample}
+                        className="tactile-btn-sm inline-flex min-h-[30px] items-center gap-1 rounded-lg border border-[#1A1715]/14 bg-[#FFFDF9] px-2.5 py-1 text-[11px] font-medium text-[#1A1715] hover:bg-[#E7DFCE] dark:border-white/15 dark:bg-white/[0.06] dark:text-white/85 dark:hover:bg-white/[0.12] cursor-pointer whitespace-nowrap"
+                      >
+                        <Sparkles className="h-3 w-3 text-[#B45309] dark:text-[#fde047]" aria-hidden="true" />
+                        <span>{t.bulkPasteSample}</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {bulkShowGuide && (
+                    <div className="space-y-2 rounded-xl border border-[#1A1715]/10 bg-[#FFFDF9]/90 p-2.5 text-[11px] text-[#625B54] dark:border-white/12 dark:bg-[#090c14] dark:text-white/75">
+                      <p className="leading-relaxed">{t.bulkFormatHint}</p>
+                      <div>
+                        <div className="mb-0.5 text-[10px] font-semibold text-[#1A1715] dark:text-white/90">
+                          {t.bulkFormatGuidePipeLabel}
+                        </div>
+                        <code
+                          dir="ltr"
+                          className="block overflow-x-auto rounded-lg border border-[#1A1715]/10 bg-[#F1ECE1]/70 px-2 py-1 font-mono text-[10px] text-[#92400E] dark:border-white/10 dark:bg-white/[0.04] dark:text-[#fef08a]"
+                        >
+                          word | meaning | syn1, syn2 | ant1, ant2 | category
+                        </code>
+                      </div>
+                      <div>
+                        <div className="mb-0.5 text-[10px] font-semibold text-[#1A1715] dark:text-white/90">
+                          {t.bulkFormatGuideTaggedLabel}
+                        </div>
+                        <code
+                          dir="ltr"
+                          className="block overflow-x-auto rounded-lg border border-[#1A1715]/10 bg-[#F1ECE1]/70 px-2 py-1 font-mono text-[10px] text-[#0369A1] dark:border-white/10 dark:bg-white/[0.04] dark:text-sky-200"
+                        >
+                          word - meaning | syn: bright, radiant | ant: dark | cat: IELTS
+                        </code>
+                      </div>
+                      <div>
+                        <div className="mb-0.5 text-[10px] font-semibold text-[#1A1715] dark:text-white/90">
+                          {t.bulkFormatGuideEnrichLabel}
+                        </div>
+                        <code
+                          dir="ltr"
+                          className="block overflow-x-auto rounded-lg border border-[#1A1715]/10 bg-[#F1ECE1]/70 px-2 py-1 font-mono text-[10px] text-[#625B54] dark:border-white/10 dark:bg-white/[0.04] dark:text-white/80"
+                        >
+                          luminous | syn: bright, radiant | ant: dark, dim
+                        </code>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Bulk Textarea */}
                 <textarea
                   rows={5}
                   dir="auto"
                   value={bulkText}
-                  onChange={(e) => setBulkText(e.target.value)}
-                  placeholder="apple - سیب&#10;resilient - تاب‌آور"
-                  className="mb-2.5 w-full resize-y rounded-lg border border-[#1A1715]/15 bg-[#FFFDF9] p-2.5 text-xs text-[#1A1715] placeholder:text-[#8A8177] focus:border-[#B45309] dark:border-white/15 dark:bg-black/60 dark:text-white dark:placeholder:text-white/40 dark:focus:border-[#facc15] focus:outline-none"
+                  onChange={(e) => {
+                    setBulkText(e.target.value);
+                    if (bulkMessage) setBulkMessage(null);
+                  }}
+                  placeholder={
+                    lang === 'fa'
+                      ? 'luminous | درخشان | bright, radiant | dark | IELTS\nephemeral - زودگذر | syn: brief, fleeting | ant: permanent'
+                      : 'luminous | glowing | bright, radiant | dark | IELTS\nephemeral - short-lived | syn: brief, fleeting | ant: permanent'
+                  }
+                  className="w-full resize-y rounded-xl border border-[#1A1715]/15 bg-[#FFFDF9] p-3 text-xs leading-relaxed text-[#1A1715] placeholder:text-[#8A8177] focus:border-[#B45309] dark:border-white/15 dark:bg-black/60 dark:text-white dark:placeholder:text-white/40 dark:focus:border-[#facc15] focus:outline-none"
                 />
+
+                {/* Live Parsed Preview Strip */}
+                {bulkText.trim().length > 0 &&
+                  (bulkAnalysis.totalValid > 0 || bulkAnalysis.skipped > 0) && (
+                    <div className="liquid-glass space-y-2.5 rounded-xl border border-[#1A1715]/10 bg-[#FFFDF9]/90 p-3 dark:border-white/12 dark:bg-[#090c14]/90">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold text-[#1A1715] dark:text-white">
+                          {t.bulkPreviewTitle}
+                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5 font-mono-nums text-[10px] font-semibold">
+                          {bulkAnalysis.newCount > 0 && (
+                            <span className="rounded-md border border-[#B45309]/25 bg-[#FEF3C7] px-1.5 py-0.5 text-[#92400E] dark:border-[#facc15]/35 dark:bg-[#facc15]/15 dark:text-[#fef08a]">
+                              {t.bulkPreviewNew(bulkAnalysis.newCount)}
+                            </span>
+                          )}
+                          {bulkAnalysis.updateCount > 0 && (
+                            <span className="rounded-md border border-[#0369A1]/25 bg-[#E0F2FE] px-1.5 py-0.5 text-[#0369A1] dark:border-sky-400/35 dark:bg-sky-400/15 dark:text-sky-200">
+                              {t.bulkPreviewUpdates(bulkAnalysis.updateCount)}
+                            </span>
+                          )}
+                          {bulkAnalysis.synCount > 0 && (
+                            <span className="rounded-md border border-emerald-600/25 bg-emerald-50 px-1.5 py-0.5 text-emerald-800 dark:border-emerald-400/35 dark:bg-emerald-500/12 dark:text-emerald-200">
+                              {t.bulkPreviewSyns(bulkAnalysis.synCount)}
+                            </span>
+                          )}
+                          {bulkAnalysis.antCount > 0 && (
+                            <span className="rounded-md border border-rose-600/25 bg-rose-50 px-1.5 py-0.5 text-rose-800 dark:border-rose-400/35 dark:bg-rose-500/12 dark:text-rose-200">
+                              {t.bulkPreviewAnts(bulkAnalysis.antCount)}
+                            </span>
+                          )}
+                          {bulkAnalysis.catCount > 0 && (
+                            <span className="text-[#625B54] dark:text-white/70">
+                              · {t.bulkPreviewCats(bulkAnalysis.catCount)}
+                            </span>
+                          )}
+                          {bulkAnalysis.skipped > 0 && (
+                            <span className="text-rose-700 dark:text-rose-300">
+                              · {t.bulkPreviewSkipped(bulkAnalysis.skipped)}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      {bulkAnalysis.previewItems.length > 0 && (
+                        <div className="max-h-44 space-y-1.5 overflow-y-auto pe-1">
+                          {bulkAnalysis.previewItems.slice(0, 5).map((item, idx) => (
+                            <div
+                              key={`${item.entry.word}-${idx}`}
+                              className="space-y-1 rounded-lg border border-[#1A1715]/8 bg-[#F1ECE1]/50 px-2.5 py-2 text-[11px] dark:border-white/8 dark:bg-white/[0.03]"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                <div className="flex min-w-0 flex-wrap items-baseline gap-1.5">
+                                  <span
+                                    dir="ltr"
+                                    className="font-semibold text-[#1A1715] dark:text-white"
+                                  >
+                                    {item.entry.word}
+                                  </span>
+                                  {item.entry.meaning && (
+                                    <span
+                                      dir="auto"
+                                      className="truncate text-[#625B54] dark:text-white/75"
+                                    >
+                                      — {item.entry.meaning}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="flex shrink-0 items-center gap-1.5 text-[10px]">
+                                  {item.entry.category && (
+                                    <span className="text-[#625B54] dark:text-white/60">
+                                      {formatCategoryName(item.entry.category, lang)}
+                                    </span>
+                                  )}
+                                  <span
+                                    className={`font-semibold ${
+                                      item.mode === 'update'
+                                        ? 'text-[#0369A1] dark:text-sky-300'
+                                        : 'text-[#B45309] dark:text-[#fde047]'
+                                    }`}
+                                  >
+                                    {item.mode === 'update'
+                                      ? t.bulkBadgeUpdate
+                                      : t.bulkBadgeNew}
+                                  </span>
+                                </div>
+                              </div>
+
+                              {(item.entry.synonyms.length > 0 ||
+                                item.entry.antonyms.length > 0) && (
+                                <div
+                                  dir="ltr"
+                                  className="flex flex-wrap items-center gap-1 text-[10px]"
+                                >
+                                  {item.entry.synonyms.slice(0, 6).map((s) => (
+                                    <span
+                                      key={`syn-${s}`}
+                                      className="rounded border border-emerald-600/20 bg-emerald-50/90 px-1.5 py-0.5 text-emerald-800 dark:border-[#facc15]/30 dark:bg-[#facc15]/10 dark:text-[#fef08a]"
+                                    >
+                                      = {s}
+                                    </span>
+                                  ))}
+                                  {item.entry.antonyms.slice(0, 5).map((a) => (
+                                    <span
+                                      key={`ant-${a}`}
+                                      className="rounded border border-rose-600/20 bg-rose-50/90 px-1.5 py-0.5 text-rose-800 dark:border-rose-400/30 dark:bg-rose-500/12 dark:text-rose-200"
+                                    >
+                                      ≠ {a}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          ))}
+                          {bulkAnalysis.previewItems.length > 5 && (
+                            <p className="pt-0.5 text-center font-mono-nums text-[10px] text-[#8A8177] dark:text-white/55">
+                              {t.bulkPreviewMore(bulkAnalysis.previewItems.length - 5)}
+                            </p>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                {/* Existing-word merge toggle */}
+                <label className="flex min-h-[40px] cursor-pointer items-start gap-2.5 rounded-xl border border-[#1A1715]/10 bg-[#FFFDF9]/75 px-3 py-2 text-[11px] dark:border-white/10 dark:bg-white/[0.03]">
+                  <input
+                    type="checkbox"
+                    checked={bulkMergeExisting}
+                    onChange={(e) => setBulkMergeExisting(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 shrink-0 rounded border-[#1A1715]/30 accent-[#D97706] dark:accent-[#facc15] cursor-pointer"
+                  />
+                  <span className="leading-snug">
+                    <span className="block font-medium text-[#1A1715] dark:text-white/90">
+                      {t.bulkMergeToggleLabel}
+                    </span>
+                    <span className="block text-[10px] text-[#625B54] dark:text-white/55">
+                      {t.bulkMergeToggleHint}
+                    </span>
+                  </span>
+                </label>
+
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
-                    disabled={bulkBusy}
+                    disabled={bulkBusy || bulkAnalysis.totalValid === 0}
                     onClick={handleBulkSubmit}
-                    className="tactile-btn-sm min-h-[38px] rounded-full bg-[#1A1715] py-2 text-xs font-semibold text-[#FFFDF9] hover:bg-[#1A1715]/90 dark:bg-white dark:text-black dark:hover:bg-white/90 disabled:opacity-50 cursor-pointer"
+                    className="tactile-btn min-h-[40px] rounded-full bg-gradient-to-r from-[#F59E0B] to-[#D97706] py-2 text-xs font-bold text-[#FFFDF9] hover:brightness-105 dark:from-[#fef08a] dark:to-[#f59e0b] dark:text-black disabled:opacity-45 cursor-pointer"
                   >
                     {bulkBusy ? '...' : t.bulkConfirm}
                   </button>
@@ -1643,14 +2158,34 @@ export const ManageTools = memo(function ManageTools({
                       setShowBulk(false);
                       setBulkText('');
                       setBulkMessage(null);
+                      setBulkAddingNewCat(false);
+                      setBulkNewCatName('');
                     }}
-                    className="tactile-btn-sm min-h-[38px] rounded-full border border-[#1A1715]/15 bg-[#FFFDF9] py-2 text-xs text-[#625B54] hover:bg-[#E7DFCE] hover:text-[#1A1715] dark:border-white/15 dark:bg-white/[0.05] dark:text-white/85 dark:hover:bg-white/[0.1] cursor-pointer"
+                    className="tactile-btn-sm min-h-[40px] rounded-full border border-[#1A1715]/15 bg-[#FFFDF9] py-2 text-xs font-medium text-[#625B54] hover:bg-[#E7DFCE] hover:text-[#1A1715] dark:border-white/15 dark:bg-white/[0.05] dark:text-white/85 dark:hover:bg-white/[0.1] cursor-pointer"
                   >
                     {t.cancel}
                   </button>
                 </div>
+
                 {bulkMessage && (
-                  <p className="mt-2.5 text-xs text-[#B45309] dark:text-[#fde047]">{bulkMessage}</p>
+                  <p
+                    role="status"
+                    className={`flex items-center gap-1.5 text-xs font-medium ${
+                      bulkMessage.kind === 'error'
+                        ? 'text-rose-700 dark:text-[#fca5a5]'
+                        : bulkMessage.kind === 'success'
+                        ? 'text-emerald-700 dark:text-emerald-300'
+                        : 'text-[#B45309] dark:text-[#fde047]'
+                    }`}
+                  >
+                    {bulkMessage.kind === 'success' && (
+                      <Check
+                        className="tactile-icon-pop h-3.5 w-3.5 shrink-0"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span>{bulkMessage.text}</span>
+                  </p>
                 )}
               </div>
             )}
@@ -1787,73 +2322,66 @@ export const ManageTools = memo(function ManageTools({
               </p>
             </div>
 
-            {/* Instant Library Search with Cosmic Focus Glow */}
-            <div
-              className="library-search-wrap group w-full sm:w-64"
-              data-active={searchQuery.trim().length > 0 ? 'true' : 'false'}
-            >
-              <div className="relative rounded-full bg-[#FFFDF9] dark:bg-[#090c14]">
-                <Search
-                  className={`pointer-events-none absolute top-1/2 start-3 h-3.5 w-3.5 -translate-y-1/2 transition-all duration-200 ${
-                    searchQuery.trim().length > 0
-                      ? 'scale-105 text-[#B45309] dark:text-[#fde047] drop-shadow-[0_0_6px_rgba(217,119,6,0.45)] dark:drop-shadow-[0_0_6px_rgba(250,204,21,0.7)]'
-                      : 'text-[#8A8177] group-focus-within:scale-105 group-focus-within:text-[#B45309] dark:text-white/65 dark:group-focus-within:text-[#fde047] dark:group-focus-within:drop-shadow-[0_0_6px_rgba(250,204,21,0.7)]'
-                  }`}
-                  aria-hidden="true"
-                />
-                <input
-                  type="search"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder={t.searchPlaceholder}
-                  className="min-h-[38px] w-full rounded-full bg-[#F1ECE1]/45 py-2 ps-9 pe-3 text-xs text-[#1A1715] placeholder:text-[#8A8177] dark:bg-white/[0.04] dark:text-white dark:placeholder:text-white/60 focus:outline-none"
-                />
-              </div>
-            </div>
+            {/* Collapsible Morphing Library Search with Glowing Gold-to-Cyan Border */}
+            <MorphingSearchBar
+              lang={lang}
+              value={searchQuery}
+              onChange={setSearchQuery}
+              placeholder={t.searchPlaceholder}
+              ariaLabel={t.searchPlaceholder}
+            />
           </div>
 
           {/* Filter & Sort Bar */}
           <div className="mb-5 grid grid-cols-1 gap-2 sm:grid-cols-3">
-            <select
-              aria-label={t.categoryFieldLabel}
+            <CardoraWheelSelect
+              lang={lang}
+              size="sm"
+              ariaLabel={t.categoryFieldLabel}
               value={libCategoryFilter}
-              onChange={(e) => setLibCategoryFilter(e.target.value)}
-              className="min-h-[38px] rounded-xl border border-[#1A1715]/16 bg-[#FFFDF9] px-3 py-1.5 text-xs font-medium text-[#1A1715] focus:border-[#B45309] dark:border-white/20 dark:bg-[#0c0e16] dark:text-white dark:focus:border-[#facc15] focus:outline-none"
-            >
-              <option value="__all__">{t.filterCategoryAll}</option>
-              {categories.map((cat) => (
-                <option key={cat} value={cat}>
-                  {formatCategoryName(cat, lang)}
-                </option>
-              ))}
-              <option value="__nocat__">{t.noCategory}</option>
-            </select>
+              onChange={setLibCategoryFilter}
+              className="w-full"
+              options={[
+                { value: '__all__', label: t.filterCategoryAll },
+                ...categories.map((cat) => ({
+                  value: cat,
+                  label: formatCategoryName(cat, lang),
+                })),
+                { value: '__nocat__', label: t.noCategory },
+              ]}
+            />
 
-            <select
-              aria-label={t.statusAll}
+            <CardoraWheelSelect<StatusFilter>
+              lang={lang}
+              size="sm"
+              ariaLabel={t.statusAll}
               value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
-              className="min-h-[38px] rounded-xl border border-[#1A1715]/16 bg-[#FFFDF9] px-3 py-1.5 text-xs font-medium text-[#1A1715] focus:border-[#B45309] dark:border-white/20 dark:bg-[#0c0e16] dark:text-white dark:focus:border-[#facc15] focus:outline-none"
-            >
-              <option value="all">{t.statusAll}</option>
-              <option value="due">{t.statusDue}</option>
-              <option value="learning">{t.statusLearning}</option>
-              <option value="mastered">{t.statusMastered}</option>
-              <option value="hardest">{t.statusHardest}</option>
-              <option value="missing">{t.statusMissing}</option>
-            </select>
+              onChange={setStatusFilter}
+              className="w-full"
+              options={[
+                { value: 'all', label: t.statusAll },
+                { value: 'due', label: t.statusDue },
+                { value: 'learning', label: t.statusLearning },
+                { value: 'mastered', label: t.statusMastered },
+                { value: 'hardest', label: t.statusHardest },
+                { value: 'missing', label: t.statusMissing },
+              ]}
+            />
 
-            <select
-              aria-label={t.sortNewest}
+            <CardoraWheelSelect<SortOption>
+              lang={lang}
+              size="sm"
+              ariaLabel={t.sortNewest}
               value={sortOption}
-              onChange={(e) => setSortOption(e.target.value as SortOption)}
-              className="min-h-[38px] rounded-xl border border-[#1A1715]/16 bg-[#FFFDF9] px-3 py-1.5 text-xs font-medium text-[#1A1715] focus:border-[#B45309] dark:border-white/20 dark:bg-[#0c0e16] dark:text-white dark:focus:border-[#facc15] focus:outline-none"
-            >
-              <option value="newest">{t.sortNewest}</option>
-              <option value="az">{t.sortAZ}</option>
-              <option value="least_reviewed">{t.sortLeastReviewed}</option>
-              <option value="most_missed">{t.sortMostMissed}</option>
-            </select>
+              onChange={setSortOption}
+              className="w-full"
+              options={[
+                { value: 'newest', label: t.sortNewest },
+                { value: 'az', label: t.sortAZ },
+                { value: 'least_reviewed', label: t.sortLeastReviewed },
+                { value: 'most_missed', label: t.sortMostMissed },
+              ]}
+            />
           </div>
 
           {groupedCards.length === 0 ? (
@@ -2127,19 +2655,22 @@ export const ManageTools = memo(function ManageTools({
                   >
                     {t.categoryFieldLabel}
                   </label>
-                  <select
+                  <CardoraWheelSelect
                     id="edit-category"
+                    lang={lang}
+                    size="sm"
                     value={editCategory}
-                    onChange={(e) => setEditCategory(e.target.value)}
-                    className="w-full rounded-xl border border-[#1A1715]/16 bg-[#FFFDF9] px-3 py-2.5 text-xs text-[#1A1715] focus:border-[#B45309] dark:border-white/20 dark:bg-[#0b0d14] dark:text-white dark:focus:border-[#facc15] focus:outline-none"
-                  >
-                    <option value="">{t.noCategory}</option>
-                    {categories.map((cat) => (
-                      <option key={cat} value={cat}>
-                        {formatCategoryName(cat, lang)}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={setEditCategory}
+                    ariaLabel={t.categoryFieldLabel}
+                    className="w-full"
+                    options={[
+                      { value: '', label: t.noCategory },
+                      ...categories.map((cat) => ({
+                        value: cat,
+                        label: formatCategoryName(cat, lang),
+                      })),
+                    ]}
+                  />
                 </div>
               </div>
 

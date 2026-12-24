@@ -43,6 +43,7 @@ import {
   type UserStudyStats,
 } from '../lib/speechAndUtils';
 import { getYellowStageStyle } from './OrbitalStage';
+import { SectionErrorBoundary } from './SectionErrorBoundary';
 
 const ProgressChart = lazy(() =>
   import('./ProgressChart').then((m) => ({ default: m.ProgressChart }))
@@ -190,6 +191,18 @@ export const StudyDock = memo(function StudyDock({
 
   // Progress Chart toggle
   const [showProgress, setShowProgress] = useState(false);
+  const deckAnchorRef = useRef<HTMLDivElement | null>(null);
+
+  const handleStudyCategoryFromProgress = useCallback(
+    (cat: string) => {
+      onSelectCategory(cat);
+      setQueueMode('due');
+      window.requestAnimationFrame(() => {
+        deckAnchorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    },
+    [onSelectCategory]
+  );
 
   // Queue & Session State
   const [queueMode, setQueueMode] = useState<QueueMode>('due');
@@ -1226,25 +1239,30 @@ export const StudyDock = memo(function StudyDock({
 
         {/* Collapsible Weekly / Monthly Pure-SVG Progress Chart */}
         {showProgress && (
-          <Suspense
-            fallback={
-              <div className="liquid-glass mb-5 h-[268px] rounded-2xl bg-[#FFFDF9] p-4 sm:p-5 dark:bg-[#080a11]/90">
-                <div className="skeleton-shimmer mb-4 h-5 w-36 rounded-lg" />
-                <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
-                  {[0, 1, 2, 3].map((i) => (
-                    <div key={i} className="skeleton-shimmer h-14 rounded-xl" />
-                  ))}
+          <SectionErrorBoundary lang={lang}>
+            <Suspense
+              fallback={
+                <div className="liquid-glass mb-5 h-[268px] rounded-2xl bg-[#FFFDF9] p-4 sm:p-5 dark:bg-[#080a11]/90">
+                  <div className="skeleton-shimmer mb-4 h-5 w-36 rounded-lg" />
+                  <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    {[0, 1, 2, 3].map((i) => (
+                      <div key={i} className="skeleton-shimmer h-14 rounded-xl" />
+                    ))}
+                  </div>
+                  <div className="skeleton-shimmer h-36 w-full rounded-xl" />
                 </div>
-                <div className="skeleton-shimmer h-36 w-full rounded-xl" />
-              </div>
-            }
-          >
-            <ProgressChart
-              lang={lang}
-              dailyHistory={studyStats.dailyHistory}
-              newCardsPerDay={newCardsPerDay}
-            />
-          </Suspense>
+              }
+            >
+              <ProgressChart
+                lang={lang}
+                cards={cards}
+                categories={categories}
+                dailyHistory={studyStats.dailyHistory}
+                newCardsPerDay={newCardsPerDay}
+                onStudyCategory={handleStudyCategoryFromProgress}
+              />
+            </Suspense>
+          </SectionErrorBoundary>
         )}
 
         {/* Compact Smoked-Glass Queue Dock beside Audio Controls */}
@@ -1650,7 +1668,7 @@ export const StudyDock = memo(function StudyDock({
         </div>
 
         {/* Study Mode Tabs: 50% Joined Pair (Flashcard | Reverse) + 50% Separated Soft-Gold Typing / Quiz */}
-        <div className="mx-auto mb-5 flex max-w-xl flex-col gap-2">
+        <div ref={deckAnchorRef} className="mx-auto mb-5 flex max-w-xl scroll-mt-24 flex-col gap-2">
           <div className="grid w-full grid-cols-2 items-stretch gap-3 sm:gap-4">
             {/* First 50% half: joined pair, zero gap */}
             <div className="grid grid-cols-2 gap-0 overflow-hidden rounded-xl border border-[#1A1715]/12 bg-[#F1ECE1]/80 p-0.5 sm:p-1 dark:border-white/15 dark:bg-white/[0.03]">

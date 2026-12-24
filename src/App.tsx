@@ -56,6 +56,7 @@ import { OrbitalStage } from './components/OrbitalStage';
 import { StudyDock } from './components/StudyDock';
 import { PrintArea } from './components/PrintArea';
 import { OfflineSyncIndicator } from './components/PWAControls';
+import { SectionErrorBoundary } from './components/SectionErrorBoundary';
 
 const AuthView = lazy(() =>
   import('./components/AuthView').then((m) => ({ default: m.AuthView }))
@@ -192,6 +193,7 @@ export default function App() {
   } | null>(null);
   const cardsRef = useRef<VocabCard[]>(cards);
   cardsRef.current = cards;
+  const needsOnlineRefreshRef = useRef(false);
 
   const [masteredOpen, setMasteredOpen] = useState(false);
   const [celebrating, setCelebrating] = useState(false);
@@ -278,6 +280,22 @@ export default function App() {
     let active = true;
     let hydratedFromCache = false;
 
+    const clearWorkspaceToSignedOut = () => {
+      setUid(null);
+      setUsername(null);
+      setUserEmail(null);
+      setHasRecoveryKey(true);
+      setSecurityOpen(false);
+      setCards([]);
+      setCategories([]);
+      setSelectedCardId(null);
+      setActiveCategory('__all__');
+      setMasteredOpen(false);
+      setStudyStats(loadStudyStats(null));
+      setBonusNewQuota(0);
+      setHeroDismissedToday(false);
+    };
+
     const boot = async () => {
       try {
         const cached = await loadCachedWorkspaceInstant();
@@ -291,24 +309,20 @@ export default function App() {
         // Proceed to network session check
       }
 
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        needsOnlineRefreshRef.current = true;
+        setAuthReady(true);
+        return;
+      }
+
       const { workspace, authExpired } = await fetchCurrentWorkspaceWithMeta();
       if (!active) return;
 
       if (authExpired) {
-        setUid(null);
-        setUsername(null);
-        setUserEmail(null);
-        setHasRecoveryKey(true);
-        setSecurityOpen(false);
-        setCards([]);
-        setCategories([]);
-        setSelectedCardId(null);
-        setActiveCategory('__all__');
-        setMasteredOpen(false);
-        setStudyStats(loadStudyStats(null));
-        setBonusNewQuota(0);
-        setHeroDismissedToday(false);
+        needsOnlineRefreshRef.current = false;
+        clearWorkspaceToSignedOut();
       } else if (workspace) {
+        needsOnlineRefreshRef.current = false;
         applyWorkspace(workspace, { preserveSelection: hydratedFromCache });
       }
       setAuthReady(true);
@@ -328,15 +342,43 @@ export default function App() {
     }
   }, [uid, applyWorkspace]);
 
-  // Automatically flush queued offline mutations when connection returns or app regains focus
+  // Automatically flush queued offline mutations and refresh after offline boot when connection returns
   useEffect(() => {
-    if (!uid) return;
+    const reconcileOnReconnect = async () => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      if (uid) {
+        await handleSyncNow();
+      }
+      if (needsOnlineRefreshRef.current) {
+        const { workspace, authExpired } = await fetchCurrentWorkspaceWithMeta();
+        if (authExpired) {
+          needsOnlineRefreshRef.current = false;
+          setUid(null);
+          setUsername(null);
+          setUserEmail(null);
+          setHasRecoveryKey(true);
+          setSecurityOpen(false);
+          setCards([]);
+          setCategories([]);
+          setSelectedCardId(null);
+          setActiveCategory('__all__');
+          setMasteredOpen(false);
+          setStudyStats(loadStudyStats(null));
+          setBonusNewQuota(0);
+          setHeroDismissedToday(false);
+        } else if (workspace) {
+          needsOnlineRefreshRef.current = false;
+          applyWorkspace(workspace, { preserveSelection: Boolean(uid) });
+        }
+      }
+    };
+
     const onOnline = () => {
-      void handleSyncNow();
+      void reconcileOnReconnect();
     };
     const onVisibility = () => {
       if (document.visibilityState === 'visible' && navigator.onLine) {
-        void handleSyncNow();
+        void reconcileOnReconnect();
       }
     };
     window.addEventListener('online', onOnline);
@@ -345,7 +387,7 @@ export default function App() {
       window.removeEventListener('online', onOnline);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [uid, handleSyncNow]);
+  }, [uid, handleSyncNow, applyWorkspace]);
 
   // Reset activeCategory if a category gets deleted
   useEffect(() => {
@@ -655,9 +697,25 @@ export default function App() {
     [uid]
   );
 
+  const handleAddCategories = useCallback(
+    async (names: string[]): Promise<string[]> => {
+      if (!uid || !names.length) return categories;
+      const cleanNames = Array.from(
+        new Set(names.map((n) => n.trim().slice(0, 60)).filter(Boolean))
+      );
+      if (!cleanNames.length) return categories;
+      const nextCats = await addUserCategories(cleanNames);
+      setCategories(nextCats);
+      return nextCats;
+    },
+    [uid, categories]
+  );
+
   const handleBulkAdd = useCallback(
     async (
-      items: Array<{ word: string; meaning: string; category: string | null }>
+      items: Array<
+        { word: string; meaning: string; category: string | null } & CardExtrasInput
+      >
     ) => {
       if (!uid) return;
       const nextCards = await bulkAddVocabCards(items);
@@ -876,34 +934,39 @@ export default function App() {
             focusRequest={focusRequest}
           />
 
-          <Suspense fallback={<SectionSuspenseFallback />}>
-            <ManageTools
-              uid={uid}
-              lang={lang}
-              cards={cards}
-              categories={categories}
-              activeCategory={activeCategory}
-              onAddCard={handleAddCard}
-              onBulkAdd={handleBulkAdd}
-              onUpdateCard={handleUpdateCard}
-              onBulkEnrich={handleBulkEnrich}
-              onDeleteCard={handleDeleteCard}
-              onAutoCategorize={handleAutoCategorize}
-              onExportPdf={handleExportPdf}
-              onFocusCard={handleFocusCardInDeck}
-            />
-          </Suspense>
-
-          {masteredOpen && (
-            <Suspense fallback={null}>
-              <MasteredModal
-                open={masteredOpen}
+          <SectionErrorBoundary lang={lang}>
+            <Suspense fallback={<SectionSuspenseFallback />}>
+              <ManageTools
+                uid={uid}
                 lang={lang}
-                masteredCards={masteredCards}
-                onClose={handleCloseMastered}
-                onUnmaster={handleUnmaster}
+                cards={cards}
+                categories={categories}
+                activeCategory={activeCategory}
+                onAddCard={handleAddCard}
+                onAddCategories={handleAddCategories}
+                onBulkAdd={handleBulkAdd}
+                onUpdateCard={handleUpdateCard}
+                onBulkEnrich={handleBulkEnrich}
+                onDeleteCard={handleDeleteCard}
+                onAutoCategorize={handleAutoCategorize}
+                onExportPdf={handleExportPdf}
+                onFocusCard={handleFocusCardInDeck}
               />
             </Suspense>
+          </SectionErrorBoundary>
+
+          {masteredOpen && (
+            <SectionErrorBoundary lang={lang} variant="modal" onDismiss={handleCloseMastered}>
+              <Suspense fallback={null}>
+                <MasteredModal
+                  open={masteredOpen}
+                  lang={lang}
+                  masteredCards={masteredCards}
+                  onClose={handleCloseMastered}
+                  onUnmaster={handleUnmaster}
+                />
+              </Suspense>
+            </SectionErrorBoundary>
           )}
 
           {celebrating && (
@@ -917,18 +980,24 @@ export default function App() {
           )}
 
           {securityOpen && (
-            <Suspense fallback={null}>
-              <AccountSecurityModal
-                open={securityOpen}
-                onClose={() => setSecurityOpen(false)}
-                lang={lang}
-                username={username || ''}
-                email={userEmail}
-                hasRecoveryKey={hasRecoveryKey}
-                onEmailUpdated={(nextEmail) => setUserEmail(nextEmail)}
-                onRecoveryKeyGenerated={() => setHasRecoveryKey(true)}
-              />
-            </Suspense>
+            <SectionErrorBoundary
+              lang={lang}
+              variant="modal"
+              onDismiss={() => setSecurityOpen(false)}
+            >
+              <Suspense fallback={null}>
+                <AccountSecurityModal
+                  open={securityOpen}
+                  onClose={() => setSecurityOpen(false)}
+                  lang={lang}
+                  username={username || ''}
+                  email={userEmail}
+                  hasRecoveryKey={hasRecoveryKey}
+                  onEmailUpdated={(nextEmail) => setUserEmail(nextEmail)}
+                  onRecoveryKeyGenerated={() => setHasRecoveryKey(true)}
+                />
+              </Suspense>
+            </SectionErrorBoundary>
           )}
         </main>
       )}

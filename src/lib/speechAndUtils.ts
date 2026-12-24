@@ -23,7 +23,7 @@ export function categoryHue(name: string): number {
 export function parseBulkLine(line: string): { word: string; meaning: string } | null {
   const trimmed = line.trim();
   if (!trimmed) return null;
-  const delims = [' - ', ' – ', ' — ', ':', '،', ',', '-'];
+  const delims = [' - ', ' – ', ' — ', ':', '=', '،', ',', '-'];
   for (const d of delims) {
     const idx = trimmed.indexOf(d);
     if (idx > 0 && idx < trimmed.length - d.length) {
@@ -33,6 +33,152 @@ export function parseBulkLine(line: string): { word: string; meaning: string } |
     }
   }
   return null;
+}
+
+export interface ParsedBulkEntry {
+  word: string;
+  meaning: string;
+  synonyms: string[];
+  antonyms: string[];
+  category: string | null;
+  hasInlineCategory: boolean;
+}
+
+const SYN_TAG_RE = /^(?:syn|synonyms?|مترادف|هم‌معنی|هم معنی)\s*[:：]\s*(.*)$/i;
+const ANT_TAG_RE = /^(?:ant|antonyms?|متضاد)\s*[:：]\s*(.*)$/i;
+const CAT_TAG_RE = /^(?:cat|category|دسته|دسته‌بندی|دسته بندی)\s*[:：]\s*(.*)$/i;
+
+function splitWordList(raw: string, max: number): string[] {
+  if (!raw.trim()) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of raw.split(/[,،;]/)) {
+    const clean = part.replace(/\s+/g, ' ').trim();
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+function matchTaggedSegment(
+  seg: string
+): { kind: 'syn' | 'ant' | 'cat'; value: string } | null {
+  const syn = seg.match(SYN_TAG_RE);
+  if (syn) return { kind: 'syn', value: syn[1].trim() };
+  const ant = seg.match(ANT_TAG_RE);
+  if (ant) return { kind: 'ant', value: ant[1].trim() };
+  const cat = seg.match(CAT_TAG_RE);
+  if (cat) return { kind: 'cat', value: cat[1].trim() };
+  return null;
+}
+
+export function parseBulkEntry(
+  line: string,
+  defaultCategory: string | null = null
+): ParsedBulkEntry | null {
+  const trimmed = line.trim();
+  if (!trimmed) return null;
+
+  const cleanDefaultCat = defaultCategory?.trim()
+    ? defaultCategory.trim().slice(0, 60)
+    : null;
+
+  const hasPipe = trimmed.includes('|');
+  const hasTab = !hasPipe && trimmed.includes('\t');
+
+  if (hasPipe || hasTab) {
+    const sep = hasPipe ? '|' : '\t';
+    const rawSegs = trimmed.split(sep).map((s) => s.trim());
+    if (rawSegs.length < 2) return null;
+
+    // Detect if any segment after index 0 uses an explicit tag prefix (syn:, ant:, cat:)
+    const hasTaggedSeg = rawSegs.slice(1).some((seg) => matchTaggedSegment(seg) !== null);
+
+    let word = '';
+    let meaning = '';
+    let synList: string[] = [];
+    let antList: string[] = [];
+    let inlineCat: string | null = null;
+
+    if (hasTaggedSeg) {
+      const firstSeg = rawSegs[0];
+      const secondIsTag = matchTaggedSegment(rawSegs[1]) !== null;
+      let tagStartIdx = 1;
+
+      const firstPair = parseBulkLine(firstSeg);
+      if (firstPair && secondIsTag) {
+        word = firstPair.word;
+        meaning = firstPair.meaning;
+        tagStartIdx = 1;
+      } else if (secondIsTag) {
+        word = firstSeg;
+        meaning = '';
+        tagStartIdx = 1;
+      } else {
+        word = firstSeg;
+        meaning = rawSegs[1] || '';
+        tagStartIdx = 2;
+      }
+
+      for (let i = tagStartIdx; i < rawSegs.length; i++) {
+        const seg = rawSegs[i];
+        if (!seg) continue;
+        const tagged = matchTaggedSegment(seg);
+        if (tagged) {
+          if (tagged.kind === 'syn') {
+            synList = splitWordList([...synList, tagged.value].join(','), 24);
+          } else if (tagged.kind === 'ant') {
+            antList = splitWordList([...antList, tagged.value].join(','), 16);
+          } else if (tagged.kind === 'cat' && tagged.value) {
+            inlineCat = tagged.value.slice(0, 60);
+          }
+        }
+      }
+    } else {
+      // Positional columns: word | meaning | syn1, syn2 | ant1, ant2 | category
+      word = rawSegs[0] || '';
+      meaning = rawSegs[1] || '';
+      if (rawSegs[2]) synList = splitWordList(rawSegs[2], 24);
+      if (rawSegs[3]) antList = splitWordList(rawSegs[3], 16);
+      if (rawSegs[4]) inlineCat = rawSegs[4].slice(0, 60);
+    }
+
+    word = word.replace(/\s+/g, ' ').trim();
+    meaning = meaning.trim();
+    if (!word || word.length > 200 || meaning.length > 800) return null;
+
+    const hasEnrichment = Boolean(
+      synList.length > 0 || antList.length > 0 || inlineCat
+    );
+    if (!meaning && !hasEnrichment) return null;
+
+    return {
+      word,
+      meaning,
+      synonyms: synList,
+      antonyms: antList,
+      category: inlineCat || cleanDefaultCat,
+      hasInlineCategory: Boolean(inlineCat),
+    };
+  }
+
+  const simple = parseBulkLine(trimmed);
+  if (!simple || simple.word.length > 200 || simple.meaning.length > 800) {
+    return null;
+  }
+
+  return {
+    word: simple.word,
+    meaning: simple.meaning,
+    synonyms: [],
+    antonyms: [],
+    category: cleanDefaultCat,
+    hasInlineCategory: false,
+  };
 }
 
 let sharedAudio: HTMLAudioElement | null = null;

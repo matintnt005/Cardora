@@ -316,6 +316,63 @@ export interface Translations {
   passwordMismatchErr: string;
   tooManyAttemptsErr: string;
   genericRecoveryErr: string;
+  // Upgraded Bulk Add
+  bulkDefaultCategoryLabel: string;
+  bulkNewCatBtn: string;
+  bulkNewCatPlaceholder: string;
+  bulkFormatGuideToggle: string;
+  bulkFormatGuidePipeLabel: string;
+  bulkFormatGuideTaggedLabel: string;
+  bulkFormatGuideEnrichLabel: string;
+  bulkPasteSample: string;
+  bulkMergeToggleLabel: string;
+  bulkMergeToggleHint: string;
+  bulkPreviewTitle: string;
+  bulkPreviewNew: TranslationFn1;
+  bulkPreviewUpdates: TranslationFn1;
+  bulkPreviewSyns: TranslationFn1;
+  bulkPreviewAnts: TranslationFn1;
+  bulkPreviewCats: TranslationFn1;
+  bulkPreviewSkipped: TranslationFn1;
+  bulkPreviewMore: TranslationFn1;
+  bulkBadgeNew: string;
+  bulkBadgeUpdate: string;
+  bulkResultSummary: (added: number, updated: number, skipped: number) => string;
+  bulkNoChangesNotice: string;
+  // Progress By Category & Word Levels
+  progressTabDaily: string;
+  progressTabCategory: string;
+  progressTabLevels: string;
+  catInsightsTracked: string;
+  catInsightsStrongest: string;
+  catInsightsNeedsFocus: string;
+  catSortLabel: string;
+  catSortMostWords: string;
+  catSortLowestMastery: string;
+  catSortHighestMastery: string;
+  catSortMostDue: string;
+  catWordsCount: TranslationFn1;
+  catLegendMastered: string;
+  catLegendLearning: string;
+  catLegendNew: string;
+  catStatDue: TranslationFn1;
+  catStatHard: TranslationFn1;
+  catActionLevels: string;
+  catActionStudy: string;
+  catEmptyTitle: string;
+  catEmptySub: string;
+  levelFilterLabel: string;
+  levelFilterAll: string;
+  levelStageNew: string;
+  levelStageLearning: string;
+  levelStageFamiliar: string;
+  levelStageStrong: string;
+  levelStageMastered: string;
+  levelStageHardest: string;
+  levelStageHardestHint: string;
+  levelEmptySub: string;
+  levelStudySelected: string;
+  levelSummaryMastery: (mastered: number, total: number, pct: number) => string;
 }
 
 export const translations: Record<Lang, Translations> = {
@@ -636,6 +693,69 @@ export const translations: Record<Lang, Translations> = {
     passwordMismatchErr: 'تکرار رمز عبور مطابقت ندارد.',
     tooManyAttemptsErr: 'تعداد تلاش‌ها زیاد است. لطفا چند دقیقه بعد دوباره امتحان کنید.',
     genericRecoveryErr: 'عملیات انجام نشد. لطفا دوباره تلاش کنید.',
+    // Upgraded Bulk Add (FA with English digits 0-9)
+    bulkDefaultCategoryLabel: 'دسته پیش‌فرض',
+    bulkNewCatBtn: 'جدید',
+    bulkNewCatPlaceholder: 'نام دسته جدید...',
+    bulkFormatGuideToggle: 'راهنمای فرمت',
+    bulkFormatGuidePipeLabel: 'ستونی با | یا Tab:',
+    bulkFormatGuideTaggedLabel: 'برچسب‌دار:',
+    bulkFormatGuideEnrichLabel: 'تکمیل کلمه موجود بدون تکرار معنی:',
+    bulkPasteSample: 'درج نمونه',
+    bulkMergeToggleLabel: 'به‌روزرسانی کلمات موجود (ادغام هم‌معنی، متضاد و دسته)',
+    bulkMergeToggleHint: 'کلمات هم‌نام بدون حذف اطلاعات قبلی تکمیل می‌شوند.',
+    bulkPreviewTitle: 'پیش‌نمایش زنده',
+    bulkPreviewNew: (n) => `${n} جدید`,
+    bulkPreviewUpdates: (n) => `${n} به‌روزرسانی`,
+    bulkPreviewSyns: (n) => `${n} هم‌معنی`,
+    bulkPreviewAnts: (n) => `${n} متضاد`,
+    bulkPreviewCats: (n) => `${n} دسته`,
+    bulkPreviewSkipped: (n) => `${n} رد شده`,
+    bulkPreviewMore: (n) => `و ${n} مورد دیگر...`,
+    bulkBadgeNew: 'جدید',
+    bulkBadgeUpdate: 'به‌روزرسانی',
+    bulkResultSummary: (added, updated, skipped) => {
+      const parts: string[] = [];
+      if (added > 0) parts.push(`${added} کلمه اضافه شد`);
+      if (updated > 0) parts.push(`${updated} کلمه به‌روزرسانی شد`);
+      if (skipped > 0) parts.push(`${skipped} خط رد شد`);
+      return parts.join(' · ') || 'تغییری اعمال نشد.';
+    },
+    bulkNoChangesNotice: 'همه موارد مطابق با اطلاعات فعلی هستند و تغییری لازم نبود.',
+    // Progress By Category & Word Levels (FA with English digits 0-9)
+    progressTabDaily: 'فعالیت روزانه',
+    progressTabCategory: 'بر اساس دسته',
+    progressTabLevels: 'سطح تسلط',
+    catInsightsTracked: 'تعداد دسته‌ها',
+    catInsightsStrongest: 'قوی‌ترین دسته',
+    catInsightsNeedsFocus: 'نیازمند تمرکز',
+    catSortLabel: 'مرتب‌سازی',
+    catSortMostWords: 'بیشترین کلمه',
+    catSortLowestMastery: 'کمترین تسلط',
+    catSortHighestMastery: 'بیشترین تسلط',
+    catSortMostDue: 'بیشترین نوبت مرور',
+    catWordsCount: (n) => `${n} کلمه`,
+    catLegendMastered: 'تسلط کامل',
+    catLegendLearning: 'در حال یادگیری',
+    catLegendNew: 'جدید',
+    catStatDue: (n) => `${n} نوبت مرور`,
+    catStatHard: (n) => `${n} دشوار`,
+    catActionLevels: 'سطح‌ها',
+    catActionStudy: 'مرور',
+    catEmptyTitle: 'هنوز دسته‌ای برای نمایش نیست',
+    catEmptySub: 'با افزودن کلمه یا ساخت دسته‌بندی، پیشرفت هر دسته این‌جا نمایش داده می‌شود.',
+    levelFilterLabel: 'فیلتر دسته',
+    levelFilterAll: 'همه دسته‌ها',
+    levelStageNew: 'جدید (شروع‌نشده)',
+    levelStageLearning: 'در حال یادگیری (مرحله 1–2)',
+    levelStageFamiliar: 'آشنا (مرحله 3)',
+    levelStageStrong: 'مسلط و قوی (مرحله 4)',
+    levelStageMastered: 'تسلط کامل (مرحله 5)',
+    levelStageHardest: 'کلمات دشوار / فراموش‌شده',
+    levelStageHardestHint: 'کارت‌های یادگرفته‌نشده با حداقل 1 فراموشی',
+    levelEmptySub: 'در این دسته هنوز کارتی وجود ندارد.',
+    levelStudySelected: 'مرور این دسته',
+    levelSummaryMastery: (mastered, total, pct) => `${mastered} از ${total} مسلط (${pct}%)`,
   },
   en: {
     brandName: 'Cardora',
@@ -954,6 +1074,69 @@ export const translations: Record<Lang, Translations> = {
     passwordMismatchErr: 'Passwords do not match.',
     tooManyAttemptsErr: 'Too many attempts. Please wait a few minutes and try again.',
     genericRecoveryErr: 'Something went wrong. Please try again.',
+    // Upgraded Bulk Add (EN)
+    bulkDefaultCategoryLabel: 'Default category',
+    bulkNewCatBtn: 'New',
+    bulkNewCatPlaceholder: 'New category name...',
+    bulkFormatGuideToggle: 'Format guide',
+    bulkFormatGuidePipeLabel: 'Pipe or Tab columns:',
+    bulkFormatGuideTaggedLabel: 'Tagged inline segments:',
+    bulkFormatGuideEnrichLabel: 'Enrich existing word without repeating meaning:',
+    bulkPasteSample: 'Paste sample',
+    bulkMergeToggleLabel: 'Update matching existing words (merge synonyms, antonyms & category)',
+    bulkMergeToggleHint: 'Existing notes and synonyms are safely preserved.',
+    bulkPreviewTitle: 'Live preview',
+    bulkPreviewNew: (n) => `${n} New`,
+    bulkPreviewUpdates: (n) => `${n} Update${n === 1 ? '' : 's'}`,
+    bulkPreviewSyns: (n) => `${n} Synonym${n === 1 ? '' : 's'}`,
+    bulkPreviewAnts: (n) => `${n} Antonym${n === 1 ? '' : 's'}`,
+    bulkPreviewCats: (n) => `${n} Categor${n === 1 ? 'y' : 'ies'}`,
+    bulkPreviewSkipped: (n) => `${n} Skipped`,
+    bulkPreviewMore: (n) => `+ ${n} more...`,
+    bulkBadgeNew: 'New',
+    bulkBadgeUpdate: 'Update',
+    bulkResultSummary: (added, updated, skipped) => {
+      const parts: string[] = [];
+      if (added > 0) parts.push(`${added} added`);
+      if (updated > 0) parts.push(`${updated} updated`);
+      if (skipped > 0) parts.push(`${skipped} skipped`);
+      return parts.join(' · ') || 'No changes needed.';
+    },
+    bulkNoChangesNotice: 'All matched words already contain those exact details.',
+    // Progress By Category & Word Levels (EN)
+    progressTabDaily: 'Daily Activity',
+    progressTabCategory: 'By Category',
+    progressTabLevels: 'By Word Level',
+    catInsightsTracked: 'Categories tracked',
+    catInsightsStrongest: 'Strongest',
+    catInsightsNeedsFocus: 'Needs focus',
+    catSortLabel: 'Sort',
+    catSortMostWords: 'Most Words',
+    catSortLowestMastery: 'Lowest Mastery',
+    catSortHighestMastery: 'Highest Mastery',
+    catSortMostDue: 'Most Due',
+    catWordsCount: (n) => `${n} word${n === 1 ? '' : 's'}`,
+    catLegendMastered: 'Mastered',
+    catLegendLearning: 'Learning',
+    catLegendNew: 'New',
+    catStatDue: (n) => `${n} due`,
+    catStatHard: (n) => `${n} hard`,
+    catActionLevels: 'Levels',
+    catActionStudy: 'Study',
+    catEmptyTitle: 'No categories yet',
+    catEmptySub: 'Add words or create a category to see mastery breakdowns here.',
+    levelFilterLabel: 'Category',
+    levelFilterAll: 'All Categories',
+    levelStageNew: 'New',
+    levelStageLearning: 'Learning (Stage 1–2)',
+    levelStageFamiliar: 'Familiar (Stage 3)',
+    levelStageStrong: 'Strong (Stage 4)',
+    levelStageMastered: 'Mastered (Stage 5)',
+    levelStageHardest: 'Hardest / Missed',
+    levelStageHardestHint: 'Unmastered cards with 1+ lapses',
+    levelEmptySub: 'No cards in this category yet.',
+    levelStudySelected: 'Study this category',
+    levelSummaryMastery: (mastered, total, pct) => `${mastered} / ${total} mastered (${pct}%)`,
   },
 };
 

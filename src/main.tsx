@@ -3,6 +3,10 @@ import {registerSW} from 'virtual:pwa-register';
 import App from './App.tsx';
 import './index.css';
 
+if (typeof navigator !== 'undefined') {
+  navigator.storage?.persist?.().catch(() => {});
+}
+
 if (import.meta.env.PROD) {
   registerSW({immediate: true});
 } else if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {

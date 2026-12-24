@@ -3109,15 +3109,18 @@ async function startServer(): Promise<void> {
       '.webmanifest': 'application/manifest+json; charset=utf-8',
     };
 
+    const swBypassRe = /^\/(?:sw\.js|registerSW\.js|workbox-[^/]+\.js)$/i;
+
     const setStaticCacheHeader = (res: Response, normalized: string) => {
       const base = path.basename(normalized);
-      if (normalized.startsWith(assetsDir)) {
+      if (base === 'sw.js') {
+        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+        res.setHeader('Service-Worker-Allowed', '/');
+      } else if (base === 'registerSW.js') {
+        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      } else if (normalized.startsWith(assetsDir)) {
         res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-      } else if (
-        base === 'index.html' ||
-        base === 'sw.js' ||
-        base === 'manifest.webmanifest'
-      ) {
+      } else if (base === 'index.html' || base === 'manifest.webmanifest') {
         res.setHeader('Cache-Control', 'no-cache');
       }
     };
@@ -3193,6 +3196,10 @@ async function startServer(): Promise<void> {
       try {
         relPath = decodeURIComponent(req.path);
       } catch {
+        next();
+        return;
+      }
+      if (swBypassRe.test(relPath)) {
         next();
         return;
       }

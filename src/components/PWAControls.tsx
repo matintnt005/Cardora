@@ -71,13 +71,20 @@ export function useOnlineStatus() {
   useEffect(() => {
     const handleOnline = () => setIsOnline(true);
     const handleOffline = () => setIsOnline(false);
+    const handlePageShow = () => {
+      if (typeof navigator !== 'undefined') {
+        setIsOnline(navigator.onLine);
+      }
+    };
 
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
+    window.addEventListener('pageshow', handlePageShow);
 
     return () => {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('pageshow', handlePageShow);
     };
   }, []);
 
@@ -255,7 +262,7 @@ export function OfflineSyncIndicator({
       {!isOnline ? (
         <div className="liquid-glass inline-flex items-center gap-2 rounded-full bg-[#FFFDF9]/95 px-3.5 py-2 text-[11px] font-medium text-[#92400E] dark:bg-black/80 dark:text-[#fef08a] shadow-xl">
           <WifiOff className="h-3.5 w-3.5 shrink-0 text-[#D97706] dark:text-[#fbbf24]" aria-hidden="true" />
-          <span>
+          <span className="font-mono-nums">
             {isFa
               ? sync.pendingCount > 0
                 ? `حالت آفلاین · ${sync.pendingCount} تغییر در صف همگام‌سازی`
@@ -268,7 +275,7 @@ export function OfflineSyncIndicator({
       ) : sync.isSyncing ? (
         <div className="liquid-glass inline-flex items-center gap-2 rounded-full bg-[#FFFDF9]/95 px-3.5 py-2 text-[11px] font-medium text-[#B45309] dark:bg-black/80 dark:text-[#fde047] shadow-xl">
           <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
-          <span>
+          <span className="font-mono-nums">
             {isFa
               ? `در حال همگام‌سازی (${sync.pendingCount})...`
               : `Syncing (${sync.pendingCount})...`}
@@ -281,7 +288,7 @@ export function OfflineSyncIndicator({
           className="liquid-glass tactile-btn-sm inline-flex items-center gap-2 rounded-full bg-[#FFFDF9]/95 px-3.5 py-2 text-[11px] font-medium text-[#B45309] hover:bg-[#FEF3C7] dark:bg-black/80 dark:text-[#fde047] dark:hover:bg-white/[0.1] shadow-xl cursor-pointer"
         >
           <RefreshCw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span>
+          <span className="font-mono-nums">
             {isFa
               ? `${sync.pendingCount} تغییر در انتظار همگام‌سازی · ارسال`
               : `${sync.pendingCount} changes queued · Sync now`}

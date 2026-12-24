@@ -89,7 +89,10 @@ async function refreshPendingCount(uid: string | null): Promise<void> {
   }
 }
 
-function isNetworkFailure(err: unknown): boolean {
+const OFFLINE_ERROR_RE =
+  /load failed|failed to fetch|networkerror|network request failed|internet connection appears to be offline|offline|cancelled|fetch/i;
+
+export function isOfflineOrNetworkError(err: unknown): boolean {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return true;
   }
@@ -103,7 +106,23 @@ function isNetworkFailure(err: unknown): boolean {
       err.code === 'http/504'
     );
   }
-  return err instanceof TypeError;
+  if (err instanceof TypeError) {
+    return true;
+  }
+  if (err instanceof Error) {
+    if (err.name === 'AbortError' || err.name === 'TimeoutError') {
+      return true;
+    }
+    return OFFLINE_ERROR_RE.test(err.message);
+  }
+  if (typeof err === 'string') {
+    return OFFLINE_ERROR_RE.test(err);
+  }
+  return false;
+}
+
+function isNetworkFailure(err: unknown): boolean {
+  return isOfflineOrNetworkError(err);
 }
 
 function isPermanentClientError(err: unknown): boolean {
@@ -157,8 +176,9 @@ async function apiRequest<T>(
       body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
       ...(controller ? { signal: controller.signal } : {}),
     });
-  } catch {
-    throw new ApiAuthError('auth/network-request-failed');
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : undefined;
+    throw new ApiAuthError('auth/network-request-failed', detail);
   } finally {
     if (timer !== null) clearTimeout(timer);
   }
@@ -491,6 +511,11 @@ export async function fetchCurrentWorkspaceWithMeta(): Promise<{
 }> {
   if (workspaceFetchInFlight) {
     return workspaceFetchInFlight;
+  }
+
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    const cached = await loadCachedWorkspaceInstant();
+    return { workspace: cached, authExpired: false };
   }
 
   workspaceFetchInFlight = (async () => {
@@ -1179,17 +1204,23 @@ export async function bulkAddVocabCards(
   }
 
   try {
-    const res = await apiRequest<{ cards: VocabCard[] }>('/api/cards/bulk', {
-      method: 'POST',
-      body: { items: normalizedItems },
-    });
-    if (uid) {
+    const CHUNK_SIZE = 250;
+    let latestCards: VocabCard[] = [];
+    for (let i = 0; i < normalizedItems.length; i += CHUNK_SIZE) {
+      const chunk = normalizedItems.slice(i, i + CHUNK_SIZE);
+      const res = await apiRequest<{ cards: VocabCard[] }>('/api/cards/bulk', {
+        method: 'POST',
+        body: { items: chunk },
+      });
+      latestCards = Array.isArray(res.cards) ? res.cards : latestCards;
+    }
+    if (uid && latestCards.length > 0) {
       const ws = await loadWorkspaceOffline(uid);
       if (ws) {
-        await saveWorkspaceOffline({ ...ws, cards: res.cards });
+        await saveWorkspaceOffline({ ...ws, cards: latestCards });
       }
     }
-    return res.cards;
+    return latestCards;
   } catch (err) {
     if (isNetworkFailure(err)) {
       return applyOffline();
@@ -1353,20 +1384,27 @@ export async function bulkEnrichVocabCards(
   }
 
   try {
-    const res = await apiRequest<{ updatedCards: VocabCard[] }>('/api/cards/bulk', {
-      method: 'PATCH',
-      body: { items: stamped },
-    });
-    const updatedList = Array.isArray(res.updatedCards) ? res.updatedCards : [];
-    if (uid && updatedList.length > 0) {
+    const CHUNK_SIZE = 50;
+    const allUpdated: VocabCard[] = [];
+    for (let i = 0; i < stamped.length; i += CHUNK_SIZE) {
+      const chunk = stamped.slice(i, i + CHUNK_SIZE);
+      const res = await apiRequest<{ updatedCards: VocabCard[] }>('/api/cards/bulk', {
+        method: 'PATCH',
+        body: { items: chunk },
+      });
+      if (Array.isArray(res.updatedCards)) {
+        allUpdated.push(...res.updatedCards);
+      }
+    }
+    if (uid && allUpdated.length > 0) {
       const ws = await loadWorkspaceOffline(uid);
       if (ws) {
-        const byId = new Map(updatedList.map((c) => [c.id, c]));
+        const byId = new Map(allUpdated.map((c) => [c.id, c]));
         const nextCards = ws.cards.map((c) => byId.get(c.id) || c);
         await saveWorkspaceOffline({ ...ws, cards: nextCards });
       }
     }
-    return updatedList;
+    return allUpdated;
   } catch (err) {
     if (isNetworkFailure(err)) {
       return applyOffline();
