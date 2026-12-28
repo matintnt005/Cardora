@@ -1,10 +1,15 @@
 node_modules/
 build/
 dist/
+dev-dist/
+server.js
 coverage/
+*.tsbuildinfo
 .DS_Store
+Thumbs.db
 *.log
+npm-debug.log*
 .env*
 !.env.example
 .data/
-
+.aistudio/

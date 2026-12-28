@@ -223,21 +223,70 @@ interface StorageBackend {
   deleteCard(uid: string, cardId: string, skipList?: boolean): Promise<{ deleted: boolean; cards?: StoredCard[] }>;
 }
 
-function shouldPreferSsl(connectionString: string): boolean {
+type PgSslOption = false | { rejectUnauthorized: boolean };
+
+// Resolve SSL explicitly and strip sslmode/ssl params from the connection string.
+// pg-connection-string v2 treats sslmode=require as verify-full (with a deprecation warning),
+// while pg v9 / pg-connection-string v3 switches it to weaker libpq semantics. Handling SSL
+// here keeps the exact current behavior (strict verification for require/prefer/verify-*)
+// on both pg v8 and pg v9 without relying on sslmode parsing inside pg.
+function resolvePgConnection(connectionString: string): {
+  connectionString: string;
+  ssl: PgSslOption;
+} {
   const lower = connectionString.toLowerCase();
-  if (lower.includes('sslmode=disable')) return false;
-  if (lower.includes('sslmode=require') || lower.includes('sslmode=verify')) return true;
-  if (lower.includes('localhost') || lower.includes('127.0.0.1')) return false;
-  return true;
+  const isLocal =
+    lower.includes('localhost') || lower.includes('127.0.0.1') || lower.includes('[::1]');
+  let sslMode: string | null = null;
+  let sslFlag: string | null = null;
+  let cleaned = connectionString;
+
+  try {
+    const url = new URL(connectionString);
+    const rawMode = url.searchParams.get('sslmode');
+    const rawSsl = url.searchParams.get('ssl');
+    sslMode = rawMode ? rawMode.toLowerCase() : null;
+    sslFlag = rawSsl ? rawSsl.toLowerCase() : null;
+    url.searchParams.delete('sslmode');
+    url.searchParams.delete('uselibpqcompat');
+    url.searchParams.delete('ssl');
+    cleaned = url.toString();
+  } catch {
+    // Not a URL-style connection string; keep it as-is and fall back to the old heuristic.
+    if (lower.includes('sslmode=disable')) return { connectionString, ssl: false };
+    if (
+      lower.includes('sslmode=require') ||
+      lower.includes('sslmode=verify') ||
+      lower.includes('sslmode=prefer')
+    ) {
+      return { connectionString, ssl: { rejectUnauthorized: true } };
+    }
+    if (lower.includes('sslmode=no-verify')) {
+      return { connectionString, ssl: { rejectUnauthorized: false } };
+    }
+    return { connectionString, ssl: isLocal ? false : { rejectUnauthorized: false } };
+  }
+
+  if (sslMode === 'disable' || sslFlag === 'false' || sslFlag === '0') {
+    return { connectionString: cleaned, ssl: false };
+  }
+  if (sslMode === 'no-verify') {
+    return { connectionString: cleaned, ssl: { rejectUnauthorized: false } };
+  }
+  if (sslMode || sslFlag === 'true' || sslFlag === '1') {
+    return { connectionString: cleaned, ssl: { rejectUnauthorized: true } };
+  }
+  // No explicit SSL request: preserve previous defaults (no TLS for localhost, TLS for remote).
+  return { connectionString: cleaned, ssl: isLocal ? false : { rejectUnauthorized: false } };
 }
 
-function createPgPool(connectionString: string, useSsl: boolean): Pool {
+function createPgPool(connectionString: string, ssl: PgSslOption): Pool {
   const config: PoolConfig = {
     connectionString,
     max: 10,
     idleTimeoutMillis: 30000,
     connectionTimeoutMillis: 10000,
-    ssl: useSsl ? { rejectUnauthorized: false } : false,
+    ssl,
   };
   return new Pool(config);
 }
@@ -547,7 +596,8 @@ const CARD_SELECT_COLUMNS = `id, word, meaning, category, review_count, mastered
   example, phonetic, part_of_speech, synonyms, antonyms, notes, updated_at`;
 
 function createPostgresStorage(connectionString: string): StorageBackend {
-  let pool = createPgPool(connectionString, shouldPreferSsl(connectionString));
+  const pgConnection = resolvePgConnection(connectionString);
+  let pool = createPgPool(pgConnection.connectionString, pgConnection.ssl);
 
   async function fetchCardsForUser(uid: string): Promise<StoredCard[]> {
     const res = await pool.query(
@@ -657,7 +707,7 @@ function createPostgresStorage(connectionString: string): StorageBackend {
         // Handle internal Render Postgres URLs that do not support SSL
         if (/does not support ssl/i.test(msg)) {
           await pool.end().catch(() => {});
-          pool = createPgPool(connectionString, false);
+          pool = createPgPool(pgConnection.connectionString, false);
           await pool.query('SELECT 1');
         } else {
           throw err;
@@ -1891,17 +1941,35 @@ const db: StorageBackend = DATABASE_URL
 // Password & Session Security Helpers
 // ============================================================================
 
-function hashPassword(password: string, saltHex?: string): { salt: string; hash: string } {
+// Same format as the previous scryptSync implementation: 16-byte hex salt, 64-byte derived key
+// (default N=16384, r=8, p=1) stored as hex, so existing password/recovery hashes stay valid.
+function deriveScryptKey(password: string, salt: string): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    crypto.scrypt(password, salt, 64, (err, derivedKey) => {
+      if (err) reject(err);
+      else resolve(derivedKey);
+    });
+  });
+}
+
+async function hashPassword(password: string, saltHex?: string): Promise<{ salt: string; hash: string }> {
   const salt = saltHex || crypto.randomBytes(16).toString('hex');
-  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+  const derived = (await deriveScryptKey(password, salt)).toString('hex');
   return { salt, hash: derived };
 }
 
-function verifyPassword(password: string, salt: string, expectedHashHex: string): boolean {
-  const derived = crypto.scryptSync(password, salt, 64);
-  const expected = Buffer.from(expectedHashHex, 'hex');
-  if (derived.length !== expected.length) return false;
-  return crypto.timingSafeEqual(derived, expected);
+const DUMMY_PASSWORD_HASH = '0'.repeat(128);
+
+async function verifyPassword(password: string, salt: string, expectedHashHex: string): Promise<boolean> {
+  try {
+    const expected = Buffer.from(expectedHashHex, 'hex');
+    if (expected.length !== 64) return false;
+    const derived = await deriveScryptKey(password, salt);
+    if (derived.length !== expected.length) return false;
+    return crypto.timingSafeEqual(derived, expected);
+  } catch {
+    return false;
+  }
 }
 
 function generateRecoveryKey(): string {
@@ -1982,31 +2050,32 @@ function parseCookies(cookieHeader: string | undefined): Record<string, string> 
   return out;
 }
 
-function setSessionCookie(req: Request, res: Response, token: string): void {
-  const isSecure = req.secure || req.get('x-forwarded-proto') === 'https';
+// `req.secure` respects `trust proxy` (one proxy hop, e.g. Render) so Secure is added whenever
+// the request reached us over HTTPS through the reverse proxy. SameSite=Lax keeps the cookie on
+// same-site API/PWA requests and top-level navigations.
+function buildSessionCookie(req: Request, value: string, maxAgeSeconds: number): string {
   const parts = [
-    `${SESSION_COOKIE}=${encodeURIComponent(token)}`,
+    `${SESSION_COOKIE}=${value}`,
     'Path=/',
-    `Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`,
+    `Max-Age=${maxAgeSeconds}`,
     'HttpOnly',
+    'SameSite=Lax',
   ];
-  if (isSecure) {
-    parts.push('Secure', 'SameSite=Lax');
-  } else {
-    parts.push('SameSite=Lax');
+  if (req.secure) {
+    parts.push('Secure');
   }
-  res.setHeader('Set-Cookie', parts.join('; '));
+  return parts.join('; ');
+}
+
+function setSessionCookie(req: Request, res: Response, token: string): void {
+  res.setHeader(
+    'Set-Cookie',
+    buildSessionCookie(req, encodeURIComponent(token), Math.floor(SESSION_TTL_MS / 1000))
+  );
 }
 
 function clearSessionCookie(req: Request, res: Response): void {
-  const isSecure = req.secure || req.get('x-forwarded-proto') === 'https';
-  const parts = [`${SESSION_COOKIE}=`, 'Path=/', 'Max-Age=0', 'HttpOnly'];
-  if (isSecure) {
-    parts.push('Secure', 'SameSite=Lax');
-  } else {
-    parts.push('SameSite=Lax');
-  }
-  res.setHeader('Set-Cookie', parts.join('; '));
+  res.setHeader('Set-Cookie', buildSessionCookie(req, '', 0));
 }
 
 function extractToken(req: Request): string | null {
@@ -2161,6 +2230,106 @@ function createCompressionMiddleware() {
 }
 
 // ============================================================================
+// Security Headers (PWA + PDF iframe compatible, zero-cost)
+// ============================================================================
+
+const TTS_AUDIO_SOURCE_HOSTS = ['api.dictionaryapi.dev', 'ssl.gstatic.com'] as const;
+const TTS_AUDIO_SOURCE_CSP = TTS_AUDIO_SOURCE_HOSTS.map((host) => `https://${host}`).join(' ');
+
+// Computes CSP hashes for inline <script> blocks (e.g. the theme bootstrap in index.html) so the
+// production CSP can stay `script-src 'self' <hash>` instead of allowing all inline scripts.
+function collectInlineScriptHashes(indexHtmlPath: string): string {
+  try {
+    const html = fs.readFileSync(indexHtmlPath, 'utf8');
+    const hashes: string[] = [];
+    const scriptRe = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
+    let match: RegExpExecArray | null;
+    while ((match = scriptRe.exec(html)) !== null) {
+      const attrs = match[1] || '';
+      const body = match[2] || '';
+      if (/\bsrc\s*=/i.test(attrs) || !body.trim()) continue;
+      // HTML input-stream preprocessing normalizes CRLF/CR to LF before the parser creates the
+      // script text node, and browsers hash that normalized text. Hash the LF form (and the raw
+      // form too if it differs, e.g. CRLF checkouts on Windows).
+      const normalizedBody = body.replace(/\r\n?/g, '\n');
+      const variants = normalizedBody === body ? [body] : [normalizedBody, body];
+      for (const variant of variants) {
+        const digest = crypto.createHash('sha256').update(variant, 'utf8').digest('base64');
+        const token = `'sha256-${digest}'`;
+        if (!hashes.includes(token)) hashes.push(token);
+      }
+    }
+    return hashes.join(' ');
+  } catch {
+    return '';
+  }
+}
+
+function buildContentSecurityPolicy(): string {
+  const styleSources = "'self' 'unsafe-inline' https://fonts.googleapis.com";
+  const fontSources = "'self' data: https://fonts.gstatic.com";
+  let scriptSources = "'self'";
+  let connectSources =
+    "'self' https://api.dictionaryapi.dev https://api.datamuse.com https://fonts.googleapis.com https://fonts.gstatic.com";
+
+  if (IS_PROD) {
+    const inlineHashes = collectInlineScriptHashes(
+      path.resolve(process.cwd(), 'dist', 'index.html')
+    );
+    if (inlineHashes) {
+      scriptSources = `'self' ${inlineHashes}`;
+    } else {
+      // Only if dist/index.html cannot be read: keep the app booting (theme script still runs).
+      scriptSources = "'self' 'unsafe-inline'";
+    }
+  } else {
+    // Vite dev server injects inline scripts (React refresh) and uses a websocket for HMR.
+    scriptSources = "'self' 'unsafe-inline'";
+    connectSources += ' ws: wss:';
+  }
+
+  return [
+    "default-src 'self'",
+    `script-src ${scriptSources}`,
+    `style-src ${styleSources}`,
+    `font-src ${fontSources}`,
+    "img-src 'self' data: blob:",
+    `media-src 'self' blob: data: ${TTS_AUDIO_SOURCE_CSP}`,
+    `connect-src ${connectSources}`,
+    "worker-src 'self' blob:",
+    "manifest-src 'self'",
+    "frame-src 'self' blob: data:",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'self'",
+  ].join('; ');
+}
+
+function createSecurityHeadersMiddleware() {
+  const csp = buildContentSecurityPolicy();
+  return (req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('Content-Security-Policy', csp);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    // SAMEORIGIN (not DENY) so the same-origin hidden PDF-export iframe keeps working.
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    // microphone is kept for same-origin so browser Speech APIs remain available.
+    res.setHeader('Permissions-Policy', 'camera=(), geolocation=(), microphone=(self)');
+    res.setHeader('X-XSS-Protection', '0');
+    if (IS_PROD && req.secure) {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
+    // Authenticated API responses must not be stored by shared caches; /api/tts overrides this
+    // with its own public cache header on success.
+    if (req.path.startsWith('/api/') && !res.getHeader('Cache-Control')) {
+      res.setHeader('Cache-Control', 'no-store');
+    }
+    next();
+  };
+}
+
+// ============================================================================
 // Server Boot
 // ============================================================================
 
@@ -2173,9 +2342,26 @@ async function startServer(): Promise<void> {
   );
 
   const app = express();
+  app.disable('x-powered-by');
   app.set('trust proxy', 1);
+  app.use(createSecurityHeadersMiddleware());
   app.use(createCompressionMiddleware());
-  app.use(express.json({ limit: '256kb' }));
+
+  // Keep the strict 256kb JSON limit for normal routes, but allow 4mb on bulk card writes
+  // (250 cards with full metadata) and study-stats merges (120 days of history + word ids).
+  const defaultJsonParser = express.json({ limit: '256kb' });
+  const bulkJsonParser = express.json({ limit: '4mb' });
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const usesBulkLimit =
+      (req.method === 'POST' &&
+        (req.path === '/api/cards/bulk' || req.path === '/api/stats/merge')) ||
+      (req.method === 'PATCH' && req.path === '/api/cards/bulk');
+    if (usesBulkLimit) {
+      bulkJsonParser(req, res, next);
+      return;
+    }
+    defaultJsonParser(req, res, next);
+  });
 
   // ---------- Auth Routes ----------
   app.post('/api/auth/signup', requireCsrfHeader, async (req: Request, res: Response, next: NextFunction) => {
@@ -2226,11 +2412,11 @@ async function startServer(): Promise<void> {
       }
 
       const uid = crypto.randomUUID();
-      const { salt, hash } = hashPassword(password);
+      const { salt, hash } = await hashPassword(password);
       const recoveryKey = generateRecoveryKey();
       const normalizedRecoveryKey = normalizeRecoveryKey(recoveryKey)!;
       const recoveryKeyLookup = hashRecoveryKeyLookup(normalizedRecoveryKey);
-      const { salt: recoveryKeySalt, hash: recoveryKeyHash } = hashPassword(normalizedRecoveryKey);
+      const { salt: recoveryKeySalt, hash: recoveryKeyHash } = await hashPassword(normalizedRecoveryKey);
 
       const createdUser = await db.createUser({
         uid,
@@ -2290,7 +2476,14 @@ async function startServer(): Promise<void> {
         ? await db.findUserByEmailLower(lower)
         : await db.findUserByUsernameLower(lower);
 
-      if (!user || !verifyPassword(password, user.passwordSalt, user.passwordHash)) {
+      if (!user) {
+        // Run one scrypt derivation for unknown accounts so response timing does not reveal
+        // whether a username/email exists.
+        await verifyPassword(password, 'cardora-timing-equalization-salt', DUMMY_PASSWORD_HASH);
+        res.status(401).json({ code: 'auth/invalid-credential' });
+        return;
+      }
+      if (!(await verifyPassword(password, user.passwordSalt, user.passwordHash))) {
         res.status(401).json({ code: 'auth/invalid-credential' });
         return;
       }
@@ -2348,7 +2541,7 @@ async function startServer(): Promise<void> {
           !user ||
           !user.recoveryKeySalt ||
           !user.recoveryKeyHash ||
-          !verifyPassword(normalizedKey, user.recoveryKeySalt, user.recoveryKeyHash)
+          !(await verifyPassword(normalizedKey, user.recoveryKeySalt, user.recoveryKeyHash))
         ) {
           res.status(401).json({ code: 'auth/invalid-recovery-key' });
           return;
@@ -2397,7 +2590,7 @@ async function startServer(): Promise<void> {
           !user ||
           !user.recoveryKeySalt ||
           !user.recoveryKeyHash ||
-          !verifyPassword(normalizedKey, user.recoveryKeySalt, user.recoveryKeyHash)
+          !(await verifyPassword(normalizedKey, user.recoveryKeySalt, user.recoveryKeyHash))
         ) {
           res.status(401).json({ code: 'auth/invalid-recovery-key' });
           return;
@@ -2413,14 +2606,14 @@ async function startServer(): Promise<void> {
           }
         }
 
-        const { salt: newPassSalt, hash: newPassHash } = hashPassword(newPassword);
+        const { salt: newPassSalt, hash: newPassHash } = await hashPassword(newPassword);
         await db.updateUserPassword(user.uid, newPassSalt, newPassHash);
 
         // Rotate the recovery key immediately after use so old key cannot be reused
         const newRecoveryKey = generateRecoveryKey();
         const normalizedNewKey = normalizeRecoveryKey(newRecoveryKey)!;
         const newLookup = hashRecoveryKeyLookup(normalizedNewKey);
-        const { salt: newKeySalt, hash: newKeyHash } = hashPassword(normalizedNewKey);
+        const { salt: newKeySalt, hash: newKeyHash } = await hashPassword(normalizedNewKey);
         await db.updateUserRecoveryKey(user.uid, newLookup, newKeySalt, newKeyHash);
 
         res.json({
@@ -2450,7 +2643,7 @@ async function startServer(): Promise<void> {
         const rawEmail = typeof req.body?.email === 'string' ? req.body.email.trim() : '';
         const user = req.authUser!;
 
-        if (!password || !verifyPassword(password, user.passwordSalt, user.passwordHash)) {
+        if (!password || !(await verifyPassword(password, user.passwordSalt, user.passwordHash))) {
           res.status(401).json({ code: 'auth/wrong-password' });
           return;
         }
@@ -2501,7 +2694,7 @@ async function startServer(): Promise<void> {
         const password = typeof req.body?.password === 'string' ? req.body.password : '';
         const user = req.authUser!;
 
-        if (!password || !verifyPassword(password, user.passwordSalt, user.passwordHash)) {
+        if (!password || !(await verifyPassword(password, user.passwordSalt, user.passwordHash))) {
           res.status(401).json({ code: 'auth/wrong-password' });
           return;
         }
@@ -2509,7 +2702,7 @@ async function startServer(): Promise<void> {
         const recoveryKey = generateRecoveryKey();
         const normalizedKey = normalizeRecoveryKey(recoveryKey)!;
         const lookup = hashRecoveryKeyLookup(normalizedKey);
-        const { salt, hash } = hashPassword(normalizedKey);
+        const { salt, hash } = await hashPassword(normalizedKey);
 
         await db.updateUserRecoveryKey(user.uid, lookup, salt, hash);
         res.json({ recoveryKey });
@@ -2538,7 +2731,7 @@ async function startServer(): Promise<void> {
 
         if (
           !currentPassword ||
-          !verifyPassword(currentPassword, user.passwordSalt, user.passwordHash)
+          !(await verifyPassword(currentPassword, user.passwordSalt, user.passwordHash))
         ) {
           res.status(401).json({ code: 'auth/wrong-password' });
           return;
@@ -2548,7 +2741,7 @@ async function startServer(): Promise<void> {
           return;
         }
 
-        const { salt, hash } = hashPassword(newPassword);
+        const { salt, hash } = await hashPassword(newPassword);
         await db.updateUserPassword(user.uid, salt, hash, req.authSessionId);
         res.json({ ok: true });
       } catch (err) {
@@ -2968,10 +3161,74 @@ async function startServer(): Promise<void> {
   // ---------- Reliable Pronunciation Audio Proxy (/api/tts) for Mobile & Desktop ----------
   const ttsCache = new Map<string, { contentType: string; buf: Buffer }>();
   const TTS_CACHE_MAX = 200;
+  const TTS_CACHE_MAX_BYTES = 12 * 1024 * 1024;
+  const TTS_MAX_AUDIO_BYTES = 2 * 1024 * 1024;
+  const TTS_RATE_MAX_ATTEMPTS = 120;
+  const ttsAudioHosts = new Set<string>(TTS_AUDIO_SOURCE_HOSTS);
+  let ttsCacheBytes = 0;
+  type FetchResult = Awaited<ReturnType<typeof fetch>>;
+
+  const deleteTtsCacheEntry = (key: string): void => {
+    const entry = ttsCache.get(key);
+    if (!entry) return;
+    ttsCacheBytes -= entry.buf.length;
+    ttsCache.delete(key);
+  };
+
+  const storeTtsCacheEntry = (key: string, value: { contentType: string; buf: Buffer }): void => {
+    deleteTtsCacheEntry(key);
+    while (
+      ttsCache.size >= TTS_CACHE_MAX ||
+      ttsCacheBytes + value.buf.length > TTS_CACHE_MAX_BYTES
+    ) {
+      const oldestKey = ttsCache.keys().next().value;
+      if (!oldestKey) break;
+      deleteTtsCacheEntry(oldestKey);
+    }
+    ttsCache.set(key, value);
+    ttsCacheBytes += value.buf.length;
+  };
+
+  // Anti-SSRF: only audio URLs on an explicit HTTPS allowlist are fetched. Credentials, custom
+  // ports and non-HTTPS schemes are rejected, redirects are disabled below, and only real audio
+  // responses within a size cap are accepted.
+  const resolveAllowedAudioUrl = (raw: string): string | null => {
+    try {
+      const candidate = raw.startsWith('//') ? `https:${raw}` : raw;
+      const parsed = new URL(candidate);
+      if (parsed.protocol !== 'https:') return null;
+      if (parsed.username || parsed.password) return null;
+      if (parsed.port && parsed.port !== '443') return null;
+      if (!ttsAudioHosts.has(parsed.hostname.toLowerCase())) return null;
+      return parsed.toString();
+    } catch {
+      return null;
+    }
+  };
+
+  const readAudioResponse = async (
+    upstream: FetchResult
+  ): Promise<{ buf: Buffer; contentType: string } | null> => {
+    if (!upstream.ok) return null;
+    const contentType = (upstream.headers.get('content-type') || '')
+      .split(';')[0]
+      .trim()
+      .toLowerCase();
+    if (!contentType.startsWith('audio/')) return null;
+    const declaredLength = Number(upstream.headers.get('content-length') || 0);
+    if (Number.isFinite(declaredLength) && declaredLength > TTS_MAX_AUDIO_BYTES) return null;
+    const data = await upstream.arrayBuffer();
+    if (data.byteLength <= 256 || data.byteLength > TTS_MAX_AUDIO_BYTES) return null;
+    return { buf: Buffer.from(data), contentType };
+  };
 
   app.get('/api/tts', async (req: Request, res: Response) => {
     const rawWord = typeof req.query.word === 'string' ? req.query.word.trim() : '';
-    if (!rawWord || rawWord.length > 120) {
+    if (
+      !rawWord ||
+      rawWord.length > 120 ||
+      /[\u0000-\u001f\u007f]/.test(rawWord)
+    ) {
       res.status(400).end();
       return;
     }
@@ -2991,19 +3248,27 @@ async function startServer(): Promise<void> {
       return;
     }
 
+    // Rate limit only upstream (cache-miss) auto-enrich/proxy work, so repeat/cached
+    // pronunciations stay fast and never consume a client's budget.
+    const clientIp = req.ip || 'unknown';
+    if (isRateLimited(`tts:${clientIp}`, TTS_RATE_MAX_ATTEMPTS)) {
+      res.status(429).end();
+      return;
+    }
+
     const fetchWithTimeout = async (url: string, init?: RequestInit, ms = 4500) => {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), ms);
       try {
-        return await fetch(url, { ...init, signal: controller.signal });
+        // redirect: 'manual' ensures a 3xx response is never followed to another host (SSRF).
+        return await fetch(url, { redirect: 'manual', ...init, signal: controller.signal });
       } finally {
         clearTimeout(timer);
       }
     };
 
     try {
-      let audioBuf: Buffer | null = null;
-      let contentType = 'audio/mpeg';
+      let audio: { buf: Buffer; contentType: string } | null = null;
 
       // 1. Try studio human pronunciation MP3 from dictionaryapi.dev for single words
       if (!rawWord.includes(' ')) {
@@ -3020,8 +3285,8 @@ async function startServer(): Promise<void> {
               for (const entry of data) {
                 for (const p of entry?.phonetics || []) {
                   if (typeof p?.audio === 'string' && p.audio.trim()) {
-                    const url = p.audio.trim();
-                    audioUrls.push(url.startsWith('//') ? `https:${url}` : url);
+                    const allowed = resolveAllowedAudioUrl(p.audio.trim());
+                    if (allowed) audioUrls.push(allowed);
                   }
                 }
               }
@@ -3032,13 +3297,7 @@ async function startServer(): Promise<void> {
             const candidateUrl = matchedUrl || (accent === 'US' ? audioUrls[0] : undefined);
             if (candidateUrl) {
               const mp3Res = await fetchWithTimeout(candidateUrl);
-              if (mp3Res.ok) {
-                const arr = await mp3Res.arrayBuffer();
-                if (arr.byteLength > 256) {
-                  audioBuf = Buffer.from(arr);
-                  contentType = mp3Res.headers.get('content-type') || 'audio/mpeg';
-                }
-              }
+              audio = await readAudioResponse(mp3Res);
             }
           }
         } catch {
@@ -3047,10 +3306,10 @@ async function startServer(): Promise<void> {
       }
 
       // 2. Fallback to crisp English TTS MP3 stream matching requested accent (then generic en)
-      if (!audioBuf) {
+      if (!audio) {
         const locales = accent === 'UK' ? ['en-GB', 'en'] : ['en-US', 'en'];
         for (const tl of locales) {
-          if (audioBuf) break;
+          if (audio) break;
           try {
             const ttsUrl = `https://translate.google.com/translate_tts?ie=UTF-8&tl=${tl}&client=tw-ob&q=${encodeURIComponent(rawWord)}`;
             const ttsRes = await fetchWithTimeout(ttsUrl, {
@@ -3060,35 +3319,25 @@ async function startServer(): Promise<void> {
                 Referer: 'https://translate.google.com/',
               },
             });
-            if (ttsRes.ok) {
-              const arr = await ttsRes.arrayBuffer();
-              if (arr.byteLength > 256) {
-                audioBuf = Buffer.from(arr);
-                contentType = ttsRes.headers.get('content-type') || 'audio/mpeg';
-              }
-            }
+            audio = await readAudioResponse(ttsRes);
           } catch {
             // Try next locale
           }
         }
       }
 
-      if (!audioBuf) {
+      if (!audio) {
         res.status(404).end();
         return;
       }
 
-      if (ttsCache.size >= TTS_CACHE_MAX) {
-        const oldestKey = ttsCache.keys().next().value;
-        if (oldestKey) ttsCache.delete(oldestKey);
-      }
-      ttsCache.set(cacheKey, { contentType, buf: audioBuf });
+      storeTtsCacheEntry(cacheKey, audio);
 
-      res.setHeader('Content-Type', contentType);
-      res.setHeader('Content-Length', String(audioBuf.length));
+      res.setHeader('Content-Type', audio.contentType);
+      res.setHeader('Content-Length', String(audio.buf.length));
       res.setHeader('Cache-Control', 'public, max-age=86400');
       res.setHeader('Accept-Ranges', 'bytes');
-      res.status(200).send(audioBuf);
+      res.status(200).send(audio.buf);
     } catch {
       res.status(502).end();
     }
@@ -3161,7 +3410,8 @@ async function startServer(): Promise<void> {
       if (base === 'sw.js') {
         res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
         res.setHeader('Service-Worker-Allowed', '/');
-      } else if (base === 'registerSW.js') {
+      } else if (base === 'registerSW.js' || /^workbox-[^/]+\.js$/i.test(base)) {
+        // Workbox runtime chunks imported by sw.js must never be cached stale.
         res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       } else if (normalized.startsWith(assetsDir)) {
         res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
@@ -3278,9 +3528,53 @@ async function startServer(): Promise<void> {
     });
   }
 
-  // Centralized error responder (placed after all API, static, and SPA routes)
+  // Centralized error responder (placed after all API, static, and SPA routes).
+  // Production responses never include stack traces or internal messages, and production logs
+  // record only the error name/code (no message, SQL fragments, paths, or user data).
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
-    console.error('Server error:', err instanceof Error ? err.message : 'Unexpected error');
+    const info = err as {
+      type?: unknown;
+      status?: unknown;
+      statusCode?: unknown;
+      code?: unknown;
+      name?: unknown;
+    };
+    const rawStatus =
+      typeof info?.status === 'number'
+        ? info.status
+        : typeof info?.statusCode === 'number'
+          ? info.statusCode
+          : 500;
+
+    if (info?.type === 'entity.too.large' || rawStatus === 413) {
+      if (!res.headersSent) {
+        res.status(413).json({ error: 'Request body is too large.' });
+      }
+      return;
+    }
+    if (
+      info?.type === 'entity.parse.failed' ||
+      (err instanceof SyntaxError && rawStatus === 400)
+    ) {
+      if (!res.headersSent) {
+        res.status(400).json({ error: 'Invalid JSON body.' });
+      }
+      return;
+    }
+
+    if (IS_PROD) {
+      const errorName =
+        typeof info?.name === 'string' && info.name
+          ? info.name
+          : err instanceof Error
+            ? err.name
+            : 'Error';
+      const errorCode =
+        typeof info?.code === 'string' && info.code ? `:${info.code}` : '';
+      console.error(`Server error [${errorName}${errorCode}]`);
+    } else {
+      console.error('Server error:', err);
+    }
     if (!res.headersSent) {
       res.status(500).json({ error: 'Internal server error.' });
     }
