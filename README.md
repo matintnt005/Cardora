@@ -178,7 +178,7 @@ Cardora/
 │   ├── dependabot.yml             # Weekly npm & github-actions updates
 │   └── workflows/
 │       └── ci.yml                 # Node 22+ & Bun install, type-check, build
-├── public/                        # Static PWA icons, manifest assets, and legacy AI Studio assets
+├── public/                        # Static PWA icons and manifest assets
 ├── src/
 │   ├── assets/images/             # Hero imagery and male/female portrait expression frames
 │   ├── components/                # UI modules (OrbitalStage, StudyDock, ProgressChart,
@@ -214,7 +214,7 @@ Please review [SECURITY.md](SECURITY.md) for:
 
 - Private vulnerability reporting guidance
 - Security hardening applied to the server and dependency tree
-- Status and owner action required for open alert `SEC-001`
+- Resolution status of alert `SEC-001` (Closed)
 - Non-destructive database and PWA guardrails
 
 ---
