@@ -30,22 +30,22 @@ Hardening applied on branch `chore/cardora-security-and-repo-polish` (commit `ad
 
 ---
 
-## Open Security Alerts
+## Security Alerts
 
 No secret values are ever printed or stored in this file. Full internal scan notes are maintained in the team's private workspace record (`security_alerts.md`, kept outside this repository).
 
 | ID | Severity | Type | File | Line | Status |
 | --- | --- | --- | --- | --- | --- |
-| `SEC-001` | CRITICAL | Google API / Firebase Web `apiKey` in legacy AI Studio HTML prototype | `public/assets/aistudio/flashcards_183e476d.html` | 970 | Resolved (Firebase project deleted and prototype directory removed) |
+| `SEC-001` | CRITICAL | Google API / Firebase Web `apiKey` in legacy AI Studio HTML prototype | `public/assets/aistudio/flashcards_183e476d.html` (removed) | 970 | **Closed** (Firebase project deleted and legacy prototype directory removed in `2b035bb`) |
 
-### SEC-001 Summary & Required Owner Action
+### SEC-001 Summary & Resolution
 
-- **Exposure:** The file sits under `public/assets/aistudio/` and is copied into `dist/` and publicly served at `/assets/aistudio/flashcards_183e476d.html`. The active React application does not reference it.
+- **Original exposure:** The key was in a legacy AI Studio prototype under `public/assets/aistudio/`, which was copied into `dist/` and publicly served. The active React application did not reference it.
 - **Git history:** Introduced in an earlier upload commit (`d20a9b76e7`). History was **not** rewritten in this polish pass.
-- **Action needed from the repository owner (outside code):**
-  1. Restrict the key in Google Cloud / Firebase Console (HTTP referrer allowlist for Cardora domains only), or rotate/revoke it if unused.
-  2. Review Firebase Security Rules and Authentication Providers for that legacy project.
-  3. Decide whether to remove or stop serving `public/assets/aistudio/flashcards_183e476d.html` in a dedicated change.
+- **Closure (owner action, `2b035bb` on `main`):**
+  1. The legacy Firebase project was deleted.
+  2. The whole `public/assets/aistudio/` directory (prototype HTML and images) was removed from the repository, so it is no longer served by the live site.
+  3. Alert `SEC-001` is marked **Closed** in this document and in the internal workspace record.
 
 ---
 
