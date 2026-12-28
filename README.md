@@ -179,7 +179,6 @@ Cardora/
 │   └── workflows/
 │       └── ci.yml                 # Node 22+ & Bun install, type-check, build
 ├── public/                        # Static PWA icons, manifest assets, and legacy AI Studio assets
-│   └── assets/aistudio/
 ├── src/
 │   ├── assets/images/             # Hero imagery and male/female portrait expression frames
 │   ├── components/                # UI modules (OrbitalStage, StudyDock, ProgressChart,

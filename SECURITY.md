@@ -36,7 +36,7 @@ No secret values are ever printed or stored in this file. Full internal scan not
 
 | ID | Severity | Type | File | Line | Status |
 | --- | --- | --- | --- | --- | --- |
-| `SEC-001` | CRITICAL | Google API / Firebase Web `apiKey` in legacy AI Studio HTML prototype | `public/assets/aistudio/flashcards_183e476d.html` | 970 | Open (owner action required) |
+| `SEC-001` | CRITICAL | Google API / Firebase Web `apiKey` in legacy AI Studio HTML prototype | `public/assets/aistudio/flashcards_183e476d.html` | 970 | Resolved (Firebase project deleted and prototype directory removed) |
 
 ### SEC-001 Summary & Required Owner Action
 
