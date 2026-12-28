@@ -248,7 +248,11 @@ export const TopBar = memo(function TopBar({
 
           <CardoraLogo active={barHovered} theme={theme} />
 
-          <span className="relative z-10 inline-block truncate text-[14px] sm:text-lg font-semibold tracking-tight">
+          <span
+            dir="ltr"
+            lang="en"
+            className="cardora-brand-wordmark relative z-10 inline-block truncate text-[19px] sm:text-[23px]"
+          >
             {/* Base crisp espresso/white wordmark */}
             <span className="text-[#1A1715] dark:text-white">{t.brandName}</span>
 

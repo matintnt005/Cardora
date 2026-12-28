@@ -38,6 +38,7 @@ import {
   highlightWordInExample,
   isCardNew,
   isCardScheduledDue,
+  sanitizePhonetic,
   speakWord,
   type NewCardsPerDay,
   type UserStudyStats,
@@ -194,16 +195,46 @@ export const StudyDock = memo(function StudyDock({
   // Progress Chart toggle
   const [showProgress, setShowProgress] = useState(false);
   const deckAnchorRef = useRef<HTMLDivElement | null>(null);
+  const flashcardStageRef = useRef<HTMLDivElement | null>(null);
+  const [dayReview, setDayReview] = useState<{
+    dateLabel: string;
+    wordIds: string[];
+  } | null>(null);
+
+  const scrollToFlashcardStage = useCallback(() => {
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        const target = flashcardStageRef.current || deckAnchorRef.current;
+        if (!target) return;
+        const y = Math.max(0, target.getBoundingClientRect().top + window.scrollY - 96);
+        window.scrollTo({ top: y, behavior: 'smooth' });
+      });
+    });
+  }, []);
 
   const handleStudyCategoryFromProgress = useCallback(
     (cat: string) => {
+      setDayReview(null);
       onSelectCategory(cat);
       setQueueMode('due');
-      window.requestAnimationFrame(() => {
-        deckAnchorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      });
+      scrollToFlashcardStage();
     },
-    [onSelectCategory]
+    [onSelectCategory, scrollToFlashcardStage]
+  );
+
+  const handleStartDayReview = useCallback(
+    (dateLabel: string, wordIds: string[]) => {
+      if (!wordIds.length) return;
+      setDayReview({ dateLabel, wordIds });
+      setQueueCursor(0);
+      setFlipped(false);
+      setTypedAnswer('');
+      setHintStep(0);
+      setTypingStatus('idle');
+      setQuizChosenMeaning(null);
+      scrollToFlashcardStage();
+    },
+    [scrollToFlashcardStage]
   );
 
   // Queue & Session State
@@ -269,6 +300,7 @@ export const StudyDock = memo(function StudyDock({
   // Honor Hero "Start Today's Review" CTA
   useEffect(() => {
     if (dueQueueRequestTick === 0) return;
+    setDayReview(null);
     requeuedDueIdsRef.current.clear();
     setSessionNow(Date.now());
     setQueueMode('due');
@@ -278,7 +310,8 @@ export const StudyDock = memo(function StudyDock({
     setHintStep(0);
     setTypingStatus('idle');
     setQuizChosenMeaning(null);
-  }, [dueQueueRequestTick]);
+    scrollToFlashcardStage();
+  }, [dueQueueRequestTick, scrollToFlashcardStage]);
 
   // One-shot focus request from OrbitalStage or Library (never bounces out of Hardest Words)
   useEffect(() => {
@@ -615,6 +648,12 @@ export const StudyDock = memo(function StudyDock({
   }, [cards, activeCategory]);
 
   const poolCards = useMemo(() => {
+    if (dayReview) {
+      const byId = new Map(cards.map((c) => [c.id, c]));
+      return dayReview.wordIds
+        .map((id) => byId.get(id))
+        .filter((c): c is VocabCard => Boolean(c));
+    }
     if (queueMode === 'due') {
       const scheduled = categoryMatchedCards
         .filter(
@@ -647,12 +686,14 @@ export const StudyDock = memo(function StudyDock({
         );
     }
     return categoryMatchedCards.filter((c) => !c.mastered);
-  }, [categoryMatchedCards, queueMode, sessionNow, remainingNewQuota]);
+  }, [cards, categoryMatchedCards, dayReview, queueMode, sessionNow, remainingNewQuota]);
 
   // Single consolidated queue synchronization effect
   useEffect(() => {
     const poolIds = poolCards.map((c) => c.id);
-    const nextQueueKey = `${queueMode}::${activeCategory}`;
+    const nextQueueKey = dayReview
+      ? `day:${dayReview.dateLabel}:${dayReview.wordIds.length}`
+      : `${queueMode}::${activeCategory}`;
     const modeOrCategoryChanged = prevQueueKeyRef.current !== nextQueueKey;
 
     if (modeOrCategoryChanged) {
@@ -701,7 +742,7 @@ export const StudyDock = memo(function StudyDock({
         setFlipped(false);
       }
     }
-  }, [poolCards, queueMode, activeCategory]);
+  }, [poolCards, queueMode, activeCategory, dayReview]);
 
   // Resolve active ordered cards list
   const orderedCards = useMemo(() => {
@@ -718,7 +759,7 @@ export const StudyDock = memo(function StudyDock({
   const currentCard = orderedCards[safeCursor] || null;
 
   const isSessionGoalReached =
-    queueMode === 'due' && orderedCards.length === 0 && activeAllCards.length > 0;
+    !dayReview && queueMode === 'due' && orderedCards.length === 0 && activeAllCards.length > 0;
 
   // Keep parent OrbitalStage selection synced with current review card
   useEffect(() => {
@@ -1066,8 +1107,10 @@ export const StudyDock = memo(function StudyDock({
           dir="ltr"
           className="flex flex-wrap items-center justify-center gap-2 text-xs text-[#625B54] dark:text-white/75"
         >
-          {card.phonetic && (
-            <span className="font-mono-nums text-[#B45309] dark:text-[#fde047]">{card.phonetic}</span>
+          {sanitizePhonetic(card.phonetic) && (
+            <span className="font-phonetic text-[#B45309] dark:text-[#fde047]">
+              {sanitizePhonetic(card.phonetic)}
+            </span>
           )}
           {card.phonetic && card.partOfSpeech && (
             <span aria-hidden="true" className="text-[#1A1715]/30 dark:text-white/30">
@@ -1262,6 +1305,7 @@ export const StudyDock = memo(function StudyDock({
                 dailyHistory={studyStats.dailyHistory}
                 newCardsPerDay={newCardsPerDay}
                 onStudyCategory={handleStudyCategoryFromProgress}
+                onStartDayReview={handleStartDayReview}
               />
             </Suspense>
           </SectionErrorBoundary>
@@ -1277,6 +1321,7 @@ export const StudyDock = memo(function StudyDock({
                   <button
                     type="button"
                     onClick={() => {
+                      setDayReview(null);
                       requeuedDueIdsRef.current.clear();
                       setSessionNow(Date.now());
                       setQueueMode('due');
@@ -1779,7 +1824,26 @@ export const StudyDock = memo(function StudyDock({
         </div>
 
         {/* Main Active Study Surface */}
-        <div className="mx-auto max-w-xl">
+        <div
+          id="flashcard-stage"
+          ref={flashcardStageRef}
+          className="mx-auto max-w-xl scroll-mt-24"
+        >
+          {dayReview && (
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#B45309]/30 bg-[#FEF3C7]/75 px-3.5 py-2 text-xs dark:border-[#fde047]/30 dark:bg-[#facc15]/10">
+              <span className="font-medium text-[#92400E] dark:text-[#fef08a]">
+                {t.trailDayReviewBadge(dayReview.dateLabel, orderedCards.length)}
+              </span>
+              <button
+                type="button"
+                onClick={() => setDayReview(null)}
+                className="tactile-btn-sm inline-flex items-center gap-1 rounded-full border border-[#B45309]/30 bg-[#FFFDF9] px-2.5 py-1 text-[11px] font-semibold text-[#92400E] hover:bg-[#FEF3C7] dark:border-[#fde047]/35 dark:bg-black/60 dark:text-[#fef08a] dark:hover:bg-white/10 cursor-pointer"
+              >
+                <X className="h-3 w-3" aria-hidden="true" />
+                <span>{t.trailExitDayReview}</span>
+              </button>
+            </div>
+          )}
           {isSessionGoalReached ? (
             <div className="liquid-glass rounded-3xl border border-[#B45309]/30 bg-[#FFFDF9] p-8 text-center dark:border-[#fde047]/35 dark:bg-white/[0.03]">
               <Sparkles
@@ -1967,9 +2031,9 @@ export const StudyDock = memo(function StudyDock({
                         <Volume2 className="h-4 w-4" aria-hidden="true" />
                       </button>
                     </div>
-                    {currentCard.phonetic && (
-                      <p dir="ltr" className="mt-1 font-mono-nums text-xs text-[#B45309] dark:text-[#fde047]">
-                        {currentCard.phonetic}
+                    {sanitizePhonetic(currentCard.phonetic) && (
+                      <p dir="ltr" className="font-phonetic mt-1 text-xs text-[#B45309] dark:text-[#fde047]">
+                        {sanitizePhonetic(currentCard.phonetic)}
                       </p>
                     )}
                     <p className="mt-2 text-xs text-[#625B54] dark:text-white/65">{t.chooseMeaningPrompt}</p>
@@ -2111,12 +2175,12 @@ export const StudyDock = memo(function StudyDock({
                       >
                         {currentCard.word}
                       </span>
-                      {currentCard.phonetic && (
+                      {sanitizePhonetic(currentCard.phonetic) && (
                         <span
                           dir="ltr"
-                          className="mt-1.5 font-mono-nums text-xs text-[#B45309] dark:text-[#fde047]/90"
+                          className="font-phonetic mt-1.5 text-xs text-[#B45309] dark:text-[#fde047]/90"
                         >
-                          {currentCard.phonetic}
+                          {sanitizePhonetic(currentCard.phonetic)}
                         </span>
                       )}
                     </>

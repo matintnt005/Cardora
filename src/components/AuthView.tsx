@@ -237,95 +237,123 @@ export function AuthView({
       return;
     }
 
-    const wrapRect = wrapEl.getBoundingClientRect();
-    const btnRect = btnEl.getBoundingClientRect();
-    const visualRect = visualLayerRef.current?.getBoundingClientRect() ?? null;
-    const dockX =
-      btnRect.left - wrapRect.left - wrapEl.clientLeft + btnRect.width / 2;
-    const dockY =
-      btnRect.top - wrapRect.top - wrapEl.clientTop + btnRect.height / 2;
+    const getDockCoords = () => {
+      const wRect = wrapEl.getBoundingClientRect();
+      const bRect = btnEl.getBoundingClientRect();
+      const vRect = visualLayerRef.current?.getBoundingClientRect() ?? null;
+      return {
+        wrapRect: wRect,
+        visualRect: vRect,
+        dockX: bRect.left - wRect.left - wrapEl.clientLeft + bRect.width / 2,
+        dockY: bRect.top - wRect.top - wrapEl.clientTop + bRect.height / 2,
+      };
+    };
 
     const wait = (ms: number) =>
       new Promise<void>((resolve) => {
         window.setTimeout(resolve, ms);
       });
 
-    // Spawn travelling eye right at the eye button dock
-    setTravellingEye({
-      active: true,
-      x: dockX,
-      y: dockY,
-      targetBlur: nextTargetBlur,
-      durationMs: 0,
-    });
-
-    // Allow browser to paint initial position before gliding to first character
-    await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
-    if (sweepRunIdRef.current !== runId) return;
-
-    const total = password.length;
-    // Medium, graceful pace so each letter blurring is clearly visible and satisfying
-    const stepMs = total <= 12 ? 155 : Math.max(90, Math.round(1860 / total));
-
-    const minCx = visualRect
-      ? visualRect.left - wrapRect.left - wrapEl.clientLeft + 14
-      : 14;
-    const maxCx = visualRect
-      ? visualRect.right - wrapRect.left - wrapEl.clientLeft - 14
-      : wrapEl.clientWidth - 14;
-
-    for (let i = 0; i < total; i++) {
-      if (sweepRunIdRef.current !== runId) return;
-      const charEl = charRefs.current[i];
-      if (charEl) {
-        const cRect = charEl.getBoundingClientRect();
-        const rawCx =
-          cRect.left - wrapRect.left - wrapEl.clientLeft + cRect.width / 2;
-        const cx = Math.max(minCx, Math.min(maxCx, rawCx));
-        const cy =
-          cRect.top - wrapRect.top - wrapEl.clientTop + cRect.height / 2;
-        const moveDur = i === 0 ? 240 : Math.max(85, stepMs - 18);
-
-        setTravellingEye({
-          active: true,
-          x: cx,
-          y: cy,
-          targetBlur: nextTargetBlur,
-          durationMs: moveDur,
-        });
-
-        await wait(i === 0 ? 230 : Math.round(stepMs * 0.55));
-        if (sweepRunIdRef.current !== runId) return;
-      }
-
-      setActiveSweepIndex(i);
-      setBlurredChars((prev) => {
-        const copy = new Array<boolean>(total);
-        for (let k = 0; k < total; k++) {
-          copy[k] = k < prev.length ? prev[k] : !nextTargetBlur;
-        }
-        copy[i] = nextTargetBlur;
-        return copy;
-      });
-
-      await wait(Math.round(stepMs * 0.45));
+    let vpDirty = false;
+    const onViewportShift = () => {
+      vpDirty = true;
+    };
+    const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+    if (vv) {
+      vv.addEventListener('resize', onViewportShift);
+      vv.addEventListener('scroll', onViewportShift);
     }
 
-    if (sweepRunIdRef.current !== runId) return;
-    setActiveSweepIndex(null);
+    try {
+      // Spawn travelling eye right at the eye button dock using fresh container-relative coordinates
+      const startCoords = getDockCoords();
+      setTravellingEye({
+        active: true,
+        x: startCoords.dockX,
+        y: startCoords.dockY,
+        targetBlur: nextTargetBlur,
+        durationMs: 0,
+      });
 
-    // Glide smoothly back to the Eye button dock
-    setTravellingEye({
-      active: true,
-      x: dockX,
-      y: dockY,
-      targetBlur: nextTargetBlur,
-      durationMs: 250,
-    });
-    await wait(260);
-    if (sweepRunIdRef.current !== runId) return;
+      // Allow browser to paint initial position before gliding to first character
+      await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+      if (sweepRunIdRef.current !== runId) return;
 
-    setTravellingEye((prev) => ({ ...prev, active: false }));
+      const total = password.length;
+      // Medium, graceful pace so each letter blurring is clearly visible and satisfying
+      const stepMs = total <= 12 ? 155 : Math.max(90, Math.round(1860 / total));
+
+      for (let i = 0; i < total; i++) {
+        if (sweepRunIdRef.current !== runId) return;
+        if (vpDirty) {
+          vpDirty = false;
+          await new Promise<void>((r) => requestAnimationFrame(() => r()));
+          if (sweepRunIdRef.current !== runId) return;
+        }
+        const charEl = charRefs.current[i];
+        if (charEl) {
+          const { wrapRect, visualRect } = getDockCoords();
+          const minCx = visualRect
+            ? visualRect.left - wrapRect.left - wrapEl.clientLeft + 14
+            : 14;
+          const maxCx = visualRect
+            ? visualRect.right - wrapRect.left - wrapEl.clientLeft - 14
+            : wrapEl.clientWidth - 14;
+          const cRect = charEl.getBoundingClientRect();
+          const rawCx =
+            cRect.left - wrapRect.left - wrapEl.clientLeft + cRect.width / 2;
+          const cx = Math.max(minCx, Math.min(maxCx, rawCx));
+          const cy =
+            cRect.top - wrapRect.top - wrapEl.clientTop + cRect.height / 2;
+          const moveDur = i === 0 ? 240 : Math.max(85, stepMs - 18);
+
+          setTravellingEye({
+            active: true,
+            x: cx,
+            y: cy,
+            targetBlur: nextTargetBlur,
+            durationMs: moveDur,
+          });
+
+          await wait(i === 0 ? 230 : Math.round(stepMs * 0.55));
+          if (sweepRunIdRef.current !== runId) return;
+        }
+
+        setActiveSweepIndex(i);
+        setBlurredChars((prev) => {
+          const copy = new Array<boolean>(total);
+          for (let k = 0; k < total; k++) {
+            copy[k] = k < prev.length ? prev[k] : !nextTargetBlur;
+          }
+          copy[i] = nextTargetBlur;
+          return copy;
+        });
+
+        await wait(Math.round(stepMs * 0.45));
+      }
+
+      if (sweepRunIdRef.current !== runId) return;
+      setActiveSweepIndex(null);
+
+      // Glide smoothly back to fresh Eye button dock coordinates (even if keyboard shifted mid-sweep)
+      const endCoords = getDockCoords();
+      setTravellingEye({
+        active: true,
+        x: endCoords.dockX,
+        y: endCoords.dockY,
+        targetBlur: nextTargetBlur,
+        durationMs: 250,
+      });
+      await wait(260);
+      if (sweepRunIdRef.current !== runId) return;
+
+      setTravellingEye((prev) => ({ ...prev, active: false }));
+    } finally {
+      if (vv) {
+        vv.removeEventListener('resize', onViewportShift);
+        vv.removeEventListener('scroll', onViewportShift);
+      }
+    }
   };
 
   // Track real inner width of auth card front face for dynamic rope scaling
@@ -1306,6 +1334,7 @@ export function AuthView({
                       type="button"
                       disabled={!flipped}
                       tabIndex={flipped ? 0 : -1}
+                      onPointerDown={(e) => e.preventDefault()}
                       onClick={handleEyeToggleClick}
                       aria-label={
                         isPasswordBlurred ? t.revealPasswordAria : t.blurPasswordAria

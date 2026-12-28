@@ -59,6 +59,7 @@ interface DailyStudyRecord {
   extraNew: number;
   goalAtTime: number;
   mastered: number;
+  wordIds?: string[];
   updatedAt?: number;
 }
 
@@ -70,6 +71,7 @@ interface DailyStudyMergeInput {
   extraNew: number;
   goalAtTime: number;
   mastered: number;
+  wordIds?: string[];
   updatedAt: number;
 }
 
@@ -362,6 +364,27 @@ function mergeStudyPrefsObjects(existing: StudyPrefs, incoming: StudyPrefs): Stu
   return next;
 }
 
+const MAX_DAILY_WORD_IDS = 500;
+
+function sanitizeWordIdList(raw: unknown, extra?: unknown): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const push = (list: unknown) => {
+    if (!Array.isArray(list)) return;
+    for (const item of list) {
+      if (typeof item !== 'string') continue;
+      const id = item.trim();
+      if (!id || id.length > 160 || seen.has(id)) continue;
+      seen.add(id);
+      out.push(id);
+      if (out.length >= MAX_DAILY_WORD_IDS) return;
+    }
+  };
+  push(raw);
+  if (out.length < MAX_DAILY_WORD_IDS) push(extra);
+  return out;
+}
+
 function sanitizeDailyMergeDays(raw: unknown): DailyStudyMergeInput[] {
   if (!Array.isArray(raw)) return [];
   const byDate = new Map<string, DailyStudyMergeInput>();
@@ -381,6 +404,7 @@ function sanitizeDailyMergeDays(raw: unknown): DailyStudyMergeInput[] {
     );
     const mastered = clampInt(r.mastered, 0, MAX_DAILY_STAT_COUNT, 0);
     const extraNew = Math.max(0, newWords - goalAtTime);
+    const wordIds = sanitizeWordIdList(r.wordIds);
     const updatedAt = clampInt(r.updatedAt, 0, 8640000000000000, Date.now());
 
     const prev = byDate.get(dateKey);
@@ -393,6 +417,7 @@ function sanitizeDailyMergeDays(raw: unknown): DailyStudyMergeInput[] {
         extraNew,
         goalAtTime,
         mastered,
+        wordIds,
         updatedAt,
       });
     } else {
@@ -406,6 +431,7 @@ function sanitizeDailyMergeDays(raw: unknown): DailyStudyMergeInput[] {
         extraNew: Math.max(0, mergedNew - mergedGoal),
         goalAtTime: mergedGoal,
         mastered: Math.max(prev.mastered, mastered),
+        wordIds: sanitizeWordIdList(prev.wordIds, wordIds),
         updatedAt: Math.max(prev.updatedAt, updatedAt),
       });
     }
@@ -539,7 +565,7 @@ function createPostgresStorage(connectionString: string): StorageBackend {
   ): Promise<Record<string, DailyStudyRecord>> {
     const cutoffKey = getCutoffDateKey(120);
     const res = await pool.query(
-      `SELECT date_key, reviewed, scheduled, new_words, extra_new, goal_at_time, mastered, updated_at
+      `SELECT date_key, reviewed, scheduled, new_words, extra_new, goal_at_time, mastered, word_ids, updated_at
        FROM study_daily_stats
        WHERE user_uid = $1 AND date_key >= $2
        ORDER BY date_key ASC`,
@@ -558,6 +584,7 @@ function createPostgresStorage(connectionString: string): StorageBackend {
         extraNew: Math.max(0, Number(row.extra_new ?? Math.max(0, newWords - goalAtTime))),
         goalAtTime,
         mastered: Number(row.mastered || 0),
+        wordIds: sanitizeWordIdList(row.word_ids),
         updatedAt: Number(row.updated_at || 0),
       };
     }
@@ -693,9 +720,11 @@ function createPostgresStorage(connectionString: string): StorageBackend {
           extra_new INTEGER NOT NULL DEFAULT 0,
           goal_at_time INTEGER NOT NULL DEFAULT 15,
           mastered INTEGER NOT NULL DEFAULT 0,
+          word_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
           updated_at BIGINT NOT NULL DEFAULT 0,
           PRIMARY KEY (user_uid, date_key)
         );
+        ALTER TABLE study_daily_stats ADD COLUMN IF NOT EXISTS word_ids JSONB NOT NULL DEFAULT '[]'::jsonb;
         CREATE INDEX IF NOT EXISTS idx_study_daily_user_date ON study_daily_stats(user_uid, date_key DESC);
 
         CREATE TABLE IF NOT EXISTS sessions (
@@ -983,11 +1012,12 @@ function createPostgresStorage(connectionString: string): StorageBackend {
         await client.query('BEGIN');
 
         for (const day of days) {
+          const safeWordIds = sanitizeWordIdList(day.wordIds);
           await client.query(
             `INSERT INTO study_daily_stats (
-               user_uid, date_key, reviewed, scheduled, new_words, extra_new, goal_at_time, mastered, updated_at
+               user_uid, date_key, reviewed, scheduled, new_words, extra_new, goal_at_time, mastered, word_ids, updated_at
              )
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10)
              ON CONFLICT (user_uid, date_key) DO UPDATE SET
                reviewed = GREATEST(study_daily_stats.reviewed, EXCLUDED.reviewed),
                scheduled = GREATEST(study_daily_stats.scheduled, EXCLUDED.scheduled),
@@ -1005,6 +1035,25 @@ function createPostgresStorage(connectionString: string): StorageBackend {
                  END
                ),
                mastered = GREATEST(study_daily_stats.mastered, EXCLUDED.mastered),
+               word_ids = COALESCE(
+                 (
+                   SELECT jsonb_agg(val)
+                   FROM (
+                     SELECT val
+                     FROM (
+                       SELECT value AS val, ord
+                       FROM jsonb_array_elements_text(COALESCE(study_daily_stats.word_ids, '[]'::jsonb)) WITH ORDINALITY AS a(value, ord)
+                       UNION ALL
+                       SELECT value AS val, 100000 + ord
+                       FROM jsonb_array_elements_text(COALESCE(EXCLUDED.word_ids, '[]'::jsonb)) WITH ORDINALITY AS b(value, ord)
+                     ) u
+                     GROUP BY val
+                     ORDER BY MIN(ord)
+                     LIMIT 500
+                   ) dedup
+                 ),
+                 '[]'::jsonb
+               ),
                updated_at = GREATEST(study_daily_stats.updated_at, EXCLUDED.updated_at)`,
             [
               uid,
@@ -1015,6 +1064,7 @@ function createPostgresStorage(connectionString: string): StorageBackend {
               day.extraNew,
               day.goalAtTime,
               day.mastered,
+              JSON.stringify(safeWordIds),
               day.updatedAt,
             ]
           );
@@ -1036,7 +1086,7 @@ function createPostgresStorage(connectionString: string): StorageBackend {
 
         const cutoffKey = getCutoffDateKey(120);
         const historyRes = await client.query(
-          `SELECT date_key, reviewed, scheduled, new_words, extra_new, goal_at_time, mastered, updated_at
+          `SELECT date_key, reviewed, scheduled, new_words, extra_new, goal_at_time, mastered, word_ids, updated_at
            FROM study_daily_stats
            WHERE user_uid = $1 AND date_key >= $2
            ORDER BY date_key ASC`,
@@ -1057,6 +1107,7 @@ function createPostgresStorage(connectionString: string): StorageBackend {
             extraNew: Math.max(0, Number(row.extra_new ?? Math.max(0, newWords - goalAtTime))),
             goalAtTime,
             mastered: Number(row.mastered || 0),
+            wordIds: sanitizeWordIdList(row.word_ids),
             updatedAt: Number(row.updated_at || 0),
           };
         }
@@ -1662,6 +1713,7 @@ function createLocalJsonStorage(): StorageBackend {
             extraNew: day.extraNew,
             goalAtTime: day.goalAtTime,
             mastered: day.mastered,
+            wordIds: sanitizeWordIdList(day.wordIds),
             updatedAt: day.updatedAt,
           };
           changed = true;
@@ -1676,6 +1728,7 @@ function createLocalJsonStorage(): StorageBackend {
             extraNew: Math.max(0, nextNew - nextGoal),
             goalAtTime: nextGoal,
             mastered: Math.max(prev.mastered || 0, day.mastered),
+            wordIds: sanitizeWordIdList(prev.wordIds, day.wordIds),
             updatedAt: Math.max(prevUpdated, day.updatedAt),
           };
           changed = true;

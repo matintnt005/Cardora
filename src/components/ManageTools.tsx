@@ -33,16 +33,24 @@ import { formatCategoryName, translations } from '../lib/i18n';
 import type { CardExtrasInput } from '../lib/api';
 import type { CardMutableFields } from '../lib/offlineDb';
 import {
-  exportCardsAsCsv,
-  exportCardsAsJson,
   isCardDueForReview,
   isCardMissingDetails,
   lookupEnglishWord,
   mergeMeanings,
+  needsEnrichment,
   parseBulkEntry,
+  sanitizePhonetic,
   speakWord,
   type ParsedBulkEntry,
 } from '../lib/speechAndUtils';
+import {
+  ALL_EXPORT_LEVELS,
+  UNCATEGORIZED_KEY,
+  exportFilteredCardsAsCsv,
+  exportFilteredCardsAsJson,
+  filterExportCards,
+  type ExportLevelKey,
+} from '../lib/exportUtils';
 import { getYellowStageStyle } from './OrbitalStage';
 import { CardoraWheelSelect } from './CardoraWheelSelect';
 import { MorphingSearchBar } from './MorphingSearchBar';
@@ -75,7 +83,7 @@ interface ManageToolsProps {
   onAutoCategorize: (
     onProgress: (done: number, total: number) => void
   ) => Promise<{ done: number; none: boolean }>;
-  onExportPdf: () => void;
+  onExportPdf: (filteredCards: VocabCard[], filterSummary?: string) => void;
   onFocusCard: (cardId: string) => void;
 }
 
@@ -241,8 +249,14 @@ export const ManageTools = memo(function ManageTools({
   const [bulkEnrichSkipped, setBulkEnrichSkipped] = useState(0);
   const [bulkEnrichWaitSecs, setBulkEnrichWaitSecs] = useState(0);
   const [bulkEnrichNotice, setBulkEnrichNotice] = useState<string | null>(null);
+  const [includeAlreadyEnriched, setIncludeAlreadyEnriched] = useState(false);
   const enrichAbortRef = useRef(false);
   const unmountedRef = useRef(false);
+
+  // Unified Export Filter Panel state
+  const [exportPanelOpen, setExportPanelOpen] = useState(false);
+  const [exportSelectedCats, setExportSelectedCats] = useState<'all' | string[]>('all');
+  const [exportSelectedLevels, setExportSelectedLevels] = useState<'all' | ExportLevelKey[]>('all');
 
   // Card Edit Modal state
   const [editingCard, setEditingCard] = useState<VocabCard | null>(null);
@@ -902,7 +916,8 @@ export const ManageTools = memo(function ManageTools({
     try {
       const result = await lookupEnglishWord(card.word);
       const patch: CardMutableFields = {};
-      if (!card.phonetic && result.phonetic) patch.phonetic = result.phonetic;
+      const cleanPhon = sanitizePhonetic(result.phonetic);
+      if (!sanitizePhonetic(card.phonetic) && cleanPhon) patch.phonetic = cleanPhon;
       if (!card.partOfSpeech && result.definitions[0]?.partOfSpeech) {
         patch.partOfSpeech = result.definitions[0].partOfSpeech;
       }
@@ -931,10 +946,92 @@ export const ManageTools = memo(function ManageTools({
     }
   };
 
-  const bulkEnrichCandidates = useMemo(
-    () => cards.filter((c) => !noExtraIds.has(c.id) && isCardMissingDetails(c)),
-    [cards, noExtraIds]
+  const bulkEnrichSkippedAlready = useMemo(
+    () => cards.filter((c) => !needsEnrichment(c)).length,
+    [cards]
   );
+
+  const bulkEnrichCandidates = useMemo(
+    () =>
+      includeAlreadyEnriched
+        ? cards
+        : cards.filter((c) => !noExtraIds.has(c.id) && needsEnrichment(c)),
+    [cards, noExtraIds, includeAlreadyEnriched]
+  );
+
+  const exportCategoryOptions = useMemo(() => {
+    const hasUncat = cards.some((c) => !c.category || !c.category.trim());
+    const set = new Set<string>(categories);
+    for (const c of cards) {
+      if (c.category && c.category.trim()) set.add(c.category);
+    }
+    const list = Array.from(set).sort((a, b) => a.localeCompare(b));
+    return { list, hasUncat };
+  }, [cards, categories]);
+
+  const exportMatchedCards = useMemo(
+    () =>
+      filterExportCards(cards, {
+        categories: exportSelectedCats,
+        levels: exportSelectedLevels,
+      }),
+    [cards, exportSelectedCats, exportSelectedLevels]
+  );
+
+  const exportFilterSummary = useMemo(() => {
+    const parts: string[] = [];
+    if (exportSelectedCats !== 'all') {
+      const catNames = exportSelectedCats.map((c) =>
+        c === UNCATEGORIZED_KEY ? t.exportUncategorized : formatCategoryName(c, lang)
+      );
+      parts.push(`${t.exportCategoriesLabel}: ${catNames.join(', ')}`);
+    }
+    if (exportSelectedLevels !== 'all') {
+      const labelMap: Record<ExportLevelKey, string> = {
+        new: t.exportLevelNew,
+        learning: t.exportLevelLearning,
+        familiar: t.exportLevelFamiliar,
+        mastered: t.exportLevelMastered,
+        hard: t.exportLevelHard,
+      };
+      parts.push(
+        `${t.exportLevelsLabel}: ${exportSelectedLevels.map((lv) => labelMap[lv]).join(', ')}`
+      );
+    }
+    return parts.length ? parts.join(' · ') : undefined;
+  }, [exportSelectedCats, exportSelectedLevels, lang, t]);
+
+  const toggleExportCategory = useCallback(
+    (catKey: string) => {
+      const allKeys = exportCategoryOptions.hasUncat
+        ? [...exportCategoryOptions.list, UNCATEGORIZED_KEY]
+        : [...exportCategoryOptions.list];
+      setExportSelectedCats((prev) => {
+        if (catKey === '__all__') return 'all';
+        const base = prev === 'all' ? [] : prev;
+        const exists = base.includes(catKey);
+        const next = exists ? base.filter((x) => x !== catKey) : [...base, catKey];
+        if (next.length === 0 || (allKeys.length > 0 && next.length === allKeys.length)) {
+          return 'all';
+        }
+        return next;
+      });
+    },
+    [exportCategoryOptions]
+  );
+
+  const toggleExportLevel = useCallback((lv: ExportLevelKey | '__all__') => {
+    setExportSelectedLevels((prev) => {
+      if (lv === '__all__') return 'all';
+      const base = prev === 'all' ? [] : prev;
+      const exists = base.includes(lv);
+      const next = exists ? base.filter((x) => x !== lv) : [...base, lv];
+      if (next.length === 0 || next.length === ALL_EXPORT_LEVELS.length) {
+        return 'all';
+      }
+      return next;
+    });
+  }, []);
 
   const waitWithAbort = useCallback(async (ms: number): Promise<boolean> => {
     const end = Date.now() + ms;
@@ -953,7 +1050,9 @@ export const ManageTools = memo(function ManageTools({
       return;
     }
 
-    const targets = cards.filter((c) => !noExtraIds.has(c.id) && isCardMissingDetails(c));
+    const targets = includeAlreadyEnriched
+      ? cards
+      : cards.filter((c) => !noExtraIds.has(c.id) && needsEnrichment(c));
     if (!targets.length) {
       setBulkEnrichNotice(t.bulkEnrichAllDone);
       return;
@@ -1037,8 +1136,9 @@ export const ManageTools = memo(function ManageTools({
 
         const patch: CardMutableFields = {};
         if (result) {
-          if (!card.phonetic?.trim() && result.phonetic?.trim()) {
-            patch.phonetic = result.phonetic.trim();
+          const cleanIncomingPhonetic = sanitizePhonetic(result.phonetic);
+          if (!sanitizePhonetic(card.phonetic) && cleanIncomingPhonetic) {
+            patch.phonetic = cleanIncomingPhonetic;
           }
           const firstPos = result.definitions[0]?.partOfSpeech?.trim();
           if (!card.partOfSpeech?.trim() && firstPos) {
@@ -1313,8 +1413,13 @@ export const ManageTools = memo(function ManageTools({
                   {/* Phonetic + Audio */}
                   {(lookupData.phonetic || lookupData.audioUrl || word.trim()) && (
                     <div className="flex items-center justify-between border-b border-[#1A1715]/10 dark:border-white/[0.1] pb-2">
-                      <span dir="ltr" className="font-mono-nums font-medium text-[#B45309] dark:text-[#fde047]">
-                        {lookupData.phonetic || word.trim()}
+                      <span
+                        dir="ltr"
+                        className={`${
+                          lookupData.phonetic ? 'font-phonetic' : 'font-mono-nums'
+                        } font-medium text-[#B45309] dark:text-[#fde047]`}
+                      >
+                        {sanitizePhonetic(lookupData.phonetic) || word.trim()}
                       </span>
                       <button
                         type="button"
@@ -2315,6 +2420,26 @@ export const ManageTools = memo(function ManageTools({
                 </div>
               )}
 
+              {!bulkEnrichRunning && (
+                <div className="space-y-1.5 px-1">
+                  <p className="text-center font-mono-nums text-[11px] text-[#625B54] dark:text-white/70">
+                    {t.bulkEnrichSummaryCounts(
+                      bulkEnrichCandidates.length,
+                      includeAlreadyEnriched ? 0 : bulkEnrichSkippedAlready
+                    )}
+                  </p>
+                  <label className="flex cursor-pointer items-center justify-center gap-2 text-[11px] text-[#625B54] hover:text-[#1A1715] dark:text-white/75 dark:hover:text-white select-none">
+                    <input
+                      type="checkbox"
+                      checked={includeAlreadyEnriched}
+                      onChange={(e) => setIncludeAlreadyEnriched(e.target.checked)}
+                      className="h-3.5 w-3.5 accent-[#B45309] dark:accent-[#facc15] rounded cursor-pointer"
+                    />
+                    <span>{t.bulkEnrichIncludeDone}</span>
+                  </label>
+                </div>
+              )}
+
               {!isOnline && (
                 <p className="text-center text-[11px] text-[#92400E] dark:text-amber-300/90">
                   {t.bulkEnrichOfflineNotice}
@@ -2339,34 +2464,164 @@ export const ManageTools = memo(function ManageTools({
               )}
             </div>
 
-            <button
-              type="button"
-              onClick={onExportPdf}
-              className="tactile-btn flex min-h-[40px] w-full items-center justify-center gap-2 rounded-full border border-[#1A1715]/15 bg-[#F1ECE1]/60 py-2.5 text-xs font-medium text-[#1A1715]/90 hover:bg-[#E7DFCE] hover:text-[#1A1715] dark:border-white/15 dark:bg-white/[0.04] dark:text-white/90 dark:hover:bg-white/[0.1] dark:hover:text-white cursor-pointer"
-            >
-              <FileDown className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{t.exportPdf}</span>
-            </button>
+            {/* Unified Export & Filter Panel */}
+            <div className="space-y-2.5 rounded-2xl border border-[#1A1715]/12 bg-[#F1ECE1]/45 p-3 dark:border-white/12 dark:bg-white/[0.025]">
+              <button
+                type="button"
+                onClick={() => setExportPanelOpen((prev) => !prev)}
+                aria-expanded={exportPanelOpen}
+                className="tactile-btn-sm flex w-full items-center justify-between gap-2 text-xs font-semibold text-[#1A1715] dark:text-white cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <FileDown className="h-3.5 w-3.5 text-[#B45309] dark:text-[#fde047]" aria-hidden="true" />
+                  <span>{t.exportPanelToggle}</span>
+                </span>
+                {exportPanelOpen ? (
+                  <ChevronUp className="h-3.5 w-3.5 text-[#625B54] dark:text-white/60" aria-hidden="true" />
+                ) : (
+                  <ChevronDown className="h-3.5 w-3.5 text-[#625B54] dark:text-white/60" aria-hidden="true" />
+                )}
+              </button>
 
-            <div className="grid grid-cols-2 gap-2">
+              {exportPanelOpen && (
+                <div className="space-y-3 border-t border-[#1A1715]/10 pt-2.5 dark:border-white/10">
+                  {/* Categories multi-select */}
+                  <div>
+                    <p className="mb-1.5 text-[11px] font-medium text-[#625B54] dark:text-white/70">
+                      {t.exportCategoriesLabel}
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => toggleExportCategory('__all__')}
+                        className={`tactile-btn-sm rounded-full border px-2.5 py-1 text-[11px] font-medium cursor-pointer ${
+                          exportSelectedCats === 'all'
+                            ? 'border-[#B45309]/50 bg-[#FEF3C7] text-[#92400E] dark:border-[#fde047]/60 dark:bg-[#fde047]/15 dark:text-[#fef08a]'
+                            : 'border-[#1A1715]/12 bg-[#FFFDF9] text-[#625B54] hover:text-[#1A1715] dark:border-white/12 dark:bg-white/[0.04] dark:text-white/75 dark:hover:text-white'
+                        }`}
+                      >
+                        {t.exportAllCategories}
+                      </button>
+                      {exportCategoryOptions.list.map((cat) => {
+                        const selected =
+                          exportSelectedCats !== 'all' && exportSelectedCats.includes(cat);
+                        return (
+                          <button
+                            key={cat}
+                            type="button"
+                            onClick={() => toggleExportCategory(cat)}
+                            className={`tactile-btn-sm rounded-full border px-2.5 py-1 text-[11px] font-medium cursor-pointer ${
+                              selected
+                                ? 'border-[#B45309]/50 bg-[#FEF3C7] text-[#92400E] dark:border-[#fde047]/60 dark:bg-[#fde047]/15 dark:text-[#fef08a]'
+                                : 'border-[#1A1715]/12 bg-[#FFFDF9] text-[#625B54] hover:text-[#1A1715] dark:border-white/12 dark:bg-white/[0.04] dark:text-white/75 dark:hover:text-white'
+                            }`}
+                          >
+                            {formatCategoryName(cat, lang)}
+                          </button>
+                        );
+                      })}
+                      {exportCategoryOptions.hasUncat && (
+                        <button
+                          type="button"
+                          onClick={() => toggleExportCategory(UNCATEGORIZED_KEY)}
+                          className={`tactile-btn-sm rounded-full border px-2.5 py-1 text-[11px] font-medium cursor-pointer ${
+                            exportSelectedCats !== 'all' &&
+                            exportSelectedCats.includes(UNCATEGORIZED_KEY)
+                              ? 'border-[#B45309]/50 bg-[#FEF3C7] text-[#92400E] dark:border-[#fde047]/60 dark:bg-[#fde047]/15 dark:text-[#fef08a]'
+                              : 'border-[#1A1715]/12 bg-[#FFFDF9] text-[#625B54] hover:text-[#1A1715] dark:border-white/12 dark:bg-white/[0.04] dark:text-white/75 dark:hover:text-white'
+                          }`}
+                        >
+                          {t.exportUncategorized}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Levels multi-select */}
+                  <div>
+                    <p className="mb-1.5 text-[11px] font-medium text-[#625B54] dark:text-white/70">
+                      {t.exportLevelsLabel}
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => toggleExportLevel('__all__')}
+                        className={`tactile-btn-sm rounded-full border px-2.5 py-1 text-[11px] font-medium cursor-pointer ${
+                          exportSelectedLevels === 'all'
+                            ? 'border-[#0369A1]/45 bg-[#E0F2FE] text-[#0369A1] dark:border-sky-400/55 dark:bg-sky-400/15 dark:text-sky-200'
+                            : 'border-[#1A1715]/12 bg-[#FFFDF9] text-[#625B54] hover:text-[#1A1715] dark:border-white/12 dark:bg-white/[0.04] dark:text-white/75 dark:hover:text-white'
+                        }`}
+                      >
+                        {t.exportAllLevels}
+                      </button>
+                      {(
+                        [
+                          ['new', t.exportLevelNew],
+                          ['learning', t.exportLevelLearning],
+                          ['familiar', t.exportLevelFamiliar],
+                          ['mastered', t.exportLevelMastered],
+                          ['hard', t.exportLevelHard],
+                        ] as Array<[ExportLevelKey, string]>
+                      ).map(([lv, label]) => {
+                        const selected =
+                          exportSelectedLevels !== 'all' && exportSelectedLevels.includes(lv);
+                        return (
+                          <button
+                            key={lv}
+                            type="button"
+                            onClick={() => toggleExportLevel(lv)}
+                            className={`tactile-btn-sm rounded-full border px-2.5 py-1 text-[11px] font-medium cursor-pointer ${
+                              selected
+                                ? 'border-[#0369A1]/45 bg-[#E0F2FE] text-[#0369A1] dark:border-sky-400/55 dark:bg-sky-400/15 dark:text-sky-200'
+                                : 'border-[#1A1715]/12 bg-[#FFFDF9] text-[#625B54] hover:text-[#1A1715] dark:border-white/12 dark:bg-white/[0.04] dark:text-white/75 dark:hover:text-white'
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <p className="text-center font-mono-nums text-[11px] font-medium text-[#625B54] dark:text-white/75">
+                {exportMatchedCards.length > 0
+                  ? t.exportMatchedCount(exportMatchedCards.length)
+                  : t.exportNoMatch}
+              </p>
+
               <button
                 type="button"
-                disabled={cards.length === 0}
-                onClick={() => exportCardsAsJson(cards)}
-                className="tactile-btn-sm flex min-h-[38px] items-center justify-center gap-1.5 rounded-full border border-[#1A1715]/15 bg-[#F1ECE1]/60 px-3 py-2 text-xs font-medium text-[#1A1715]/90 hover:bg-[#E7DFCE] hover:text-[#1A1715] dark:border-white/15 dark:bg-white/[0.04] dark:text-white/90 dark:hover:bg-white/[0.1] dark:hover:text-white disabled:opacity-40 cursor-pointer whitespace-nowrap"
+                disabled={exportMatchedCards.length === 0}
+                onClick={() => onExportPdf(exportMatchedCards, exportFilterSummary)}
+                className="tactile-btn flex min-h-[40px] w-full items-center justify-center gap-2 rounded-full border border-[#B45309]/30 bg-[#FEF3C7]/85 py-2.5 text-xs font-semibold text-[#92400E] hover:bg-[#FDE68A]/90 dark:border-[#facc15]/30 dark:bg-[#facc15]/12 dark:text-[#fef08a] dark:hover:bg-[#facc15]/20 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
               >
-                <DatabaseBackup className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{t.backupJson}</span>
+                <FileDown className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{t.exportPdf}</span>
+                <span className="font-mono-nums opacity-80">({exportMatchedCards.length})</span>
               </button>
-              <button
-                type="button"
-                disabled={cards.length === 0}
-                onClick={() => exportCardsAsCsv(cards)}
-                className="tactile-btn-sm flex min-h-[38px] items-center justify-center gap-1.5 rounded-full border border-[#1A1715]/15 bg-[#F1ECE1]/60 px-3 py-2 text-xs font-medium text-[#1A1715]/90 hover:bg-[#E7DFCE] hover:text-[#1A1715] dark:border-white/15 dark:bg-white/[0.04] dark:text-white/90 dark:hover:bg-white/[0.1] dark:hover:text-white disabled:opacity-40 cursor-pointer whitespace-nowrap"
-              >
-                <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{t.exportCsv}</span>
-              </button>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={exportMatchedCards.length === 0}
+                  onClick={() => exportFilteredCardsAsJson(exportMatchedCards)}
+                  className="tactile-btn-sm flex min-h-[38px] items-center justify-center gap-1.5 rounded-full border border-[#1A1715]/15 bg-[#FFFDF9] px-3 py-2 text-xs font-medium text-[#1A1715]/90 hover:bg-[#E7DFCE] hover:text-[#1A1715] dark:border-white/15 dark:bg-white/[0.04] dark:text-white/90 dark:hover:bg-white/[0.1] dark:hover:text-white disabled:opacity-40 cursor-pointer whitespace-nowrap"
+                >
+                  <DatabaseBackup className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{t.backupJson}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={exportMatchedCards.length === 0}
+                  onClick={() => exportFilteredCardsAsCsv(exportMatchedCards)}
+                  className="tactile-btn-sm flex min-h-[38px] items-center justify-center gap-1.5 rounded-full border border-[#1A1715]/15 bg-[#FFFDF9] px-3 py-2 text-xs font-medium text-[#1A1715]/90 hover:bg-[#E7DFCE] hover:text-[#1A1715] dark:border-white/15 dark:bg-white/[0.04] dark:text-white/90 dark:hover:bg-white/[0.1] dark:hover:text-white disabled:opacity-40 cursor-pointer whitespace-nowrap"
+                >
+                  <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{t.exportCsv}</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -2493,12 +2748,12 @@ export const ManageTools = memo(function ManageTools({
                               >
                                 {card.word}
                               </span>
-                              {card.phonetic && (
+                              {sanitizePhonetic(card.phonetic) && (
                                 <span
                                   dir="ltr"
-                                  className="font-mono-nums text-[11px] text-[#8A8177] dark:text-white/65"
+                                  className="font-phonetic text-[11px] text-[#8A8177] dark:text-white/65"
                                 >
-                                  {card.phonetic}
+                                  {sanitizePhonetic(card.phonetic)}
                                 </span>
                               )}
                               <span aria-hidden="true" className="text-[#8A8177]/65 dark:text-white/40">
@@ -2655,8 +2910,8 @@ export const ManageTools = memo(function ManageTools({
           }}
           className="fixed inset-0 z-50 flex items-center justify-center bg-[#1A1715]/45 dark:bg-black/75 p-4 pt-[calc(1rem+env(safe-area-inset-top))] pb-[calc(1rem+env(safe-area-inset-bottom))] backdrop-blur-sm"
         >
-          <div className="liquid-glass max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-3xl bg-[#FFFDF9]/98 p-5 sm:p-6 shadow-[0_24px_80px_rgba(26,23,21,0.22)] dark:bg-[#090b12]/95 dark:shadow-[0_24px_80px_rgba(0,0,0,0.9)]">
-            <div className="mb-4 flex items-center justify-between gap-3">
+          <div className="liquid-glass flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-3xl bg-[#FFFDF9]/98 shadow-[0_24px_80px_rgba(26,23,21,0.22)] dark:bg-[#090b12]/95 dark:shadow-[0_24px_80px_rgba(0,0,0,0.9)]">
+            <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[#1A1715]/10 px-5 py-4 sm:px-6 dark:border-white/10">
               <h3 className="text-base font-semibold text-[#1A1715] dark:text-white">
                 {t.editCardTitle}
               </h3>
@@ -2670,29 +2925,30 @@ export const ManageTools = memo(function ManageTools({
               </button>
             </div>
 
-            {/* Auto-enrich button inside modal */}
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#B45309]/25 bg-[#FEF3C7]/70 px-3 py-2 dark:border-[#facc15]/25 dark:bg-[#facc15]/10">
-              <button
-                type="button"
-                disabled={editEnriching || !editWord.trim()}
-                onClick={() => void handleAutoEnrichInModal()}
-                className="tactile-btn-sm inline-flex items-center gap-1.5 text-xs font-semibold text-[#92400E] hover:text-[#1A1715] dark:text-[#fef08a] dark:hover:text-white disabled:opacity-50 cursor-pointer"
-              >
-                {editEnriching ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                ) : (
-                  <Wand2 className="h-3.5 w-3.5" aria-hidden="true" />
+            <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 sm:px-6">
+              {/* Auto-enrich button inside modal */}
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#B45309]/25 bg-[#FEF3C7]/70 px-3 py-2 dark:border-[#facc15]/25 dark:bg-[#facc15]/10">
+                <button
+                  type="button"
+                  disabled={editEnriching || !editWord.trim()}
+                  onClick={() => void handleAutoEnrichInModal()}
+                  className="tactile-btn-sm inline-flex items-center gap-1.5 text-xs font-semibold text-[#92400E] hover:text-[#1A1715] dark:text-[#fef08a] dark:hover:text-white disabled:opacity-50 cursor-pointer"
+                >
+                  {editEnriching ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Wand2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                  <span>
+                    {editEnriching ? t.autoEnriching : t.autoEnrichBtn}
+                  </span>
+                </button>
+                {editEnrichMsg && (
+                  <span className="text-[11px] text-[#625B54] dark:text-white/85">{editEnrichMsg}</span>
                 )}
-                <span>
-                  {editEnriching ? t.autoEnriching : t.autoEnrichBtn}
-                </span>
-              </button>
-              {editEnrichMsg && (
-                <span className="text-[11px] text-[#625B54] dark:text-white/85">{editEnrichMsg}</span>
-              )}
-            </div>
+              </div>
 
-            <div className="space-y-3 text-xs">
+              <div className="space-y-3 text-xs">
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label
@@ -2945,24 +3201,25 @@ export const ManageTools = memo(function ManageTools({
                   {editError}
                 </p>
               )}
-
-              <div className="flex gap-2.5 pt-2">
-                <button
-                  type="button"
-                  disabled={editSaving}
-                  onClick={() => void handleSaveEditModal()}
-                  className="tactile-btn min-h-[42px] flex-1 rounded-full bg-gradient-to-r from-[#fef08a] via-[#facc15] to-[#f59e0b] py-2 text-xs font-bold text-[#1A1715] dark:text-black hover:brightness-105 disabled:opacity-50 cursor-pointer"
-                >
-                  {editSaving ? '...' : t.save}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setEditingCard(null)}
-                  className="tactile-btn min-h-[42px] flex-1 rounded-full border border-[#1A1715]/16 bg-[#F1ECE1]/70 py-2 text-xs font-medium text-[#1A1715] hover:bg-[#E7DFCE] dark:border-white/20 dark:bg-white/[0.05] dark:text-white dark:hover:bg-white/[0.1] cursor-pointer"
-                >
-                  {t.cancel}
-                </button>
               </div>
+            </div>
+
+            <div className="flex shrink-0 gap-2.5 border-t border-[#1A1715]/10 bg-[#FFFDF9]/98 px-5 py-3.5 sm:px-6 dark:border-white/10 dark:bg-[#090b12]/95">
+              <button
+                type="button"
+                disabled={editSaving}
+                onClick={() => void handleSaveEditModal()}
+                className="tactile-btn min-h-[42px] flex-1 rounded-full bg-gradient-to-r from-[#fef08a] via-[#facc15] to-[#f59e0b] py-2 text-xs font-bold text-[#1A1715] dark:text-black hover:brightness-105 disabled:opacity-50 cursor-pointer"
+              >
+                {editSaving ? '...' : t.save}
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditingCard(null)}
+                className="tactile-btn min-h-[42px] flex-1 rounded-full border border-[#1A1715]/16 bg-[#F1ECE1]/70 py-2 text-xs font-medium text-[#1A1715] hover:bg-[#E7DFCE] dark:border-white/20 dark:bg-white/[0.05] dark:text-white dark:hover:bg-white/[0.1] cursor-pointer"
+              >
+                {t.cancel}
+              </button>
             </div>
           </div>
         </div>

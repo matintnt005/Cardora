@@ -564,6 +564,27 @@ export function dismissHeroCtaToday(uid: string | null): void {
   }
 }
 
+const MAX_DAILY_WORD_IDS = 500;
+
+export function mergeWordIds(a?: string[], b?: string[], max = MAX_DAILY_WORD_IDS): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const pushList = (list?: string[]) => {
+    if (!Array.isArray(list)) return;
+    for (const raw of list) {
+      if (typeof raw !== 'string') continue;
+      const id = raw.trim();
+      if (!id || id.length > 160 || seen.has(id)) continue;
+      seen.add(id);
+      out.push(id);
+      if (out.length >= max) return;
+    }
+  };
+  pushList(a);
+  if (out.length < max) pushList(b);
+  return out;
+}
+
 function sanitizeDailyRecord(raw: unknown, fallbackGoal: number): DailyStudyRecord {
   const rec = (raw && typeof raw === 'object' ? raw : {}) as Partial<DailyStudyRecord>;
   const reviewed = typeof rec.reviewed === 'number' && Number.isFinite(rec.reviewed) ? Math.max(0, Math.floor(rec.reviewed)) : 0;
@@ -578,11 +599,12 @@ function sanitizeDailyRecord(raw: unknown, fallbackGoal: number): DailyStudyReco
       ? Math.max(0, Math.floor(rec.extraNew))
       : Math.max(0, newWords - goalAtTime);
   const mastered = typeof rec.mastered === 'number' && Number.isFinite(rec.mastered) ? Math.max(0, Math.floor(rec.mastered)) : 0;
+  const wordIds = mergeWordIds(rec.wordIds);
   const updatedAt =
     typeof rec.updatedAt === 'number' && Number.isFinite(rec.updatedAt) && rec.updatedAt >= 0
       ? Math.floor(rec.updatedAt)
       : 0;
-  return { reviewed, scheduled, newWords, extraNew, goalAtTime, mastered, updatedAt };
+  return { reviewed, scheduled, newWords, extraNew, goalAtTime, mastered, wordIds, updatedAt };
 }
 
 export function computeStreakFromHistory(
@@ -659,7 +681,7 @@ export function mergeDailyHistories(
 
     if (lr && !sr) {
       merged[key] = lr;
-      if (lr.reviewed > 0 || lr.mastered > 0) {
+      if (lr.reviewed > 0 || lr.mastered > 0 || (lr.wordIds && lr.wordIds.length > 0)) {
         changedDays.push({
           dateKey: key,
           reviewed: lr.reviewed,
@@ -668,6 +690,7 @@ export function mergeDailyHistories(
           extraNew: lr.extraNew,
           goalAtTime: lr.goalAtTime,
           mastered: lr.mastered,
+          wordIds: lr.wordIds || [],
           updatedAt: lr.updatedAt || Date.now(),
         });
       }
@@ -684,6 +707,7 @@ export function mergeDailyHistories(
     const scheduled = Math.max(lr.scheduled, sr.scheduled);
     const newWords = Math.max(lr.newWords, sr.newWords);
     const mastered = Math.max(lr.mastered, sr.mastered);
+    const wordIds = mergeWordIds(sr.wordIds, lr.wordIds);
     const lrTs = lr.updatedAt || 0;
     const srTs = sr.updatedAt || 0;
     const goalAtTime = lrTs >= srTs ? lr.goalAtTime : sr.goalAtTime;
@@ -697,14 +721,17 @@ export function mergeDailyHistories(
       extraNew,
       goalAtTime,
       mastered,
+      wordIds,
       updatedAt,
     };
 
+    const serverWordIdCount = sr.wordIds?.length ?? 0;
     const localHasMore =
       lr.reviewed > sr.reviewed ||
       lr.scheduled > sr.scheduled ||
       lr.newWords > sr.newWords ||
-      lr.mastered > sr.mastered;
+      lr.mastered > sr.mastered ||
+      wordIds.length > serverWordIdCount;
     if (localHasMore) {
       changedDays.push({
         dateKey: key,
@@ -714,6 +741,7 @@ export function mergeDailyHistories(
         extraNew,
         goalAtTime,
         mastered,
+        wordIds,
         updatedAt: updatedAt || Date.now(),
       });
     }
@@ -993,6 +1021,7 @@ export interface StudyActivityEvent {
   outcome: 'pass' | 'again' | 'known';
   becameMastered: boolean;
   newCardsPerDay: number;
+  cardId?: string;
 }
 
 export function recordStudyActivity(
@@ -1009,6 +1038,7 @@ export function recordStudyActivity(
     extraNew: Math.max(0, current.newStudiedToday - goalAtTime),
     goalAtTime,
     mastered: current.masteredToday,
+    wordIds: [],
   };
 
   const nextNewWords = event.isNew ? current.newStudiedToday + 1 : current.newStudiedToday;
@@ -1020,6 +1050,9 @@ export function recordStudyActivity(
     ? current.masteredToday + 1
     : current.masteredToday;
   const nextExtraNew = Math.max(0, nextNewWords - goalAtTime);
+  const nextWordIds = event.cardId
+    ? mergeWordIds(prevToday.wordIds, [event.cardId])
+    : mergeWordIds(prevToday.wordIds);
 
   const nowMs = Date.now();
   const nextHistory = pruneDailyHistory(
@@ -1032,6 +1065,7 @@ export function recordStudyActivity(
         extraNew: nextExtraNew,
         goalAtTime,
         mastered: event.becameMastered ? Math.max(prevToday.mastered + 1, nextMastered) : nextMastered,
+        wordIds: nextWordIds,
         updatedAt: nowMs,
       },
     },
@@ -1215,12 +1249,14 @@ async function performLookupEnglishWord(
   if (Array.isArray(dictData) && dictData.length > 0) {
     for (const entry of dictData) {
       if (!phoneticText && typeof entry?.phonetic === 'string' && entry.phonetic.trim()) {
-        phoneticText = entry.phonetic.trim();
+        const cleaned = sanitizePhonetic(entry.phonetic);
+        if (cleaned) phoneticText = cleaned;
       }
       const phonetics = Array.isArray(entry?.phonetics) ? entry.phonetics : [];
       for (const p of phonetics) {
         if (!phoneticText && typeof p?.text === 'string' && p.text.trim()) {
-          phoneticText = p.text.trim();
+          const cleaned = sanitizePhonetic(p.text);
+          if (cleaned) phoneticText = cleaned;
         }
         if (typeof p?.audio === 'string' && p.audio.trim()) {
           const raw = p.audio.trim();
@@ -1402,16 +1438,52 @@ export function isCardDueForReview(
   return card.nextReviewAt <= now;
 }
 
+export function sanitizePhonetic(raw: string | null | undefined): string {
+  if (!raw || typeof raw !== 'string') return '';
+  let s = raw
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_, n) => {
+      const code = Number(n);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : '';
+    })
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, h) => {
+      const code = parseInt(h, 16);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : '';
+    })
+    .replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g, '');
+  if (typeof s.normalize === 'function') {
+    s = s.normalize('NFC');
+  }
+  s = s.replace(/\s+/g, ' ').trim();
+  if (!s || s.includes('\uFFFD')) return '';
+  return s;
+}
+
+export function isCorruptedPhonetic(raw: string | null | undefined): boolean {
+  if (!raw || typeof raw !== 'string') return false;
+  return raw.includes('\uFFFD');
+}
+
 export function isCardMissingDetails(
   card: Pick<VocabCard, 'phonetic' | 'partOfSpeech' | 'example' | 'synonyms' | 'antonyms'>
 ): boolean {
-  const hasPhonetic = Boolean(card.phonetic && card.phonetic.trim());
+  const hasPhonetic = Boolean(sanitizePhonetic(card.phonetic));
   const hasPos = Boolean(card.partOfSpeech && card.partOfSpeech.trim());
   const hasExample = Boolean(card.example && card.example.trim());
   const hasSynonyms = Array.isArray(card.synonyms) && card.synonyms.length > 0;
   const hasAntonyms = Array.isArray(card.antonyms) && card.antonyms.length > 0;
   return !hasPhonetic || !hasPos || !hasExample || !hasSynonyms || !hasAntonyms;
 }
+
+export const needsEnrichment = isCardMissingDetails;
 
 function escapeCsvCell(value: unknown): string {
   const raw =

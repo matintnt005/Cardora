@@ -7,6 +7,7 @@
     --font-body-en: 'DM Sans', system-ui, sans-serif;
     --font-fa: 'Vazirmatn', system-ui, sans-serif;
     --font-mono: 'JetBrains Mono', monospace;
+    --font-phonetic: 'Noto Sans', 'Lucida Sans Unicode', 'DejaVu Sans', system-ui, sans-serif;
   }
 
   html,
@@ -31,6 +32,24 @@
   html[lang="en"] body {
     font-family: var(--font-body-en);
   }
+}
+
+.cardora-brand-wordmark {
+  font-family: 'Instrument Serif', 'DM Sans', Georgia, serif !important;
+  font-weight: 400;
+  letter-spacing: -0.015em;
+  line-height: 1;
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+.font-phonetic {
+  font-family: var(--font-phonetic) !important;
+  direction: ltr;
+  unicode-bidi: isolate;
+  font-variant-ligatures: none;
+  font-feature-settings: "liga" 0, "calt" 0;
+  letter-spacing: 0.01em;
 }
 
 @layer components {
@@ -535,60 +554,91 @@ html[data-theme="light"] .auth-autofill-password-masked:autofill::first-line {
   color: #1A1715;
 }
 
-/* Print styles for PDF export */
-#print-area {
+/* Print styles for PDF export (including iOS Standalone PWA fallback sheet) */
+#print-area,
+#cardora-print-sheet {
   display: none;
 }
 
 @media print {
   html {
     color-scheme: light;
+    background: #ffffff !important;
   }
-  #root > :not(#print-area),
+  body {
+    background: #ffffff !important;
+  }
+  #root > :not(#print-area):not(#cardora-print-sheet),
   header,
   [role="status"] {
     display: none !important;
   }
-  #print-area {
+  #print-area,
+  #cardora-print-sheet {
     display: block !important;
     position: static;
     width: 100%;
     color-scheme: light;
     background: #ffffff;
-    color: #111111;
-    padding: 24px;
-    font-family: 'Vazirmatn', 'DM Sans', sans-serif;
+    color: #1a1715;
+    padding: 20px;
+    font-family: 'Vazirmatn', 'DM Sans', 'Noto Sans', sans-serif;
   }
-  #print-area h2 {
+  #print-area .print-brand,
+  #cardora-print-sheet .print-brand {
+    font-family: 'Instrument Serif', 'DM Sans', Georgia, serif !important;
+    font-size: 28px;
+    font-weight: 400;
+    letter-spacing: -0.015em;
+    direction: ltr;
+    unicode-bidi: isolate;
+    margin: 0 0 2px;
+    color: #1a1715;
+  }
+  #print-area h2,
+  #cardora-print-sheet h2 {
     margin: 0 0 6px;
-    font-size: 20px;
-    font-weight: 700;
+    font-size: 16px;
+    font-weight: 600;
   }
-  #print-area .print-sub {
-    color: #555555;
+  #print-area .print-sub,
+  #cardora-print-sheet .print-sub {
+    color: #625b54;
     font-size: 12px;
-    margin: 0 0 20px;
+    margin: 0 0 18px;
   }
-  #print-area .print-cat {
-    font-size: 14px;
+  #print-area .print-cat,
+  #cardora-print-sheet .print-cat {
+    font-size: 13px;
     font-weight: 700;
     margin: 18px 0 6px;
-    border-bottom: 1px solid #cccccc;
-    padding-bottom: 4px;
+    border-bottom: 1.5px solid #d9770688;
+    background: #f7f4ee;
+    padding: 5px 8px;
+    break-after: avoid;
+    page-break-after: avoid;
   }
-  #print-area table {
+  #print-area table,
+  #cardora-print-sheet table {
     width: 100%;
     border-collapse: collapse;
-    font-size: 13px;
+    font-size: 12px;
   }
-  #print-area td {
-    padding: 6px 4px;
-    border-bottom: 1px solid #eeeeee;
+  #print-area tr,
+  #cardora-print-sheet tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  #print-area td,
+  #cardora-print-sheet td {
+    padding: 7px 6px;
+    border-bottom: 1px solid #e7e1d6;
     vertical-align: top;
   }
-  #print-area td.w {
+  #print-area td.w,
+  #cardora-print-sheet td.w {
     font-weight: 600;
-    width: 40%;
+    width: 42%;
   }
 }
 

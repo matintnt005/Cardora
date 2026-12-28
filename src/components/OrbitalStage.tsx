@@ -17,7 +17,7 @@ import {
 } from '../types/vocab';
 import { formatCategoryName, translations } from '../lib/i18n';
 import { MeaningDisplay } from './MeaningPills';
-import { highlightWordInExample, speakWord } from '../lib/speechAndUtils';
+import { highlightWordInExample, sanitizePhonetic, speakWord } from '../lib/speechAndUtils';
 import heroArtworkSrc from '../assets/images/hero_mind_remaster_hd_1797351350653.jpg';
 
 // Faithful 8K photographic remaster of the user's original hero artwork (zero extra objects added)
@@ -325,7 +325,7 @@ interface OrbitalStageProps {
 }
 
 const MAX_PARTICLES = 42;
-const MAX_SKY_MASTERED = 48;
+const MASTERED_WAVE_SIZE = 12;
 
 export const OrbitalStage = memo(function OrbitalStage({
   lang,
@@ -375,6 +375,7 @@ export const OrbitalStage = memo(function OrbitalStage({
   const [reviewingBusy, setReviewingBusy] = useState(false);
   const [graduatingCard, setGraduatingCard] = useState(false);
   const [ctaExiting, setCtaExiting] = useState(false);
+  const [masteredWaveIndex, setMasteredWaveIndex] = useState(0);
   const ctaTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -462,14 +463,38 @@ export const OrbitalStage = memo(function OrbitalStage({
     });
   }, [activeCards]);
 
-  // Compute permanent fixed screen positions in the BLUE starry sky for every Mastered (5/5) word
+  const totalMasteredWaves = Math.max(1, Math.ceil(masteredCards.length / MASTERED_WAVE_SIZE));
+
+  // Auto-cycle through the full masteredCards pool when more than 12 words are mastered
+  useEffect(() => {
+    if (masteredCards.length <= MASTERED_WAVE_SIZE || isPaused || expandedCardId || hoveredId) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setMasteredWaveIndex((prev) => (prev + 1) % totalMasteredWaves);
+    }, 8500);
+    return () => window.clearInterval(timer);
+  }, [masteredCards.length, totalMasteredWaves, isPaused, expandedCardId, hoveredId]);
+
+  const visibleMasteredWave = useMemo(() => {
+    if (masteredCards.length <= MASTERED_WAVE_SIZE) return masteredCards;
+    const safeWave = masteredWaveIndex % totalMasteredWaves;
+    const start = safeWave * MASTERED_WAVE_SIZE;
+    const slice = masteredCards.slice(start, start + MASTERED_WAVE_SIZE);
+    if (slice.length < MASTERED_WAVE_SIZE) {
+      return slice.concat(masteredCards.slice(0, MASTERED_WAVE_SIZE - slice.length));
+    }
+    return slice;
+  }, [masteredCards, masteredWaveIndex, totalMasteredWaves]);
+
+  // Compute permanent fixed screen positions in the BLUE starry sky for the active wave of Mastered (5/5) words
   const blueSkyMasteredStars = useMemo(() => {
     const { w, h } = vistaSize;
     const isCompact = w < 640;
     const posX = 0.5;
     const posY = isCompact ? 0.62 : 0.65;
 
-    return masteredCards.slice(0, MAX_SKY_MASTERED).map((card, idx) => {
+    return visibleMasteredWave.map((card, idx) => {
       const { ix, iy } = getBlueSkyStarImageCoords(card.id, idx);
       const mapped = mapImagePoint(ix, iy, w, h, posX, posY);
 
@@ -490,7 +515,7 @@ export const OrbitalStage = memo(function OrbitalStage({
       const twinkleDelay = (hashSeed(card.id + '_tw') * 3.2).toFixed(2);
       return { card, x, y, twinkleDelay };
     });
-  }, [masteredCards, vistaSize]);
+  }, [visibleMasteredWave, vistaSize]);
 
   // Unified 60fps Retina engine:
   // 1) Crisp twinkling background stars + subtle crown radiance
@@ -1132,9 +1157,24 @@ export const OrbitalStage = memo(function OrbitalStage({
                 >
                   <GraduationCap className="h-3.5 w-3.5" aria-hidden="true" />
                   <span className="font-mono-nums">
-                    {masteredCount} {t.masteredLabel}
+                    {t.skyMasteredCount(masteredCount)}
                   </span>
                 </button>
+                {masteredCards.length > MASTERED_WAVE_SIZE && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setMasteredWaveIndex((prev) => (prev + 1) % totalMasteredWaves)
+                    }
+                    className="tactile-btn-sm inline-flex items-center gap-1 rounded-full border border-[#0369A1]/25 bg-[#E0F2FE]/80 px-2 py-0.5 text-[10px] font-medium text-[#0369A1] hover:bg-[#BAE6FD]/80 dark:border-sky-400/35 dark:bg-sky-400/12 dark:text-sky-200 dark:hover:bg-sky-400/22 cursor-pointer whitespace-nowrap"
+                  >
+                    <RotateCw className="h-2.5 w-2.5" aria-hidden="true" />
+                    <span>{t.skyNextWave}</span>
+                    <span className="font-mono-nums opacity-75">
+                      {(masteredWaveIndex % totalMasteredWaves) + 1}/{totalMasteredWaves}
+                    </span>
+                  </button>
+                )}
               </div>
             </div>
 
@@ -1357,12 +1397,12 @@ export const OrbitalStage = memo(function OrbitalStage({
                       >
                         {expandedCard.word}
                       </span>
-                      {expandedCard.phonetic && (
+                      {sanitizePhonetic(expandedCard.phonetic) && (
                         <span
                           dir="ltr"
-                          className="mt-1 font-mono-nums text-xs text-[#B45309] dark:text-[#fde047]/85"
+                          className="font-phonetic mt-1 text-xs text-[#B45309] dark:text-[#fde047]/85"
                         >
-                          {expandedCard.phonetic}
+                          {sanitizePhonetic(expandedCard.phonetic)}
                         </span>
                       )}
                       <span className="mt-3 inline-flex items-center gap-1.5 text-[11px] text-[#8A8177] dark:text-white/55">

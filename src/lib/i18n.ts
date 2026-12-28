@@ -374,6 +374,51 @@ export interface Translations {
   levelEmptySub: string;
   levelStudySelected: string;
   levelSummaryMastery: (mastered: number, total: number, pct: number) => string;
+  // Smart Auto-Enrich
+  bulkEnrichIncludeDone: string;
+  bulkEnrichSummaryCounts: (targets: number, skipped: number) => string;
+  // Unified Export Filter Panel
+  exportPanelToggle: string;
+  exportPanelTitle: string;
+  exportCategoriesLabel: string;
+  exportAllCategories: string;
+  exportUncategorized: string;
+  exportLevelsLabel: string;
+  exportAllLevels: string;
+  exportLevelNew: string;
+  exportLevelLearning: string;
+  exportLevelFamiliar: string;
+  exportLevelMastered: string;
+  exportLevelHard: string;
+  exportMatchedCount: TranslationFn1;
+  exportNoMatch: string;
+  // Mind Stream Mastered Sky
+  skyMasteredCount: TranslationFn1;
+  skyNextWave: string;
+  // Daily Memory Trail
+  trailTitle: string;
+  trailToday: string;
+  trailYesterday: string;
+  trailPrevDayAria: string;
+  trailNextDayAria: string;
+  trailFilterAll: string;
+  trailFilterNew: string;
+  trailFilterReviewed: string;
+  trailFilterMastered: string;
+  trailFilterHard: string;
+  trailWordCount: TranslationFn1;
+  trailEmptyTitle: string;
+  trailEmptySub: string;
+  trailEmptyNoWordsTracked: (count: number) => string;
+  trailQuickReviewBtn: TranslationFn1;
+  trailExitDayReview: string;
+  trailDayReviewBadge: (dateLabel: string, count: number) => string;
+  trailStatusNew: string;
+  trailStatusReviewed: string;
+  trailStatusMastered: string;
+  trailStatusHard: string;
+  trailShowLess: string;
+  trailShowMore: string;
 }
 
 export const translations: Record<Lang, Translations> = {
@@ -758,6 +803,53 @@ export const translations: Record<Lang, Translations> = {
     levelEmptySub: 'در این دسته هنوز کارتی وجود ندارد.',
     levelStudySelected: 'مرور این دسته',
     levelSummaryMastery: (mastered, total, pct) => `${mastered} از ${total} مسلط (${pct}%)`,
+    // Smart Auto-Enrich (FA with English digits 0-9)
+    bulkEnrichIncludeDone: 'شامل کلمات تکمیل‌شده قبلی',
+    bulkEnrichSummaryCounts: (targets, skipped) =>
+      `${targets} کلمه نیازمند تکمیل · ${skipped} رد شده`,
+    // Unified Export Filter Panel (FA)
+    exportPanelToggle: 'فیلتر خروجی (PDF / CSV / JSON)',
+    exportPanelTitle: 'خروجی و فیلتر واژگان',
+    exportCategoriesLabel: 'دسته‌بندی‌ها',
+    exportAllCategories: 'همه دسته‌ها',
+    exportUncategorized: 'بدون دسته',
+    exportLevelsLabel: 'سطح یادگیری',
+    exportAllLevels: 'همه سطوح',
+    exportLevelNew: 'جدید / مرورنشده',
+    exportLevelLearning: 'در حال یادگیری',
+    exportLevelFamiliar: 'آشنا / قوی',
+    exportLevelMastered: 'تسلط کامل',
+    exportLevelHard: 'دشوار / فراموش‌شده',
+    exportMatchedCount: (n) => `${n} کلمه انتخاب‌شده برای خروجی`,
+    exportNoMatch: 'هیچ کلمه‌ای با این فیلترها مطابقت ندارد.',
+    // Mind Stream Mastered Sky (FA)
+    skyMasteredCount: (n) => `${n} ستاره تسلط`,
+    skyNextWave: 'موج بعدی',
+    // Daily Memory Trail (FA with English digits 0-9)
+    trailTitle: 'مسیر حافظه روزانه',
+    trailToday: 'امروز',
+    trailYesterday: 'دیروز',
+    trailPrevDayAria: 'روز قبل',
+    trailNextDayAria: 'روز بعد',
+    trailFilterAll: 'همه',
+    trailFilterNew: 'جدید',
+    trailFilterReviewed: 'مرورشده',
+    trailFilterMastered: 'مسلط',
+    trailFilterHard: 'دشوار',
+    trailWordCount: (n) => `${n} کلمه`,
+    trailEmptyTitle: 'در این روز کلمه‌ای ثبت نشده است',
+    trailEmptySub: 'روی یکی از ستون‌های فعال کلیک کنید یا مرور امروز را شروع کنید.',
+    trailEmptyNoWordsTracked: (count) =>
+      `در این روز ${count} مرور انجام شده اما فهرست کلمات قبل از فعال‌سازی این قابلیت ذخیره نشده است.`,
+    trailQuickReviewBtn: (n) => `مرور سریع این ${n} کلمه`,
+    trailExitDayReview: 'خروج از مرور روز',
+    trailDayReviewBadge: (dateLabel, count) => `مرور ${dateLabel} · ${count} کلمه`,
+    trailStatusNew: 'جدید',
+    trailStatusReviewed: 'مرورشده',
+    trailStatusMastered: 'مسلط',
+    trailStatusHard: 'دشوار',
+    trailShowLess: 'بستن جزئیات',
+    trailShowMore: 'مشاهده جزئیات',
   },
   en: {
     brandName: 'Cardora',
@@ -1140,6 +1232,53 @@ export const translations: Record<Lang, Translations> = {
     levelEmptySub: 'No cards in this category yet.',
     levelStudySelected: 'Study this category',
     levelSummaryMastery: (mastered, total, pct) => `${mastered} / ${total} mastered (${pct}%)`,
+    // Smart Auto-Enrich (EN)
+    bulkEnrichIncludeDone: 'Include already enriched',
+    bulkEnrichSummaryCounts: (targets, skipped) =>
+      `${targets} to enrich · ${skipped} already enriched`,
+    // Unified Export Filter Panel (EN)
+    exportPanelToggle: 'Filter & Export (PDF / CSV / JSON)',
+    exportPanelTitle: 'Export & Filters',
+    exportCategoriesLabel: 'Categories',
+    exportAllCategories: 'All Categories',
+    exportUncategorized: 'Uncategorized',
+    exportLevelsLabel: 'Levels',
+    exportAllLevels: 'All Levels',
+    exportLevelNew: 'Unreviewed / New',
+    exportLevelLearning: 'Learning',
+    exportLevelFamiliar: 'Familiar / Strong',
+    exportLevelMastered: 'Mastered',
+    exportLevelHard: 'Hard / Lapsed',
+    exportMatchedCount: (n) => `${n} word${n === 1 ? '' : 's'} matched for export`,
+    exportNoMatch: 'No words match the selected filters.',
+    // Mind Stream Mastered Sky (EN)
+    skyMasteredCount: (n) => `${n} Mastered`,
+    skyNextWave: 'Next wave',
+    // Daily Memory Trail (EN)
+    trailTitle: 'Daily Memory Trail',
+    trailToday: 'Today',
+    trailYesterday: 'Yesterday',
+    trailPrevDayAria: 'Previous day',
+    trailNextDayAria: 'Next day',
+    trailFilterAll: 'All',
+    trailFilterNew: 'New',
+    trailFilterReviewed: 'Reviewed',
+    trailFilterMastered: 'Mastered',
+    trailFilterHard: 'Hard',
+    trailWordCount: (n) => `${n} word${n === 1 ? '' : 's'}`,
+    trailEmptyTitle: 'No words recorded on this day',
+    trailEmptySub: 'Click any active bar above or start today’s review session.',
+    trailEmptyNoWordsTracked: (count) =>
+      `${count} review${count === 1 ? '' : 's'} logged on this day before per-word trail history was enabled.`,
+    trailQuickReviewBtn: (n) => `Quick Review These ${n} Word${n === 1 ? '' : 's'}`,
+    trailExitDayReview: 'Exit Day Review',
+    trailDayReviewBadge: (dateLabel, count) => `Day Review: ${dateLabel} · ${count}`,
+    trailStatusNew: 'New',
+    trailStatusReviewed: 'Reviewed',
+    trailStatusMastered: 'Mastered',
+    trailStatusHard: 'Hard',
+    trailShowLess: 'Hide details',
+    trailShowMore: 'Quick peek',
   },
 };
 

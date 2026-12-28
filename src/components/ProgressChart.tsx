@@ -3,18 +3,28 @@ import {
   ArrowRight,
   BarChart3,
   CalendarDays,
+  ChevronDown,
   ChevronLeft,
+  ChevronRight,
+  ChevronUp,
   Flame,
   FolderKanban,
+  History,
   Layers,
   Play,
   Target,
   Trophy,
+  Volume2,
 } from 'lucide-react';
-import type { Lang, VocabCard } from '../types/vocab';
+import type { DailyStudyRecord, Lang, VocabCard } from '../types/vocab';
 import { formatCategoryName, translations } from '../lib/i18n';
-import { toLocalDateKey, type DailyStudyRecord } from '../lib/speechAndUtils';
+import {
+  sanitizePhonetic,
+  speakWord,
+  toLocalDateKey,
+} from '../lib/speechAndUtils';
 import { CardoraWheelSelect } from './CardoraWheelSelect';
+import { MeaningDisplay } from './MeaningPills';
 
 interface ProgressChartProps {
   lang: Lang;
@@ -23,10 +33,12 @@ interface ProgressChartProps {
   dailyHistory: Record<string, DailyStudyRecord>;
   newCardsPerDay: number;
   onStudyCategory: (cat: string) => void;
+  onStartDayReview: (dateLabel: string, wordIds: string[]) => void;
 }
 
 type ProgressViewMode = 'daily' | 'category' | 'levels';
 type CategorySortMode = 'most_words' | 'lowest_mastery' | 'highest_mastery' | 'most_due';
+type TrailFilterMode = 'all' | 'new' | 'reviewed' | 'mastered' | 'hard';
 
 interface DayPoint {
   key: string;
@@ -82,12 +94,15 @@ export const ProgressChart = memo(function ProgressChart({
   dailyHistory,
   newCardsPerDay,
   onStudyCategory,
+  onStartDayReview,
 }: ProgressChartProps) {
   const t = translations[lang];
   const isRtl = lang === 'fa';
   const [viewMode, setViewMode] = useState<ProgressViewMode>('daily');
   const [range, setRange] = useState<7 | 30>(7);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [trailFilter, setTrailFilter] = useState<TrailFilterMode>('all');
+  const [expandedTrailCardId, setExpandedTrailCardId] = useState<string | null>(null);
   const [categorySort, setCategorySort] = useState<CategorySortMode>('most_words');
   const [levelCategoryFilter, setLevelCategoryFilter] = useState<string>('__all__');
 
@@ -584,25 +599,7 @@ export const ProgressChart = memo(function ProgressChart({
                 );
               })}
 
-              <line
-                x1={padL}
-                x2={svgW - padR}
-                y1={goalY}
-                y2={goalY}
-                className="stroke-[#B45309]/55 dark:stroke-[#fde047]/50"
-                strokeWidth="1"
-                strokeDasharray="4 4"
-              />
-              <text
-                x={svgW - padR}
-                y={Math.max(11, goalY - 4)}
-                textAnchor="end"
-                fontSize="9"
-                fontWeight="600"
-                className="font-mono-nums fill-[#B45309] dark:fill-[#fef08a]"
-              >
-                {t.goalLineLabel(newCardsPerDay)}
-              </text>
+              {/* Dashed goal line & frosted pill badge are drawn AFTER all bars so bars never obscure them */}
 
               {days.map((d, idx) => {
                 const cx = padL + stepX * idx + stepX / 2;
@@ -637,10 +634,11 @@ export const ProgressChart = memo(function ProgressChart({
                       height={plotH + padB}
                       className={
                         isActive
-                          ? 'fill-[#1A1715]/[0.045] dark:fill-white/[0.045]'
+                          ? 'fill-[#FEF3C7]/45 stroke-[#B45309]/45 dark:fill-[#facc15]/[0.08] dark:stroke-[#fde047]/40'
                           : 'fill-transparent'
                       }
-                      rx="4"
+                      strokeWidth={isActive ? 1 : 0}
+                      rx="6"
                     />
 
                     {d.reviewed === 0 ? (
@@ -721,6 +719,52 @@ export const ProgressChart = memo(function ProgressChart({
                   </g>
                 );
               })}
+
+              {/* Top z-layer: Goal dashed line + frosted pill badge (never covered by bars) */}
+              {(() => {
+                const rightmost = days[days.length - 1];
+                const rightmostTopY = rightmost
+                  ? padT + plotH - ((rightmost.scheduled + rightmost.withinGoalNew + rightmost.extraNew) / maxStack) * plotH
+                  : padT + plotH;
+                const placeBadgeLeft = Math.abs(rightmostTopY - goalY) < 22 || rightmostTopY <= goalY + 12;
+                const labelText = t.goalLineLabel(newCardsPerDay);
+                const pillW = Math.max(58, labelText.length * 5.8 + 14);
+                const pillH = 17;
+                const pillX = placeBadgeLeft ? padL + 4 : svgW - padR - pillW - 2;
+                const pillY = Math.max(2, goalY - pillH - 3);
+                return (
+                  <g className="pointer-events-none">
+                    <line
+                      x1={padL}
+                      x2={svgW - padR}
+                      y1={goalY}
+                      y2={goalY}
+                      className="stroke-[#B45309]/65 dark:stroke-[#fde047]/65"
+                      strokeWidth="1.25"
+                      strokeDasharray="4 4"
+                    />
+                    <rect
+                      x={pillX}
+                      y={pillY}
+                      width={pillW}
+                      height={pillH}
+                      rx="6"
+                      className="fill-[#FFFDF9]/95 stroke-[#B45309]/35 dark:fill-[#090c14]/92 dark:stroke-[#fde047]/45"
+                      strokeWidth="0.9"
+                    />
+                    <text
+                      x={pillX + pillW / 2}
+                      y={pillY + pillH / 2 + 3.2}
+                      textAnchor="middle"
+                      fontSize="9"
+                      fontWeight="600"
+                      className="font-mono-nums fill-[#92400E] dark:fill-[#fef08a]"
+                    >
+                      {labelText}
+                    </text>
+                  </g>
+                );
+              })()}
             </svg>
           </div>
 
@@ -782,6 +826,342 @@ export const ProgressChart = memo(function ProgressChart({
               <span>{t.legendExtra}</span>
             </span>
           </div>
+
+          {/* Interactive Daily Memory Trail Drawer */}
+          {(() => {
+            if (!activePoint) return null;
+            const todayDate = new Date();
+            todayDate.setHours(0, 0, 0, 0);
+            const todayKey = toLocalDateKey(todayDate);
+            const yestDate = new Date(todayDate);
+            yestDate.setDate(todayDate.getDate() - 1);
+            const yestKey = toLocalDateKey(yestDate);
+
+            const activeIdx = days.findIndex((d) => d.key === activePoint.key);
+            const prevDay = activeIdx > 0 ? days[activeIdx - 1] : null;
+            const nextDay = activeIdx >= 0 && activeIdx < days.length - 1 ? days[activeIdx + 1] : null;
+
+            // Union explicit dailyHistory wordIds + retroactive fallback from card.lastReviewedAt
+            const [ay, am, ad] = activePoint.key.split('-').map(Number);
+            const dayStartMs = new Date(ay, (am || 1) - 1, ad || 1, 0, 0, 0, 0).getTime();
+            const dayEndMs = new Date(ay, (am || 1) - 1, ad || 1, 23, 59, 59, 999).getTime();
+            const byId = new Map(cards.map((c) => [c.id, c]));
+            const orderedIds: string[] = [];
+            const seenIds = new Set<string>();
+
+            const storedIds = dailyHistory[activePoint.key]?.wordIds;
+            if (Array.isArray(storedIds)) {
+              for (const id of storedIds) {
+                if (byId.has(id) && !seenIds.has(id)) {
+                  seenIds.add(id);
+                  orderedIds.push(id);
+                }
+              }
+            }
+            for (const c of cards) {
+              if (
+                typeof c.lastReviewedAt === 'number' &&
+                c.lastReviewedAt >= dayStartMs &&
+                c.lastReviewedAt <= dayEndMs &&
+                !seenIds.has(c.id)
+              ) {
+                seenIds.add(c.id);
+                orderedIds.push(c.id);
+              }
+            }
+
+            const dayCards = orderedIds
+              .map((id) => byId.get(id))
+              .filter((c): c is VocabCard => Boolean(c));
+
+            const classifyTrailCard = (c: VocabCard): TrailFilterMode => {
+              if (c.mastered) return 'mastered';
+              if ((c.lapseCount || 0) >= 1) return 'hard';
+              if ((c.reviewCount || 0) <= 1) return 'new';
+              return 'reviewed';
+            };
+
+            const counts: Record<TrailFilterMode, number> = {
+              all: dayCards.length,
+              new: 0,
+              reviewed: 0,
+              mastered: 0,
+              hard: 0,
+            };
+            for (const c of dayCards) {
+              const kind = classifyTrailCard(c);
+              counts[kind] += 1;
+            }
+
+            const filteredTrailCards =
+              trailFilter === 'all'
+                ? dayCards
+                : dayCards.filter((c) => classifyTrailCard(c) === trailFilter);
+
+            const statusMeta = (kind: TrailFilterMode) => {
+              switch (kind) {
+                case 'mastered':
+                  return { dot: 'bg-emerald-500 dark:bg-emerald-400', label: t.trailStatusMastered };
+                case 'hard':
+                  return { dot: 'bg-rose-500 dark:bg-rose-400', label: t.trailStatusHard };
+                case 'new':
+                  return { dot: 'bg-[#D97706] dark:bg-[#fde047]', label: t.trailStatusNew };
+                default:
+                  return { dot: 'bg-[#0369A1] dark:bg-sky-400', label: t.trailStatusReviewed };
+              }
+            };
+
+            return (
+              <div className="mt-4 rounded-2xl border border-[#1A1715]/10 bg-[#F1ECE1]/55 p-3.5 sm:p-4 dark:border-white/10 dark:bg-white/[0.025]">
+                {/* Header: Title + Day Stepper + Today/Yesterday Quick Pills */}
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <History className="h-4 w-4 text-[#B45309] dark:text-[#fde047]" aria-hidden="true" />
+                    <span className="text-xs font-semibold text-[#1A1715] dark:text-white">
+                      {t.trailTitle}
+                    </span>
+                    <span className="rounded-md bg-[#FFFDF9] px-1.5 py-0.5 font-mono-nums text-[10px] font-semibold text-[#625B54] border border-[#1A1715]/10 dark:bg-white/[0.06] dark:border-white/10 dark:text-white/80">
+                      {activePoint.fullLabel}
+                    </span>
+                    <span className="font-mono-nums text-[10px] text-[#8A8177] dark:text-white/55">
+                      · {t.trailWordCount(dayCards.length)}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={!prevDay}
+                      onClick={() => prevDay && setSelectedKey(prevDay.key)}
+                      aria-label={t.trailPrevDayAria}
+                      className="tactile-btn-sm inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[#1A1715]/12 bg-[#FFFDF9] text-[#625B54] hover:text-[#1A1715] disabled:opacity-35 dark:border-white/12 dark:bg-white/[0.05] dark:text-white/75 dark:hover:text-white cursor-pointer"
+                    >
+                      {isRtl ? (
+                        <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                      ) : (
+                        <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                    </button>
+                    {days.some((d) => d.key === yestKey) && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedKey(yestKey)}
+                        className={`tactile-btn-sm rounded-lg border px-2 py-1 text-[10px] font-medium cursor-pointer ${
+                          activePoint.key === yestKey
+                            ? 'border-[#B45309]/45 bg-[#FEF3C7] text-[#92400E] dark:border-[#fde047]/55 dark:bg-[#fde047]/15 dark:text-[#fef08a]'
+                            : 'border-[#1A1715]/12 bg-[#FFFDF9] text-[#625B54] hover:text-[#1A1715] dark:border-white/12 dark:bg-white/[0.05] dark:text-white/75 dark:hover:text-white'
+                        }`}
+                      >
+                        {t.trailYesterday}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setSelectedKey(todayKey)}
+                      className={`tactile-btn-sm rounded-lg border px-2 py-1 text-[10px] font-medium cursor-pointer ${
+                        activePoint.key === todayKey
+                          ? 'border-[#B45309]/45 bg-[#FEF3C7] text-[#92400E] dark:border-[#fde047]/55 dark:bg-[#fde047]/15 dark:text-[#fef08a]'
+                          : 'border-[#1A1715]/12 bg-[#FFFDF9] text-[#625B54] hover:text-[#1A1715] dark:border-white/12 dark:bg-white/[0.05] dark:text-white/75 dark:hover:text-white'
+                      }`}
+                    >
+                      {t.trailToday}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!nextDay}
+                      onClick={() => nextDay && setSelectedKey(nextDay.key)}
+                      aria-label={t.trailNextDayAria}
+                      className="tactile-btn-sm inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[#1A1715]/12 bg-[#FFFDF9] text-[#625B54] hover:text-[#1A1715] disabled:opacity-35 dark:border-white/12 dark:bg-white/[0.05] dark:text-white/75 dark:hover:text-white cursor-pointer"
+                    >
+                      {isRtl ? (
+                        <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                      ) : (
+                        <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                {dayCards.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-[#1A1715]/15 bg-[#FFFDF9]/65 px-4 py-5 text-center dark:border-white/12 dark:bg-black/30">
+                    <p className="text-xs font-medium text-[#1A1715] dark:text-white/85">
+                      {activePoint.reviewed > 0
+                        ? t.trailEmptyNoWordsTracked(activePoint.reviewed)
+                        : t.trailEmptyTitle}
+                    </p>
+                    {activePoint.reviewed === 0 && (
+                      <p className="mt-1 text-[11px] text-[#8A8177] dark:text-white/55">
+                        {t.trailEmptySub}
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <>
+                    {/* Filter Chips + Quick Review CTA */}
+                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap gap-1.5">
+                        {(
+                          [
+                            ['all', t.trailFilterAll],
+                            ['new', t.trailFilterNew],
+                            ['reviewed', t.trailFilterReviewed],
+                            ['mastered', t.trailFilterMastered],
+                            ['hard', t.trailFilterHard],
+                          ] as Array<[TrailFilterMode, string]>
+                        ).map(([mode, label]) => {
+                          if (mode !== 'all' && counts[mode] === 0) return null;
+                          const isActive = trailFilter === mode;
+                          return (
+                            <button
+                              key={mode}
+                              type="button"
+                              onClick={() => setTrailFilter(mode)}
+                              className={`tactile-btn-sm inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[10px] font-medium cursor-pointer ${
+                                isActive
+                                  ? 'border-[#B45309]/50 bg-[#FEF3C7] text-[#92400E] dark:border-[#fde047]/60 dark:bg-[#fde047]/15 dark:text-[#fef08a]'
+                                  : 'border-[#1A1715]/12 bg-[#FFFDF9] text-[#625B54] hover:text-[#1A1715] dark:border-white/12 dark:bg-white/[0.04] dark:text-white/75 dark:hover:text-white'
+                              }`}
+                            >
+                              <span>{label}</span>
+                              <span className="font-mono-nums opacity-75">{counts[mode]}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={filteredTrailCards.length === 0}
+                        onClick={() =>
+                          onStartDayReview(
+                            activePoint.fullLabel,
+                            filteredTrailCards.map((c) => c.id)
+                          )
+                        }
+                        className="tactile-btn inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#F59E0B] to-[#D97706] px-3 py-1.5 text-[11px] font-bold text-[#FFFDF9] hover:brightness-105 disabled:opacity-40 cursor-pointer dark:from-[#fef08a] dark:to-[#f59e0b] dark:text-black"
+                      >
+                        <Play className="h-3 w-3" aria-hidden="true" />
+                        <span>{t.trailQuickReviewBtn(filteredTrailCards.length)}</span>
+                      </button>
+                    </div>
+
+                    {/* Compact Word Cards Grid */}
+                    <div className="grid max-h-[290px] grid-cols-1 gap-2 overflow-y-auto pe-0.5 sm:grid-cols-2">
+                      {filteredTrailCards.map((card) => {
+                        const kind = classifyTrailCard(card);
+                        const meta = statusMeta(kind);
+                        const cleanPhon = sanitizePhonetic(card.phonetic);
+                        const isExpanded = expandedTrailCardId === card.id;
+
+                        return (
+                          <div
+                            key={card.id}
+                            className="rounded-xl border border-[#1A1715]/10 bg-[#FFFDF9] p-2.5 transition-colors hover:border-[#B45309]/35 dark:border-white/10 dark:bg-black/45 dark:hover:border-[#fde047]/35"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span
+                                    className={`h-2 w-2 shrink-0 rounded-full ${meta.dot}`}
+                                    title={meta.label}
+                                    aria-label={meta.label}
+                                  />
+                                  <span
+                                    dir="ltr"
+                                    className="truncate text-xs font-bold text-[#1A1715] dark:text-white"
+                                  >
+                                    {card.word}
+                                  </span>
+                                  {cleanPhon && (
+                                    <span
+                                      dir="ltr"
+                                      className="font-phonetic text-[10px] text-[#B45309] dark:text-[#fde047]/85"
+                                    >
+                                      {cleanPhon}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="mt-1">
+                                  <MeaningDisplay
+                                    meaning={card.meaning}
+                                    variant="library"
+                                    className="text-[11px] text-[#625B54] dark:text-white/80"
+                                  />
+                                </div>
+                                {card.category && (
+                                  <span className="mt-1.5 inline-block rounded-md bg-[#F1ECE1] px-1.5 py-0.5 text-[9.5px] font-medium text-[#625B54] dark:bg-white/[0.06] dark:text-white/65">
+                                    {formatCategoryName(card.category, lang)}
+                                  </span>
+                                )}
+                              </div>
+
+                              <div className="flex shrink-0 items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => speakWord(card.word)}
+                                  aria-label={t.pronounceAria}
+                                  className="tactile-btn-sm inline-flex h-7 w-7 items-center justify-center rounded-full border border-[#1A1715]/12 bg-[#F1ECE1]/70 text-[#1A1715]/80 hover:bg-[#E7DFCE] dark:border-white/12 dark:bg-white/[0.06] dark:text-white/80 dark:hover:bg-white/[0.14] cursor-pointer"
+                                >
+                                  <Volume2 className="h-3 w-3" aria-hidden="true" />
+                                </button>
+                                {(card.example ||
+                                  (card.synonyms && card.synonyms.length > 0) ||
+                                  (card.antonyms && card.antonyms.length > 0) ||
+                                  card.notes) && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setExpandedTrailCardId((prev) =>
+                                        prev === card.id ? null : card.id
+                                      )
+                                    }
+                                    aria-label={isExpanded ? t.trailShowLess : t.trailShowMore}
+                                    aria-expanded={isExpanded}
+                                    className="tactile-btn-sm inline-flex h-7 w-7 items-center justify-center rounded-full border border-[#1A1715]/12 bg-[#F1ECE1]/70 text-[#625B54] hover:text-[#1A1715] dark:border-white/12 dark:bg-white/[0.06] dark:text-white/65 dark:hover:text-white cursor-pointer"
+                                  >
+                                    {isExpanded ? (
+                                      <ChevronUp className="h-3 w-3" aria-hidden="true" />
+                                    ) : (
+                                      <ChevronDown className="h-3 w-3" aria-hidden="true" />
+                                    )}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+
+                            {isExpanded && (
+                              <div className="mt-2 space-y-1 border-t border-[#1A1715]/8 pt-2 text-[10.5px] dark:border-white/10">
+                                {card.example && (
+                                  <p dir="auto" className="italic text-[#625B54] dark:text-white/75">
+                                    {card.example}
+                                  </p>
+                                )}
+                                {card.synonyms && card.synonyms.length > 0 && (
+                                  <p dir="ltr" className="text-emerald-700 dark:text-emerald-300">
+                                    ≈ {card.synonyms.slice(0, 6).join(', ')}
+                                  </p>
+                                )}
+                                {card.antonyms && card.antonyms.length > 0 && (
+                                  <p dir="ltr" className="text-[#0369A1] dark:text-sky-300">
+                                    ≠ {card.antonyms.slice(0, 5).join(', ')}
+                                  </p>
+                                )}
+                                {card.notes && (
+                                  <p dir="auto" className="text-[#8A8177] dark:text-white/60">
+                                    {card.notes}
+                                  </p>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+              </div>
+            );
+          })()}
         </>
       )}
 

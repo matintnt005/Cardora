@@ -61,6 +61,7 @@ export interface DailyStudyRecord {
   extraNew: number;
   goalAtTime: number;
   mastered: number;
+  wordIds?: string[];
   updatedAt?: number;
 }
 
@@ -72,6 +73,7 @@ export interface DailyStudyMergeInput {
   extraNew: number;
   goalAtTime: number;
   mastered: number;
+  wordIds?: string[];
   updatedAt: number;
 }
 

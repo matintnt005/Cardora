@@ -33,6 +33,7 @@ import {
   type WorkspaceSnapshot,
 } from './lib/api';
 import type { CardMutableFields } from './lib/offlineDb';
+import { exportCardsAsPdf } from './lib/exportUtils';
 import {
   addBonusNewQuota,
   applyStudyPrefsToLocalStorage,
@@ -198,6 +199,7 @@ export default function App() {
   const [masteredOpen, setMasteredOpen] = useState(false);
   const [celebrating, setCelebrating] = useState(false);
   const [addingStarter, setAddingStarter] = useState(false);
+  const [pdfCards, setPdfCards] = useState<VocabCard[] | null>(null);
 
   const applyWorkspace = useCallback(
     (ws: WorkspaceSnapshot, options?: { preserveSelection?: boolean }) => {
@@ -499,7 +501,17 @@ export default function App() {
       void mergeStudyStats({ prefs: { heroDismissedDate: todayKey } });
     }
     setDueQueueRequestTick((n) => n + 1);
-    document.getElementById('study-section')?.scrollIntoView({ behavior: 'smooth' });
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        const el =
+          document.getElementById('flashcard-stage') ||
+          document.getElementById('study-section');
+        if (el) {
+          const y = Math.max(0, el.getBoundingClientRect().top + window.scrollY - 96);
+          window.scrollTo({ top: y, behavior: 'smooth' });
+        }
+      });
+    });
   }, [uid]);
 
   const handleChangeNewCardsPerDay = useCallback(
@@ -547,6 +559,7 @@ export default function App() {
           extraNew: rec.extraNew,
           goalAtTime: rec.goalAtTime,
           mastered: rec.mastered,
+          wordIds: rec.wordIds || [],
           updatedAt: rec.updatedAt || Date.now(),
         },
       ],
@@ -573,6 +586,7 @@ export default function App() {
         outcome,
         becameMastered,
         newCardsPerDay,
+        cardId: card.id,
       });
       setStudyStats(nextStats);
       if (becameMastered && optimisticList.filter((c) => !c.mastered).length === 0) {
@@ -625,6 +639,7 @@ export default function App() {
         outcome: 'known',
         becameMastered: !card.mastered,
         newCardsPerDay,
+        cardId: card.id,
       });
       setStudyStats(nextStats);
       if (optimisticList.filter((c) => !c.mastered).length === 0) {
@@ -861,9 +876,25 @@ export default function App() {
     [uid, cards, categories, lang]
   );
 
-  const handleExportPdf = useCallback(() => {
-    window.print();
-  }, []);
+  const handleExportPdf = useCallback(
+    (filteredCards: VocabCard[], filterSummary?: string) => {
+      const targetCards = filteredCards.length > 0 ? filteredCards : cards;
+      exportCardsAsPdf(targetCards, {
+        lang,
+        username,
+        filterSummary,
+        onFallbackPrint: () => {
+          setPdfCards(targetCards);
+          window.requestAnimationFrame(() => {
+            window.requestAnimationFrame(() => {
+              window.print();
+            });
+          });
+        },
+      });
+    },
+    [cards, lang, username]
+  );
 
   if (!authReady) {
     return <BootSkeleton />;
@@ -1002,7 +1033,7 @@ export default function App() {
         </main>
       )}
 
-      <PrintArea lang={lang} username={username} cards={cards} />
+      <PrintArea lang={lang} username={username} cards={pdfCards || cards} />
       <OfflineSyncIndicator lang={lang} onRetrySync={handleRetrySync} />
     </div>
   );

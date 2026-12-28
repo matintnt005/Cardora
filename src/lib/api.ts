@@ -597,6 +597,7 @@ export async function mergeStudyStats(payload: {
       extraNew: d.extraNew,
       goalAtTime: d.goalAtTime,
       mastered: d.mastered,
+      wordIds: d.wordIds || [],
       updatedAt: d.updatedAt,
     };
   }
