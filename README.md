@@ -226,7 +226,7 @@ Please review [SECURITY.md](SECURITY.md) for:
 2. Keep changes focused and preserve existing UI themes, images, and non-destructive DB/PWA behavior.
 3. Verify locally before opening a pull request:
    ```bash
-   bun install --frozen-lockfile
+   bun install
    bun run lint
    bun run build
    ```
