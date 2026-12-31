@@ -12,6 +12,8 @@ import {
   FileSpreadsheet,
   HelpCircle,
   Layers,
+  Lightbulb,
+  Link2,
   Loader2,
   Orbit,
   Pause,
@@ -45,6 +47,11 @@ import {
   type ParsedBulkEntry,
 } from '../lib/speechAndUtils';
 import { speakWord, stopAllAudio } from '../lib/audioController';
+import {
+  appendCollocationsToNotes,
+  CollocationsError,
+  fetchCollocations,
+} from '../lib/collocations';
 import {
   ALL_EXPORT_LEVELS,
   UNCATEGORIZED_KEY,
@@ -197,6 +204,10 @@ export const ManageTools = memo(function ManageTools({
   const [antonyms, setAntonyms] = useState<string[]>([]);
   const [antInput, setAntInput] = useState('');
   const [notes, setNotes] = useState('');
+  const [mnemonic, setMnemonic] = useState('');
+  const [addCollocStatus, setAddCollocStatus] = useState<
+    'idle' | 'loading' | 'added' | 'none' | 'offline' | 'error'
+  >('idle');
 
   const [formError, setFormError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
@@ -294,6 +305,10 @@ export const ManageTools = memo(function ManageTools({
   const [editAntonyms, setEditAntonyms] = useState<string[]>([]);
   const [editAntInput, setEditAntInput] = useState('');
   const [editNotes, setEditNotes] = useState('');
+  const [editMnemonic, setEditMnemonic] = useState('');
+  const [editCollocStatus, setEditCollocStatus] = useState<
+    'idle' | 'loading' | 'added' | 'none' | 'offline' | 'error'
+  >('idle');
   const [editError, setEditError] = useState<string | null>(null);
   const [editSaving, setEditSaving] = useState(false);
   const [editEnriching, setEditEnriching] = useState(false);
@@ -427,6 +442,7 @@ export const ManageTools = memo(function ManageTools({
     if (finalSyns.length) extras.synonyms = finalSyns;
     if (finalAnts.length) extras.antonyms = finalAnts;
     if (notes.trim()) extras.notes = notes.trim();
+    if (mnemonic.trim()) extras.mnemonic = mnemonic.trim().slice(0, 300);
 
     setAdding(true);
     try {
@@ -441,6 +457,8 @@ export const ManageTools = memo(function ManageTools({
       setAntonyms([]);
       setAntInput('');
       setNotes('');
+      setMnemonic('');
+      setAddCollocStatus('idle');
       setLookupData(null);
       setLookupError(null);
       setSelectedDictSyns([]);
@@ -844,6 +862,8 @@ export const ManageTools = memo(function ManageTools({
     setEditAntonyms(Array.isArray(card.antonyms) ? [...card.antonyms] : []);
     setEditAntInput('');
     setEditNotes(card.notes || '');
+    setEditMnemonic(card.mnemonic || '');
+    setEditCollocStatus('idle');
     setEditError(null);
     setEditEnrichMsg(null);
   }, []);
@@ -1010,6 +1030,7 @@ export const ManageTools = memo(function ManageTools({
         synonyms: finalSyns,
         antonyms: finalAnts,
         notes: editNotes.trim() || null,
+        mnemonic: editMnemonic.trim().slice(0, 300),
       });
       closeEditModal();
     } catch {
@@ -1017,6 +1038,47 @@ export const ManageTools = memo(function ManageTools({
     } finally {
       setEditSaving(false);
     }
+  };
+
+  const handleFetchCollocations = async (
+    targetWord: string,
+    getCurrentNotes: () => string,
+    applyNotes: (next: string) => void,
+    setStatus: (s: 'idle' | 'loading' | 'added' | 'none' | 'offline' | 'error') => void
+  ) => {
+    const clean = targetWord.trim();
+    if (!clean) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setStatus('offline');
+      window.setTimeout(() => {
+        if (!unmountedRef.current) setStatus('idle');
+      }, 2400);
+      return;
+    }
+    setStatus('loading');
+    try {
+      const list = await fetchCollocations(clean);
+      if (unmountedRef.current) return;
+      if (list.length === 0) {
+        setStatus('none');
+      } else {
+        applyNotes(appendCollocationsToNotes(getCurrentNotes(), list));
+        setStatus('added');
+      }
+    } catch (err) {
+      if (unmountedRef.current) return;
+      if (
+        err instanceof CollocationsError &&
+        err.message.toLowerCase().includes('network')
+      ) {
+        setStatus('offline');
+      } else {
+        setStatus('error');
+      }
+    }
+    window.setTimeout(() => {
+      if (!unmountedRef.current) setStatus('idle');
+    }, 2400);
   };
 
   const handleQuickEnrichRow = async (card: VocabCard) => {
@@ -2060,14 +2122,56 @@ export const ManageTools = memo(function ManageTools({
                   </div>
                 </div>
 
-                {/* Personal notes */}
+                {/* Personal notes + 1-click Collocations */}
                 <div>
-                  <label
-                    htmlFor="add-notes"
-                    className="mb-1 block text-[11px] text-[#625B54] dark:text-white/75"
-                  >
-                    {t.notesLabel}
-                  </label>
+                  <div className="mb-1 flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="add-notes"
+                      className="text-[11px] text-[#625B54] dark:text-white/75"
+                    >
+                      {t.notesLabel}
+                    </label>
+                    <button
+                      type="button"
+                      disabled={!word.trim() || addCollocStatus === 'loading'}
+                      onClick={() =>
+                        void handleFetchCollocations(
+                          word,
+                          () => notes,
+                          setNotes,
+                          setAddCollocStatus
+                        )
+                      }
+                      className={`tactile-btn-sm inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-medium transition-colors disabled:opacity-45 cursor-pointer ${
+                        addCollocStatus === 'added'
+                          ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-800 dark:border-emerald-400/40 dark:bg-emerald-400/15 dark:text-emerald-200'
+                          : addCollocStatus === 'offline' || addCollocStatus === 'error'
+                          ? 'border-amber-500/40 bg-amber-500/15 text-amber-800 dark:border-amber-400/40 dark:bg-amber-400/15 dark:text-amber-200'
+                          : 'border-[#1A1715]/15 bg-[#F1ECE1]/70 text-[#625B54] hover:border-[#B45309]/40 hover:text-[#B45309] dark:border-white/15 dark:bg-white/[0.05] dark:text-white/75 dark:hover:border-[#fde047]/40 dark:hover:text-[#fde047]'
+                      }`}
+                    >
+                      {addCollocStatus === 'loading' ? (
+                        <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                      ) : addCollocStatus === 'added' ? (
+                        <Check className="h-3 w-3" aria-hidden="true" />
+                      ) : (
+                        <Link2 className="h-3 w-3" aria-hidden="true" />
+                      )}
+                      <span>
+                        {addCollocStatus === 'loading'
+                          ? t.collocationsLoading
+                          : addCollocStatus === 'added'
+                          ? t.collocationsAdded
+                          : addCollocStatus === 'none'
+                          ? t.collocationsNone
+                          : addCollocStatus === 'offline'
+                          ? t.collocationsOffline
+                          : addCollocStatus === 'error'
+                          ? t.collocationsError
+                          : t.collocationsBtn}
+                      </span>
+                    </button>
+                  </div>
                   <textarea
                     id="add-notes"
                     rows={2}
@@ -2076,6 +2180,30 @@ export const ManageTools = memo(function ManageTools({
                     onChange={(e) => setNotes(e.target.value)}
                     placeholder={t.notesPlaceholder}
                     className="w-full resize-y rounded-lg border border-[#1A1715]/15 bg-[#FFFDF9] px-3 py-2 text-xs text-[#1A1715] placeholder:text-[#8A8177] focus:border-[#B45309] dark:border-white/20 dark:bg-black/60 dark:text-white dark:placeholder:text-white/45 dark:focus:border-[#facc15] focus:outline-none"
+                  />
+                </div>
+
+                {/* Optional Personal Memory Hook */}
+                <div>
+                  <label
+                    htmlFor="add-mnemonic"
+                    className="mb-1 flex items-center gap-1.5 text-[11px] text-[#625B54] dark:text-white/75"
+                  >
+                    <Lightbulb
+                      className="h-3 w-3 text-[#B45309] dark:text-[#fde047]"
+                      aria-hidden="true"
+                    />
+                    <span>{t.mnemonicLabel}</span>
+                  </label>
+                  <input
+                    id="add-mnemonic"
+                    type="text"
+                    dir="auto"
+                    maxLength={300}
+                    value={mnemonic}
+                    onChange={(e) => setMnemonic(e.target.value)}
+                    placeholder={t.mnemonicPlaceholder}
+                    className="w-full rounded-lg border border-[#1A1715]/15 bg-[#FFFDF9] px-3 py-1.5 text-xs text-[#1A1715] placeholder:text-[#8A8177] focus:border-[#B45309] dark:border-white/20 dark:bg-black/60 dark:text-white dark:placeholder:text-white/45 dark:focus:border-[#facc15] focus:outline-none"
                   />
                 </div>
               </div>
@@ -3450,12 +3578,54 @@ export const ManageTools = memo(function ManageTools({
               </div>
 
               <div>
-                <label
-                  htmlFor="edit-notes"
-                  className="mb-1 block text-[#625B54] dark:text-white/80"
-                >
-                  {t.notesLabel}
-                </label>
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="edit-notes"
+                    className="text-[#625B54] dark:text-white/80"
+                  >
+                    {t.notesLabel}
+                  </label>
+                  <button
+                    type="button"
+                    disabled={!editWord.trim() || editCollocStatus === 'loading'}
+                    onClick={() =>
+                      void handleFetchCollocations(
+                        editWord,
+                        () => editNotes,
+                        setEditNotes,
+                        setEditCollocStatus
+                      )
+                    }
+                    className={`tactile-btn-sm inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-medium transition-colors disabled:opacity-45 cursor-pointer ${
+                      editCollocStatus === 'added'
+                        ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-800 dark:border-emerald-400/40 dark:bg-emerald-400/15 dark:text-emerald-200'
+                        : editCollocStatus === 'offline' || editCollocStatus === 'error'
+                        ? 'border-amber-500/40 bg-amber-500/15 text-amber-800 dark:border-amber-400/40 dark:bg-amber-400/15 dark:text-amber-200'
+                        : 'border-[#1A1715]/16 bg-[#F1ECE1]/70 text-[#625B54] hover:border-[#B45309]/40 hover:text-[#B45309] dark:border-white/15 dark:bg-white/[0.06] dark:text-white/75 dark:hover:border-[#fde047]/40 dark:hover:text-[#fde047]'
+                    }`}
+                  >
+                    {editCollocStatus === 'loading' ? (
+                      <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                    ) : editCollocStatus === 'added' ? (
+                      <Check className="h-3 w-3" aria-hidden="true" />
+                    ) : (
+                      <Link2 className="h-3 w-3" aria-hidden="true" />
+                    )}
+                    <span>
+                      {editCollocStatus === 'loading'
+                        ? t.collocationsLoading
+                        : editCollocStatus === 'added'
+                        ? t.collocationsAdded
+                        : editCollocStatus === 'none'
+                        ? t.collocationsNone
+                        : editCollocStatus === 'offline'
+                        ? t.collocationsOffline
+                        : editCollocStatus === 'error'
+                        ? t.collocationsError
+                        : t.collocationsBtn}
+                    </span>
+                  </button>
+                </div>
                 <textarea
                   id="edit-notes"
                   rows={2}
@@ -3464,6 +3634,29 @@ export const ManageTools = memo(function ManageTools({
                   onChange={(e) => setEditNotes(e.target.value)}
                   placeholder={t.notesPlaceholder}
                   className="w-full resize-y rounded-xl border border-[#1A1715]/16 bg-[#F1ECE1]/60 px-3 py-2 text-xs text-[#1A1715] placeholder:text-[#8A8177] focus:border-[#B45309] dark:border-white/20 dark:bg-black/55 dark:text-white dark:placeholder:text-white/45 dark:focus:border-[#facc15] focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="edit-mnemonic"
+                  className="mb-1 flex items-center gap-1.5 text-[#625B54] dark:text-white/80"
+                >
+                  <Lightbulb
+                    className="h-3.5 w-3.5 text-[#B45309] dark:text-[#fde047]"
+                    aria-hidden="true"
+                  />
+                  <span>{t.mnemonicLabel}</span>
+                </label>
+                <input
+                  id="edit-mnemonic"
+                  type="text"
+                  dir="auto"
+                  maxLength={300}
+                  value={editMnemonic}
+                  onChange={(e) => setEditMnemonic(e.target.value)}
+                  placeholder={t.mnemonicPlaceholder}
+                  className="w-full rounded-xl border border-[#1A1715]/16 bg-[#F1ECE1]/60 px-3 py-2 text-xs text-[#1A1715] placeholder:text-[#8A8177] focus:border-[#B45309] dark:border-white/20 dark:bg-black/55 dark:text-white dark:placeholder:text-white/45 dark:focus:border-[#facc15] focus:outline-none"
                 />
               </div>
 

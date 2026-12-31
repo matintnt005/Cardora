@@ -1031,6 +1031,7 @@ export default function App() {
             onSrsReview={handleSrsReview}
             onAlreadyKnow={handleAlreadyKnow}
             onEditCard={handleRequestEditCard}
+            onUpdateCard={handleUpdateCard}
             studyStats={studyStats}
             newCardsPerDay={newCardsPerDay}
             onChangeNewCardsPerDay={handleChangeNewCardsPerDay}

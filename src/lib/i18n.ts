@@ -444,6 +444,42 @@ export interface Translations {
   trailStatusHard: string;
   trailShowLess: string;
   trailShowMore: string;
+  // Phase 3A: AI Study Pack, Nightly Audio Loop, Collocations, YouGlish, Cloze & Memory Hook
+  aiPackBtn: string;
+  aiPackTitle: string;
+  aiPackSubtitle: string;
+  aiPackTplStory: string;
+  aiPackTplGame: string;
+  aiPackTplVisual: string;
+  aiPackTplProduction: string;
+  aiPackTplDialogue: string;
+  aiPackCopyBtn: string;
+  aiPackCopied: string;
+  aiPackDownloadMd: string;
+  aiPackDownloadTxt: string;
+  aiPackPreviewShow: string;
+  aiPackPreviewHide: string;
+  listenLoopBtn: TranslationFn1;
+  listenLoopPause: string;
+  listenLoopResume: string;
+  listenLoopNext: string;
+  listenLoopStop: string;
+  listenLoopProgress: (cur: number, total: number, word: string) => string;
+  listenLoopRecallHint: string;
+  collocationsBtn: string;
+  collocationsLoading: string;
+  collocationsAdded: string;
+  collocationsNone: string;
+  collocationsOffline: string;
+  collocationsError: string;
+  youglishTooltip: string;
+  youglishShort: string;
+  clozeHideAria: string;
+  clozeShowAria: string;
+  clozeBlankTitle: string;
+  mnemonicLabel: string;
+  mnemonicPlaceholder: string;
+  mnemonicBadge: string;
 }
 
 export const translations: Record<Lang, Translations> = {
@@ -900,6 +936,41 @@ export const translations: Record<Lang, Translations> = {
     trailStatusHard: 'دشوار',
     trailShowLess: 'بستن جزئیات',
     trailShowMore: 'مشاهده جزئیات',
+    aiPackBtn: 'پکیج مطالعه AI',
+    aiPackTitle: 'پکیج مطالعه هوشمند AI',
+    aiPackSubtitle: 'یک قالب انتخاب کنید و در ChatGPT، Gemini یا Claude استفاده کنید',
+    aiPackTplStory: 'داستان کوتاه',
+    aiPackTplGame: 'بازی متنی',
+    aiPackTplVisual: 'تصویرسازی / کمیک',
+    aiPackTplProduction: 'مربی جمله‌سازی',
+    aiPackTplDialogue: 'مکالمه طبیعی',
+    aiPackCopyBtn: 'کپی پرامپت + کلمات',
+    aiPackCopied: 'کپی شد!',
+    aiPackDownloadMd: 'دانلود .md',
+    aiPackDownloadTxt: 'دانلود .txt',
+    aiPackPreviewShow: 'پیش‌نمایش پرامپت',
+    aiPackPreviewHide: 'بستن پیش‌نمایش',
+    listenLoopBtn: (n) => `گوش دادن (${n})`,
+    listenLoopPause: 'توقف موقت',
+    listenLoopResume: 'ادامه',
+    listenLoopNext: 'کلمه بعدی',
+    listenLoopStop: 'توقف',
+    listenLoopProgress: (cur, total, word) => `${cur} / ${total} · ${word}`,
+    listenLoopRecallHint: 'مکث برای یادآوری...',
+    collocationsBtn: '+ هم‌آیی‌ها',
+    collocationsLoading: 'در حال جستجو...',
+    collocationsAdded: 'اضافه شد',
+    collocationsNone: 'هم‌آیی یافت نشد',
+    collocationsOffline: 'برای دریافت هم‌آیی به اینترنت متصل شوید',
+    collocationsError: 'خطا در دریافت هم‌آیی‌ها',
+    youglishTooltip: 'شنیدن در ویدیوهای واقعی (YouGlish)',
+    youglishShort: 'YouGlish',
+    clozeHideAria: 'مخفی کردن کلمه در مثال',
+    clozeShowAria: 'نمایش کلمه در مثال',
+    clozeBlankTitle: 'برای نمایش کلمه لمس کنید',
+    mnemonicLabel: 'کد یادآور شخصی (اختیاری)',
+    mnemonicPlaceholder: 'سرنخ شخصی، هم‌آوایی یا تصویر ذهنی...',
+    mnemonicBadge: 'کد یادآور',
   },
   en: {
     brandName: 'Cardora',
@@ -1354,6 +1425,41 @@ export const translations: Record<Lang, Translations> = {
     trailStatusHard: 'Hard',
     trailShowLess: 'Hide details',
     trailShowMore: 'Quick peek',
+    aiPackBtn: 'AI Study Pack',
+    aiPackTitle: 'AI Study Pack',
+    aiPackSubtitle: 'Pick a template and paste into ChatGPT, Gemini, or Claude',
+    aiPackTplStory: 'Short Story',
+    aiPackTplGame: 'Text Game',
+    aiPackTplVisual: 'Visual / Comic',
+    aiPackTplProduction: 'Writing Coach',
+    aiPackTplDialogue: 'Dialogue',
+    aiPackCopyBtn: 'Copy Prompt + Words',
+    aiPackCopied: 'Copied!',
+    aiPackDownloadMd: 'Download .md',
+    aiPackDownloadTxt: 'Download .txt',
+    aiPackPreviewShow: 'Show prompt preview',
+    aiPackPreviewHide: 'Hide preview',
+    listenLoopBtn: (n) => `Listen (${n})`,
+    listenLoopPause: 'Pause',
+    listenLoopResume: 'Resume',
+    listenLoopNext: 'Next word',
+    listenLoopStop: 'Stop',
+    listenLoopProgress: (cur, total, word) => `${cur} / ${total} · ${word}`,
+    listenLoopRecallHint: 'Pause & recall...',
+    collocationsBtn: '+ Collocations',
+    collocationsLoading: 'Finding...',
+    collocationsAdded: 'Added',
+    collocationsNone: 'No collocations found',
+    collocationsOffline: 'Connect online to fetch collocations',
+    collocationsError: 'Could not fetch collocations',
+    youglishTooltip: 'Watch in real videos (YouGlish)',
+    youglishShort: 'YouGlish',
+    clozeHideAria: 'Hide word in example',
+    clozeShowAria: 'Reveal word in example',
+    clozeBlankTitle: 'Tap to reveal word',
+    mnemonicLabel: 'Memory hook (optional)',
+    mnemonicPlaceholder: 'Personal cue, rhyme, or visual link...',
+    mnemonicBadge: 'Memory hook',
   },
 };
 

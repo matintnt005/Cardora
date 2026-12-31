@@ -56,6 +56,16 @@ const MAX_SYNC_RETRIES = 5;
 let inMemoryBearerToken: string | null = null;
 let activeUid: string | null = null;
 let flushInFlight: Promise<WorkspaceSnapshot | null> | null = null;
+
+export function getAuthHeaders(): Record<string, string> {
+  const headers: Record<string, string> = {
+    'X-Requested-With': 'fetch',
+  };
+  if (inMemoryBearerToken) {
+    headers['Authorization'] = `Bearer ${inMemoryBearerToken}`;
+  }
+  return headers;
+}
 let workspaceFetchInFlight: Promise<{
   workspace: WorkspaceSnapshot | null;
   authExpired: boolean;
@@ -1037,6 +1047,7 @@ export async function addVocabCard(
       synonyms: extras?.synonyms ?? [],
       antonyms: extras?.antonyms ?? [],
       notes: extras?.notes ?? null,
+      mnemonic: extras?.mnemonic ?? '',
       updatedAt: payloadBody.updatedAt,
     };
     const next = await queueOfflineMutation(
@@ -1117,6 +1128,7 @@ export async function addVocabCardSingle(
       synonyms: extras?.synonyms ?? [],
       antonyms: extras?.antonyms ?? [],
       notes: extras?.notes ?? null,
+      mnemonic: extras?.mnemonic ?? '',
       updatedAt: payloadBody.updatedAt,
     };
     await queueOfflineMutation(
@@ -1190,6 +1202,7 @@ export async function bulkAddVocabCards(
       synonyms: it.synonyms ?? [],
       antonyms: it.antonyms ?? [],
       notes: it.notes ?? null,
+      mnemonic: it.mnemonic ?? '',
       updatedAt: it.updatedAt ?? now + idx,
     }));
     const next = await queueOfflineMutation(

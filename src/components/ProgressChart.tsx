@@ -1,20 +1,31 @@
-import { memo, useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   BarChart3,
   CalendarDays,
+  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  Copy,
+  Download,
   Flame,
   FolderKanban,
+  Headphones,
   History,
   Layers,
+  Lightbulb,
+  Pause,
   Play,
+  PlayCircle,
+  SkipForward,
+  Sparkles,
+  Square,
   Target,
   Trophy,
   Volume2,
+  X,
 } from 'lucide-react';
 import type { DailyStudyRecord, Lang, VocabCard } from '../types/vocab';
 import { formatCategoryName, translations } from '../lib/i18n';
@@ -23,12 +34,21 @@ import {
   toLocalDateKey,
 } from '../lib/speechAndUtils';
 import { speakWord, stopAllAudio } from '../lib/audioController';
+import {
+  AI_STUDY_PACK_TEMPLATES,
+  type AiPackTemplateId,
+  buildFullAiPrompt,
+  buildWordListMarkdown,
+  downloadWordListFile,
+} from '../lib/aiStudyPack';
 import { CardoraWheelSelect } from './CardoraWheelSelect';
 import { MeaningDisplay } from './MeaningPills';
 
 interface ProgressChartProps {
   lang: Lang;
   voiceGender?: 'female' | 'male';
+  accent?: 'US' | 'UK';
+  speechRate?: 1 | 0.75;
   hasCustomCategoryOrder?: boolean;
   cards: VocabCard[];
   categories: string[];
@@ -92,6 +112,8 @@ function formatFullDateLabel(date: Date): string {
 export const ProgressChart = memo(function ProgressChart({
   lang,
   voiceGender = 'female',
+  accent = 'US',
+  speechRate = 1,
   hasCustomCategoryOrder = false,
   cards,
   categories,
@@ -107,17 +129,234 @@ export const ProgressChart = memo(function ProgressChart({
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [trailFilter, setTrailFilter] = useState<TrailFilterMode>('all');
   const [expandedTrailCardId, setExpandedTrailCardId] = useState<string | null>(null);
+  const [showAiPack, setShowAiPack] = useState(false);
+  const [aiPackTemplate, setAiPackTemplate] = useState<AiPackTemplateId>('story');
+  const [aiPackPreviewOpen, setAiPackPreviewOpen] = useState(false);
+  const [aiPackCopied, setAiPackCopied] = useState(false);
+  const [audioLoopState, setAudioLoopState] = useState<{
+    active: boolean;
+    paused: boolean;
+    index: number;
+    total: number;
+    word: string;
+    cardId: string;
+    phase: 'speaking' | 'pausing';
+  }>({
+    active: false,
+    paused: false,
+    index: 0,
+    total: 0,
+    word: '',
+    cardId: '',
+    phase: 'speaking',
+  });
+  const copyTimerRef = useRef<number | null>(null);
+  const loopRunIdRef = useRef(0);
+  const loopPausedRef = useRef(false);
+  const loopSkipRequestedRef = useRef(false);
+  const loopSkipSignalRef = useRef<(() => void) | null>(null);
+  const loopResumeSignalRef = useRef<(() => void) | null>(null);
+  const loopTimerRef = useRef<number | null>(null);
+  const trailCardElsRef = useRef<Map<string, HTMLDivElement>>(new Map());
   const [categorySort, setCategorySort] = useState<CategorySortMode>(() =>
     hasCustomCategoryOrder ? 'custom' : 'most_words'
   );
   const [levelCategoryFilter, setLevelCategoryFilter] = useState<string>('__all__');
 
-  // Stop pronunciation when switching trail day, switching views, or unmounting
-  useEffect(() => {
-    return () => {
-      stopAllAudio();
+  const clearLoopTimer = () => {
+    if (loopTimerRef.current !== null) {
+      window.clearTimeout(loopTimerRef.current);
+      loopTimerRef.current = null;
+    }
+  };
+
+  const stopAudioLoop = () => {
+    loopRunIdRef.current += 1;
+    loopPausedRef.current = false;
+    loopSkipRequestedRef.current = false;
+    clearLoopTimer();
+    const skip = loopSkipSignalRef.current;
+    loopSkipSignalRef.current = null;
+    skip?.();
+    const resume = loopResumeSignalRef.current;
+    loopResumeSignalRef.current = null;
+    resume?.();
+    stopAllAudio();
+    setAudioLoopState({
+      active: false,
+      paused: false,
+      index: 0,
+      total: 0,
+      word: '',
+      cardId: '',
+      phase: 'speaking',
+    });
+  };
+
+  const startAudioLoop = (targetCards: VocabCard[]) => {
+    if (targetCards.length === 0) return;
+    const runId = ++loopRunIdRef.current;
+    loopPausedRef.current = false;
+    loopSkipRequestedRef.current = false;
+    clearLoopTimer();
+    loopSkipSignalRef.current?.();
+    loopSkipSignalRef.current = null;
+    loopResumeSignalRef.current?.();
+    loopResumeSignalRef.current = null;
+    stopAllAudio();
+
+    const waitWhilePaused = async (): Promise<boolean> => {
+      while (loopPausedRef.current && loopRunIdRef.current === runId) {
+        await new Promise<void>((resolve) => {
+          loopResumeSignalRef.current = resolve;
+        });
+      }
+      return loopRunIdRef.current === runId;
     };
-  }, [selectedKey, viewMode]);
+
+    const waitRecallPause = (ms: number): Promise<void> =>
+      new Promise<void>((resolve) => {
+        clearLoopTimer();
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          clearLoopTimer();
+          if (loopSkipSignalRef.current === finish) {
+            loopSkipSignalRef.current = null;
+          }
+          resolve();
+        };
+        loopSkipSignalRef.current = finish;
+        loopTimerRef.current = window.setTimeout(finish, ms);
+      });
+
+    void (async () => {
+      let idx = 0;
+      const targetAccent = accent === 'UK' ? 'uk' : 'us';
+
+      while (idx < targetCards.length) {
+        if (!(await waitWhilePaused())) return;
+        if (loopRunIdRef.current !== runId) return;
+
+        const card = targetCards[idx];
+        loopSkipRequestedRef.current = false;
+        setAudioLoopState({
+          active: true,
+          paused: false,
+          index: idx,
+          total: targetCards.length,
+          word: card.word,
+          cardId: card.id,
+          phase: 'speaking',
+        });
+
+        const rowEl = trailCardElsRef.current.get(card.id);
+        rowEl?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+
+        await speakWord(card.word, {
+          accent: targetAccent,
+          rate: speechRate,
+          voiceGender,
+        });
+
+        if (loopRunIdRef.current !== runId) return;
+
+        if (loopSkipRequestedRef.current) {
+          loopSkipRequestedRef.current = false;
+          idx += 1;
+          continue;
+        }
+
+        if (loopPausedRef.current) {
+          if (!(await waitWhilePaused())) return;
+          if (loopSkipRequestedRef.current) {
+            loopSkipRequestedRef.current = false;
+            idx += 1;
+          }
+          continue;
+        }
+
+        setAudioLoopState((prev) =>
+          prev.active && loopRunIdRef.current === runId
+            ? { ...prev, phase: 'pausing' }
+            : prev
+        );
+
+        await waitRecallPause(2500);
+        if (loopRunIdRef.current !== runId) return;
+
+        if (loopSkipRequestedRef.current) {
+          loopSkipRequestedRef.current = false;
+          idx += 1;
+          continue;
+        }
+
+        if (loopPausedRef.current) {
+          if (!(await waitWhilePaused())) return;
+        }
+
+        idx += 1;
+      }
+
+      if (loopRunIdRef.current === runId) {
+        setAudioLoopState({
+          active: false,
+          paused: false,
+          index: 0,
+          total: 0,
+          word: '',
+          cardId: '',
+          phase: 'speaking',
+        });
+      }
+    })();
+  };
+
+  const togglePauseAudioLoop = () => {
+    if (!audioLoopState.active) return;
+    if (!loopPausedRef.current) {
+      loopPausedRef.current = true;
+      clearLoopTimer();
+      const skip = loopSkipSignalRef.current;
+      loopSkipSignalRef.current = null;
+      skip?.();
+      stopAllAudio();
+      setAudioLoopState((prev) => ({ ...prev, paused: true }));
+    } else {
+      loopPausedRef.current = false;
+      setAudioLoopState((prev) => ({ ...prev, paused: false }));
+      const resume = loopResumeSignalRef.current;
+      loopResumeSignalRef.current = null;
+      resume?.();
+    }
+  };
+
+  const nextAudioLoopWord = () => {
+    if (!audioLoopState.active) return;
+    loopSkipRequestedRef.current = true;
+    loopPausedRef.current = false;
+    clearLoopTimer();
+    const resume = loopResumeSignalRef.current;
+    loopResumeSignalRef.current = null;
+    resume?.();
+    stopAllAudio();
+    const skip = loopSkipSignalRef.current;
+    loopSkipSignalRef.current = null;
+    skip?.();
+  };
+
+  // Stop pronunciation / nightly audio loop when switching trail day, filter, view, or unmounting
+  useEffect(() => {
+    setAiPackCopied(false);
+    return () => {
+      stopAudioLoop();
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, [selectedKey, viewMode, trailFilter]);
 
   // Keep level category filter valid if a category is deleted
   useEffect(() => {
@@ -1054,21 +1293,292 @@ export const ProgressChart = memo(function ProgressChart({
                         })}
                       </div>
 
-                      <button
-                        type="button"
-                        disabled={filteredTrailCards.length === 0}
-                        onClick={() =>
-                          onStartDayReview(
-                            activePoint.fullLabel,
-                            filteredTrailCards.map((c) => c.id)
-                          )
-                        }
-                        className="tactile-btn inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#F59E0B] to-[#D97706] px-3 py-1.5 text-[11px] font-bold text-[#FFFDF9] hover:brightness-105 disabled:opacity-40 cursor-pointer dark:from-[#fef08a] dark:to-[#f59e0b] dark:text-black"
-                      >
-                        <Play className="h-3 w-3" aria-hidden="true" />
-                        <span>{t.trailQuickReviewBtn(filteredTrailCards.length)}</span>
-                      </button>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={filteredTrailCards.length === 0}
+                          onClick={() => setShowAiPack((prev) => !prev)}
+                          className={`tactile-btn-sm inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-[11px] font-medium transition-colors disabled:opacity-40 cursor-pointer ${
+                            showAiPack
+                              ? 'border-[#B45309]/45 bg-[#FEF3C7]/85 text-[#92400E] dark:border-[#fde047]/45 dark:bg-[#fde047]/15 dark:text-[#fef08a]'
+                              : 'border-[#1A1715]/12 bg-[#FFFDF9] text-[#1A1715]/85 hover:border-[#B45309]/35 dark:border-white/12 dark:bg-white/[0.06] dark:text-white/85 dark:hover:border-white/25'
+                          }`}
+                        >
+                          <Sparkles className="h-3 w-3" aria-hidden="true" />
+                          <span>{t.aiPackBtn}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={filteredTrailCards.length === 0}
+                          onClick={() => {
+                            if (audioLoopState.active) {
+                              stopAudioLoop();
+                            } else {
+                              startAudioLoop(filteredTrailCards);
+                            }
+                          }}
+                          className={`tactile-btn-sm inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-[11px] font-medium transition-colors disabled:opacity-40 cursor-pointer ${
+                            audioLoopState.active
+                              ? 'border-[#B45309]/45 bg-[#FEF3C7]/85 text-[#92400E] dark:border-[#fde047]/45 dark:bg-[#fde047]/15 dark:text-[#fef08a]'
+                              : 'border-[#1A1715]/12 bg-[#FFFDF9] text-[#1A1715]/85 hover:border-[#B45309]/35 dark:border-white/12 dark:bg-white/[0.06] dark:text-white/85 dark:hover:border-white/25'
+                          }`}
+                        >
+                          <Headphones className="h-3 w-3" aria-hidden="true" />
+                          <span className="font-mono-nums">
+                            {t.listenLoopBtn(filteredTrailCards.length)}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={filteredTrailCards.length === 0}
+                          onClick={() =>
+                            onStartDayReview(
+                              activePoint.fullLabel,
+                              filteredTrailCards.map((c) => c.id)
+                            )
+                          }
+                          className="tactile-btn inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#F59E0B] to-[#D97706] px-3 py-1.5 text-[11px] font-bold text-[#FFFDF9] hover:brightness-105 disabled:opacity-40 cursor-pointer dark:from-[#fef08a] dark:to-[#f59e0b] dark:text-black"
+                        >
+                          <Play className="h-3 w-3" aria-hidden="true" />
+                          <span>{t.trailQuickReviewBtn(filteredTrailCards.length)}</span>
+                        </button>
+                      </div>
                     </div>
+
+                    {/* Expandable AI Study Pack Drawer */}
+                    {showAiPack && filteredTrailCards.length > 0 && (() => {
+                      const fullPrompt = buildFullAiPrompt(
+                        aiPackTemplate,
+                        filteredTrailCards,
+                        activePoint.fullLabel,
+                        lang
+                      );
+                      const wordListMd = buildWordListMarkdown(
+                        filteredTrailCards,
+                        activePoint.fullLabel
+                      );
+
+                      const tplLabels: Record<AiPackTemplateId, string> = {
+                        story: t.aiPackTplStory,
+                        game: t.aiPackTplGame,
+                        visual: t.aiPackTplVisual,
+                        production: t.aiPackTplProduction,
+                        dialogue: t.aiPackTplDialogue,
+                      };
+
+                      const handleCopyAiPack = async () => {
+                        let ok = false;
+                        try {
+                          if (navigator.clipboard?.writeText) {
+                            await navigator.clipboard.writeText(fullPrompt);
+                            ok = true;
+                          }
+                        } catch {
+                          ok = false;
+                        }
+                        if (!ok && typeof document !== 'undefined') {
+                          try {
+                            const ta = document.createElement('textarea');
+                            ta.value = fullPrompt;
+                            ta.setAttribute('readonly', '');
+                            ta.style.position = 'fixed';
+                            ta.style.opacity = '0';
+                            document.body.appendChild(ta);
+                            ta.select();
+                            ok = document.execCommand('copy');
+                            document.body.removeChild(ta);
+                          } catch {
+                            ok = false;
+                          }
+                        }
+                        if (ok) {
+                          setAiPackCopied(true);
+                          if (copyTimerRef.current !== null) {
+                            window.clearTimeout(copyTimerRef.current);
+                          }
+                          copyTimerRef.current = window.setTimeout(() => {
+                            setAiPackCopied(false);
+                            copyTimerRef.current = null;
+                          }, 2200);
+                        }
+                      };
+
+                      return (
+                        <div className="liquid-glass mb-3 rounded-xl border border-[#B45309]/25 p-3 dark:border-[#fde047]/25">
+                          <div className="mb-2 flex items-start justify-between gap-2">
+                            <div>
+                              <div className="flex items-center gap-1.5 text-xs font-semibold text-[#1A1715] dark:text-white">
+                                <Sparkles className="h-3.5 w-3.5 text-[#B45309] dark:text-[#fde047]" aria-hidden="true" />
+                                <span>{t.aiPackTitle}</span>
+                              </div>
+                              <p className="mt-0.5 text-[10.5px] text-[#625B54] dark:text-white/65">
+                                {t.aiPackSubtitle}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setShowAiPack(false)}
+                              aria-label={t.closeCard}
+                              className="tactile-btn-sm inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[#625B54] hover:bg-[#1A1715]/10 hover:text-[#1A1715] dark:text-white/60 dark:hover:bg-white/10 dark:hover:text-white cursor-pointer"
+                            >
+                              <X className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                          </div>
+
+                          {/* 5 Template Pills */}
+                          <div className="mb-2.5 flex flex-wrap gap-1.5">
+                            {AI_STUDY_PACK_TEMPLATES.map((tpl) => {
+                              const activeTpl = aiPackTemplate === tpl.id;
+                              return (
+                                <button
+                                  key={tpl.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setAiPackTemplate(tpl.id);
+                                    setAiPackCopied(false);
+                                  }}
+                                  className={`tactile-btn-sm rounded-full border px-2.5 py-1 text-[10.5px] font-medium transition-colors cursor-pointer ${
+                                    activeTpl
+                                      ? 'border-[#B45309]/55 bg-[#FEF3C7] text-[#92400E] font-semibold dark:border-[#fde047]/60 dark:bg-[#fde047]/20 dark:text-[#fef08a]'
+                                      : 'border-[#1A1715]/12 bg-[#FFFDF9]/80 text-[#625B54] hover:text-[#1A1715] dark:border-white/12 dark:bg-white/[0.05] dark:text-white/75 dark:hover:text-white'
+                                  }`}
+                                >
+                                  {tplLabels[tpl.id]}
+                                </button>
+                              );
+                            })}
+                          </div>
+
+                          {/* Prompt Preview Toggle & Box */}
+                          <div className="mb-2.5">
+                            <button
+                              type="button"
+                              onClick={() => setAiPackPreviewOpen((prev) => !prev)}
+                              className="inline-flex items-center gap-1 text-[10.5px] font-medium text-[#B45309] hover:underline dark:text-[#fde047] cursor-pointer"
+                            >
+                              {aiPackPreviewOpen ? (
+                                <ChevronUp className="h-3 w-3" aria-hidden="true" />
+                              ) : (
+                                <ChevronDown className="h-3 w-3" aria-hidden="true" />
+                              )}
+                              <span>
+                                {aiPackPreviewOpen ? t.aiPackPreviewHide : t.aiPackPreviewShow}
+                              </span>
+                            </button>
+                            {aiPackPreviewOpen && (
+                              <pre
+                                dir="auto"
+                                className="mt-1.5 max-h-44 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-[#1A1715]/10 bg-[#FFFDF9]/90 p-2.5 font-sans text-[10.5px] leading-relaxed text-[#1A1715]/85 dark:border-white/10 dark:bg-black/50 dark:text-white/80"
+                              >
+                                {fullPrompt}
+                              </pre>
+                            )}
+                          </div>
+
+                          {/* Copy + File Download Actions */}
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => void handleCopyAiPack()}
+                              className="tactile-btn-sm inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#F59E0B] to-[#D97706] px-3 py-1.5 text-[11px] font-bold text-[#FFFDF9] hover:brightness-105 cursor-pointer dark:from-[#fef08a] dark:to-[#f59e0b] dark:text-black"
+                            >
+                              {aiPackCopied ? (
+                                <Check className="h-3 w-3" aria-hidden="true" />
+                              ) : (
+                                <Copy className="h-3 w-3" aria-hidden="true" />
+                              )}
+                              <span>{aiPackCopied ? t.aiPackCopied : t.aiPackCopyBtn}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void downloadWordListFile(wordListMd, activePoint.fullLabel, 'md')
+                              }
+                              className="tactile-btn-sm inline-flex items-center gap-1.5 rounded-full border border-[#1A1715]/12 bg-[#FFFDF9] px-2.5 py-1.5 text-[10.5px] font-medium text-[#1A1715] hover:border-[#B45309]/40 dark:border-white/12 dark:bg-white/[0.06] dark:text-white/85 dark:hover:border-white/25 cursor-pointer"
+                            >
+                              <Download className="h-3 w-3" aria-hidden="true" />
+                              <span>{t.aiPackDownloadMd}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void downloadWordListFile(wordListMd, activePoint.fullLabel, 'txt')
+                              }
+                              className="tactile-btn-sm inline-flex items-center gap-1.5 rounded-full border border-[#1A1715]/12 bg-[#FFFDF9] px-2.5 py-1.5 text-[10.5px] font-medium text-[#1A1715] hover:border-[#B45309]/40 dark:border-white/12 dark:bg-white/[0.06] dark:text-white/85 dark:hover:border-white/25 cursor-pointer"
+                            >
+                              <Download className="h-3 w-3" aria-hidden="true" />
+                              <span>{t.aiPackDownloadTxt}</span>
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })()}
+
+                    {/* Nightly Hands-Free Audio Loop Mini-Bar */}
+                    {audioLoopState.active && (
+                      <div className="liquid-glass mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#B45309]/35 px-3 py-2 dark:border-[#fde047]/35">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span
+                            className={`h-2 w-2 shrink-0 rounded-full ${
+                              audioLoopState.paused
+                                ? 'bg-[#8A8177] dark:bg-white/40'
+                                : 'animate-pulse bg-[#D97706] dark:bg-[#fde047]'
+                            }`}
+                          />
+                          <span
+                            dir="ltr"
+                            className="truncate font-mono-nums text-[11px] font-semibold text-[#1A1715] dark:text-white"
+                          >
+                            {t.listenLoopProgress(
+                              audioLoopState.index + 1,
+                              audioLoopState.total,
+                              audioLoopState.word
+                            )}
+                          </span>
+                          {audioLoopState.phase === 'pausing' && !audioLoopState.paused && (
+                            <span className="hidden text-[10px] text-[#B45309] sm:inline dark:text-[#fde047]/80">
+                              · {t.listenLoopRecallHint}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={togglePauseAudioLoop}
+                            className="tactile-btn-sm inline-flex items-center gap-1 rounded-full border border-[#1A1715]/12 bg-[#FFFDF9] px-2.5 py-1 text-[10.5px] font-medium text-[#1A1715] hover:border-[#B45309]/40 dark:border-white/12 dark:bg-white/[0.08] dark:text-white/90 cursor-pointer"
+                          >
+                            {audioLoopState.paused ? (
+                              <Play className="h-3 w-3" aria-hidden="true" />
+                            ) : (
+                              <Pause className="h-3 w-3" aria-hidden="true" />
+                            )}
+                            <span>
+                              {audioLoopState.paused ? t.listenLoopResume : t.listenLoopPause}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={nextAudioLoopWord}
+                            aria-label={t.listenLoopNext}
+                            title={t.listenLoopNext}
+                            className="tactile-btn-sm inline-flex h-7 w-7 items-center justify-center rounded-full border border-[#1A1715]/12 bg-[#FFFDF9] text-[#1A1715] hover:border-[#B45309]/40 dark:border-white/12 dark:bg-white/[0.08] dark:text-white/90 cursor-pointer"
+                          >
+                            <SkipForward className="h-3 w-3" aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={stopAudioLoop}
+                            aria-label={t.listenLoopStop}
+                            title={t.listenLoopStop}
+                            className="tactile-btn-sm inline-flex h-7 w-7 items-center justify-center rounded-full border border-rose-500/25 bg-rose-500/10 text-rose-700 hover:bg-rose-500/20 dark:border-rose-400/25 dark:bg-rose-400/15 dark:text-rose-300 cursor-pointer"
+                          >
+                            <Square className="h-2.5 w-2.5 fill-current" aria-hidden="true" />
+                          </button>
+                        </div>
+                      </div>
+                    )}
 
                     {/* Compact Word Cards Grid */}
                     <div className="grid max-h-[290px] grid-cols-1 gap-2 overflow-y-auto pe-0.5 sm:grid-cols-2">
@@ -1077,11 +1587,27 @@ export const ProgressChart = memo(function ProgressChart({
                         const meta = statusMeta(kind);
                         const cleanPhon = sanitizePhonetic(card.phonetic);
                         const isExpanded = expandedTrailCardId === card.id;
+                        const isLoopHighlighted =
+                          audioLoopState.active && audioLoopState.cardId === card.id;
+                        const youglishUrl = `https://youglish.com/pronounce/${encodeURIComponent(
+                          card.word.trim()
+                        )}/english/${accent === 'UK' ? 'uk' : 'us'}`;
 
                         return (
                           <div
                             key={card.id}
-                            className="rounded-xl border border-[#1A1715]/10 bg-[#FFFDF9] p-2.5 transition-colors hover:border-[#B45309]/35 dark:border-white/10 dark:bg-black/45 dark:hover:border-[#fde047]/35"
+                            ref={(el) => {
+                              if (el) {
+                                trailCardElsRef.current.set(card.id, el);
+                              } else {
+                                trailCardElsRef.current.delete(card.id);
+                              }
+                            }}
+                            className={`rounded-xl border p-2.5 transition-colors ${
+                              isLoopHighlighted
+                                ? 'border-[#D97706] bg-[#FEF3C7]/45 ring-2 ring-[#D97706]/25 dark:border-[#fde047] dark:bg-[#fde047]/10 dark:ring-[#fde047]/25'
+                                : 'border-[#1A1715]/10 bg-[#FFFDF9] hover:border-[#B45309]/35 dark:border-white/10 dark:bg-black/45 dark:hover:border-[#fde047]/35'
+                            }`}
                           >
                             <div className="flex items-start justify-between gap-2">
                               <div className="min-w-0 flex-1">
@@ -1123,39 +1649,40 @@ export const ProgressChart = memo(function ProgressChart({
                               <div className="flex shrink-0 items-center gap-1">
                                 <button
                                   type="button"
-                                  onClick={() => speakWord(card.word, { voiceGender })}
+                                  onClick={() =>
+                                    speakWord(card.word, {
+                                      accent: accent === 'UK' ? 'uk' : 'us',
+                                      rate: speechRate,
+                                      voiceGender,
+                                    })
+                                  }
                                   aria-label={t.pronounceAria}
                                   className="tactile-btn-sm inline-flex h-7 w-7 items-center justify-center rounded-full border border-[#1A1715]/12 bg-[#F1ECE1]/70 text-[#1A1715]/80 hover:bg-[#E7DFCE] dark:border-white/12 dark:bg-white/[0.06] dark:text-white/80 dark:hover:bg-white/[0.14] cursor-pointer"
                                 >
                                   <Volume2 className="h-3 w-3" aria-hidden="true" />
                                 </button>
-                                {(card.example ||
-                                  (card.synonyms && card.synonyms.length > 0) ||
-                                  (card.antonyms && card.antonyms.length > 0) ||
-                                  card.notes) && (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setExpandedTrailCardId((prev) =>
-                                        prev === card.id ? null : card.id
-                                      )
-                                    }
-                                    aria-label={isExpanded ? t.trailShowLess : t.trailShowMore}
-                                    aria-expanded={isExpanded}
-                                    className="tactile-btn-sm inline-flex h-7 w-7 items-center justify-center rounded-full border border-[#1A1715]/12 bg-[#F1ECE1]/70 text-[#625B54] hover:text-[#1A1715] dark:border-white/12 dark:bg-white/[0.06] dark:text-white/65 dark:hover:text-white cursor-pointer"
-                                  >
-                                    {isExpanded ? (
-                                      <ChevronUp className="h-3 w-3" aria-hidden="true" />
-                                    ) : (
-                                      <ChevronDown className="h-3 w-3" aria-hidden="true" />
-                                    )}
-                                  </button>
-                                )}
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedTrailCardId((prev) =>
+                                      prev === card.id ? null : card.id
+                                    )
+                                  }
+                                  aria-label={isExpanded ? t.trailShowLess : t.trailShowMore}
+                                  aria-expanded={isExpanded}
+                                  className="tactile-btn-sm inline-flex h-7 w-7 items-center justify-center rounded-full border border-[#1A1715]/12 bg-[#F1ECE1]/70 text-[#625B54] hover:text-[#1A1715] dark:border-white/12 dark:bg-white/[0.06] dark:text-white/65 dark:hover:text-white cursor-pointer"
+                                >
+                                  {isExpanded ? (
+                                    <ChevronUp className="h-3 w-3" aria-hidden="true" />
+                                  ) : (
+                                    <ChevronDown className="h-3 w-3" aria-hidden="true" />
+                                  )}
+                                </button>
                               </div>
                             </div>
 
                             {isExpanded && (
-                              <div className="mt-2 space-y-1 border-t border-[#1A1715]/8 pt-2 text-[10.5px] dark:border-white/10">
+                              <div className="mt-2 space-y-1.5 border-t border-[#1A1715]/8 pt-2 text-[10.5px] dark:border-white/10">
                                 {card.example && (
                                   <p dir="auto" className="italic text-[#625B54] dark:text-white/75">
                                     {card.example}
@@ -1171,11 +1698,34 @@ export const ProgressChart = memo(function ProgressChart({
                                     ≠ {card.antonyms.slice(0, 5).join(', ')}
                                   </p>
                                 )}
+                                {card.mnemonic?.trim() && (
+                                  <p
+                                    dir="auto"
+                                    className="inline-flex items-start gap-1 rounded-md border border-[#B45309]/25 bg-[#FEF3C7]/60 px-1.5 py-1 text-[#92400E] dark:border-[#fde047]/25 dark:bg-[#fde047]/10 dark:text-[#fef08a]"
+                                  >
+                                    <Lightbulb className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
+                                    <span>{card.mnemonic.trim()}</span>
+                                  </p>
+                                )}
                                 {card.notes && (
                                   <p dir="auto" className="text-[#8A8177] dark:text-white/60">
                                     {card.notes}
                                   </p>
                                 )}
+                                <div className="pt-0.5">
+                                  <a
+                                    href={youglishUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    onClick={(e) => e.stopPropagation()}
+                                    title={t.youglishTooltip}
+                                    aria-label={t.youglishTooltip}
+                                    className="tactile-btn-sm inline-flex items-center gap-1 rounded-full border border-[#1A1715]/12 bg-[#F1ECE1]/70 px-2 py-0.5 text-[10px] font-medium text-[#625B54] hover:border-[#B45309]/35 hover:text-[#B45309] dark:border-white/12 dark:bg-white/[0.06] dark:text-white/70 dark:hover:border-[#fde047]/35 dark:hover:text-[#fde047]"
+                                  >
+                                    <PlayCircle className="h-3 w-3" aria-hidden="true" />
+                                    <span>{t.youglishShort}</span>
+                                  </a>
+                                </div>
                               </div>
                             )}
                           </div>

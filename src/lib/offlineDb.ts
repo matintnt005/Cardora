@@ -31,6 +31,7 @@ export type CardMutableFields = Partial<
     | 'synonyms'
     | 'antonyms'
     | 'notes'
+    | 'mnemonic'
     | 'updatedAt'
   >
 >;
@@ -55,6 +56,7 @@ export type QueuedAddCardItem = {
     | 'synonyms'
     | 'antonyms'
     | 'notes'
+    | 'mnemonic'
     | 'updatedAt'
   >
 >;
