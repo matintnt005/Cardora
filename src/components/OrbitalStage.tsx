@@ -17,7 +17,8 @@ import {
 } from '../types/vocab';
 import { formatCategoryName, translations } from '../lib/i18n';
 import { MeaningDisplay } from './MeaningPills';
-import { highlightWordInExample, sanitizePhonetic, speakWord } from '../lib/speechAndUtils';
+import { highlightWordInExample, sanitizePhonetic } from '../lib/speechAndUtils';
+import { speakWord, stopAllAudio } from '../lib/audioController';
 import heroArtworkSrc from '../assets/images/hero_mind_remaster_hd_1797351350653.jpg';
 
 // Faithful 8K photographic remaster of the user's original hero artwork (zero extra objects added)
@@ -306,7 +307,6 @@ function evaluateBrainToEyePath(
 
 interface OrbitalStageProps {
   lang: Lang;
-  onToggleLang: () => void;
   username: string;
   activeCards: VocabCard[];
   masteredCards: VocabCard[];
@@ -329,7 +329,6 @@ const MASTERED_WAVE_SIZE = 12;
 
 export const OrbitalStage = memo(function OrbitalStage({
   lang,
-  onToggleLang,
   username,
   activeCards,
   masteredCards,
@@ -396,6 +395,9 @@ export const OrbitalStage = memo(function OrbitalStage({
 
   useEffect(() => {
     expandedIdRef.current = expandedCardId;
+    return () => {
+      stopAllAudio();
+    };
   }, [expandedCardId]);
 
   useEffect(() => {
@@ -1222,9 +1224,9 @@ export const OrbitalStage = memo(function OrbitalStage({
                 </div>
               </div>
 
-              {/* Stream Pause/Resume + 3D Language Flip */}
-              <div className="flex items-center gap-2 sm:ms-3">
-                {activeCards.length > 0 && (
+              {/* Stream Pause/Resume */}
+              {activeCards.length > 0 && (
+                <div className="flex items-center sm:ms-3">
                   <button
                     type="button"
                     onClick={() => setIsPaused((p) => !p)}
@@ -1242,38 +1244,8 @@ export const OrbitalStage = memo(function OrbitalStage({
                       </>
                     )}
                   </button>
-                )}
-
-                <button
-                  type="button"
-                  onClick={onToggleLang}
-                  aria-label="Toggle language (EN / FA)"
-                  className="perspective-800 h-[28px] w-[50px] shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B45309] dark:focus-visible:ring-[#fde047] rounded-full"
-                >
-                  <div
-                    className={`relative h-full w-full preserve-3d transition-transform duration-500 ${
-                      lang === 'fa' ? 'rotate-y-180' : ''
-                    }`}
-                  >
-                    <span
-                      style={{ transform: 'translateZ(1px)' }}
-                      className={`backface-hidden absolute inset-0 flex items-center justify-center rounded-full border border-[#1A1715]/15 bg-[#1A1715]/[0.05] text-[10px] font-semibold tracking-wider text-[#1A1715] transition-[opacity] duration-75 dark:border-white/15 dark:bg-white/[0.06] dark:text-white ${
-                        lang === 'fa' ? 'opacity-0 delay-[180ms]' : 'opacity-100 delay-[180ms]'
-                      }`}
-                    >
-                      EN
-                    </span>
-                    <span
-                      style={{ transform: 'rotateY(180deg) translateZ(1px)' }}
-                      className={`backface-hidden absolute inset-0 flex items-center justify-center rounded-full border border-[#B45309]/35 bg-[#FEF3C7] text-[10px] font-semibold tracking-wider text-[#92400E] transition-[opacity] duration-75 dark:border-[#fde047]/35 dark:bg-white/[0.08] dark:text-[#fef08a] ${
-                        lang === 'fa' ? 'opacity-100 delay-[180ms]' : 'opacity-0 delay-[180ms]'
-                      }`}
-                    >
-                      FA
-                    </span>
-                  </div>
-                </button>
-              </div>
+                </div>
+              )}
             </div>
           </div>
 

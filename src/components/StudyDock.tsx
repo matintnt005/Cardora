@@ -22,6 +22,7 @@ import {
   Keyboard,
   Layers,
   ListChecks,
+  Pencil,
   Plus,
   RotateCcw,
   Settings2,
@@ -39,10 +40,10 @@ import {
   isCardNew,
   isCardScheduledDue,
   sanitizePhonetic,
-  speakWord,
   type NewCardsPerDay,
   type UserStudyStats,
 } from '../lib/speechAndUtils';
+import { speakWord, stopAllAudio } from '../lib/audioController';
 import { getYellowStageStyle } from './OrbitalStage';
 import { SectionErrorBoundary } from './SectionErrorBoundary';
 import { MeaningDisplay } from './MeaningPills';
@@ -89,6 +90,7 @@ interface StudyDockProps {
   onSelectCardId: (cardId: string | null) => void;
   onSrsReview: (card: VocabCard, outcome: 'pass' | 'again') => Promise<void>;
   onAlreadyKnow: (card: VocabCard) => Promise<void>;
+  onEditCard?: (card: VocabCard) => void;
   studyStats: UserStudyStats;
   newCardsPerDay: NewCardsPerDay;
   onChangeNewCardsPerDay: (value: NewCardsPerDay) => void;
@@ -134,6 +136,7 @@ export const StudyDock = memo(function StudyDock({
   onSelectCardId,
   onSrsReview,
   onAlreadyKnow,
+  onEditCard,
   studyStats,
   newCardsPerDay,
   onChangeNewCardsPerDay,
@@ -786,6 +789,13 @@ export const StudyDock = memo(function StudyDock({
     [currentCard, accent, speechRate]
   );
 
+  // Stop any playing audio when switching cards or unmounting
+  useEffect(() => {
+    return () => {
+      stopAllAudio();
+    };
+  }, [currentCard?.id]);
+
   // Auto-pronounce when word is revealed or card changes (if enabled)
   const lastSpokenKeyRef = useRef<string | null>(null);
   useEffect(() => {
@@ -1025,8 +1035,11 @@ export const StudyDock = memo(function StudyDock({
     if (!currentCard || !typedAnswer.trim()) return;
     const isMatch =
       typedAnswer.trim().toLowerCase() === currentCard.word.trim().toLowerCase();
-    setTypingStatus(isMatch ? 'correct' : 'incorrect');
+    const nextStatus: 'correct' | 'incorrect' = isMatch ? 'correct' : 'incorrect';
+    setTypingStatus(nextStatus);
     if (autoPronounce) {
+      // Mark key before calling speakCurrent so the auto-pronounce effect won't trigger a second playback
+      lastSpokenKeyRef.current = `${currentCard.id}:${studyMode}:${quizSubMode}:${flipped}:${nextStatus}`;
       speakCurrent(currentCard);
     }
   };
@@ -1920,9 +1933,27 @@ export const StudyDock = memo(function StudyDock({
                       : ''}
                   </span>
                 </span>
-                <span className="font-mono-nums font-semibold text-[#B45309] dark:text-[#fde047]">
-                  {reviewCount}/{MASTERY_THRESHOLD}
-                </span>
+                <div className="flex items-center gap-2">
+                  {onEditCard && (
+                    <button
+                      type="button"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onTouchStart={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onEditCard(currentCard);
+                      }}
+                      aria-label={t.editWordAria}
+                      title={t.editWordAria}
+                      className="tactile-btn-sm inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-transparent bg-[#1A1715]/[0.03] text-[#1A1715]/35 hover:border-[#B45309]/30 hover:bg-[#FEF3C7]/70 hover:text-[#B45309] dark:border-transparent dark:bg-white/[0.03] dark:text-white/35 dark:hover:border-[#facc15]/35 dark:hover:bg-white/[0.08] dark:hover:text-[#facc15] cursor-pointer"
+                    >
+                      <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  )}
+                  <span className="font-mono-nums font-semibold text-[#B45309] dark:text-[#fde047]">
+                    {reviewCount}/{MASTERY_THRESHOLD}
+                  </span>
+                </div>
               </div>
 
               {quizSubMode === 'typing' ? (
@@ -2149,22 +2180,41 @@ export const StudyDock = memo(function StudyDock({
                           : ''}
                       </span>
                     </span>
-                    {studyMode === 'flashcard' && (
-                      <button
-                        type="button"
-                        tabIndex={flipped ? -1 : 0}
-                        onPointerDown={(e) => e.stopPropagation()}
-                        onTouchStart={(e) => e.stopPropagation()}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          speakCurrent(currentCard);
-                        }}
-                        aria-label={t.pronounceAria}
-                        className="tactile-btn-sm inline-flex h-10 min-w-[40px] items-center justify-center rounded-full border border-[#1A1715]/14 bg-[#1A1715]/[0.05] px-2.5 text-[#1A1715] hover:bg-[#1A1715]/[0.1] cursor-pointer dark:border-white/20 dark:bg-white/[0.08] dark:text-white dark:hover:bg-white/[0.16]"
-                      >
-                        <Volume2 className="h-4 w-4" aria-hidden="true" />
-                      </button>
-                    )}
+                    <div className="flex items-center gap-1.5">
+                      {onEditCard && (
+                        <button
+                          type="button"
+                          tabIndex={flipped ? -1 : 0}
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onTouchStart={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onEditCard(currentCard);
+                          }}
+                          aria-label={t.editWordAria}
+                          title={t.editWordAria}
+                          className="tactile-btn-sm inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-transparent bg-[#1A1715]/[0.03] text-[#1A1715]/35 hover:border-[#B45309]/30 hover:bg-[#FEF3C7]/70 hover:text-[#B45309] dark:border-transparent dark:bg-white/[0.03] dark:text-white/35 dark:hover:border-[#facc15]/35 dark:hover:bg-white/[0.08] dark:hover:text-[#facc15] cursor-pointer"
+                        >
+                          <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      )}
+                      {studyMode === 'flashcard' && (
+                        <button
+                          type="button"
+                          tabIndex={flipped ? -1 : 0}
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onTouchStart={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            speakCurrent(currentCard);
+                          }}
+                          aria-label={t.pronounceAria}
+                          className="tactile-btn-sm inline-flex h-10 min-w-[40px] items-center justify-center rounded-full border border-[#1A1715]/14 bg-[#1A1715]/[0.05] px-2.5 text-[#1A1715] hover:bg-[#1A1715]/[0.1] cursor-pointer dark:border-white/20 dark:bg-white/[0.08] dark:text-white dark:hover:bg-white/[0.16]"
+                        >
+                          <Volume2 className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   {studyMode === 'flashcard' ? (
@@ -2218,12 +2268,29 @@ export const StudyDock = memo(function StudyDock({
                 <div
                   aria-hidden={!flipped}
                   style={{ transform: 'rotateY(180deg) translateZ(2px)' }}
-                  className={`backface-hidden absolute inset-0 flex flex-col justify-center overflow-y-auto rounded-2xl border border-[#B45309]/40 bg-[radial-gradient(120%_90%_at_80%_20%,rgba(217,119,6,0.12),transparent_58%),linear-gradient(150deg,#FFFDF9,#F4EEE2)] p-6 text-center shadow-[0_18px_42px_rgba(26,23,21,0.12)] transition-[opacity,visibility] duration-75 dark:border-[#f59e0b]/45 dark:bg-[radial-gradient(120%_90%_at_80%_20%,rgba(245,158,11,0.22),transparent_58%),linear-gradient(150deg,#14110b,#060608)] dark:shadow-[0_18px_48px_rgba(0,0,0,0.75)] ${
+                  className={`backface-hidden absolute inset-0 flex flex-col justify-center overflow-y-auto rounded-2xl border border-[#B45309]/40 bg-[radial-gradient(120%_90%_at_80%_20%,rgba(217,119,6,0.12),transparent_58%),linear-gradient(150deg,#FFFDF9,#F4EEE2)] p-6 pt-12 text-center shadow-[0_18px_42px_rgba(26,23,21,0.12)] transition-[opacity,visibility] duration-75 dark:border-[#f59e0b]/45 dark:bg-[radial-gradient(120%_90%_at_80%_20%,rgba(245,158,11,0.22),transparent_58%),linear-gradient(150deg,#14110b,#060608)] dark:shadow-[0_18px_48px_rgba(0,0,0,0.75)] ${
                     flipped
                       ? 'pointer-events-auto visible opacity-100 delay-[180ms]'
                       : 'pointer-events-none invisible opacity-0 delay-[180ms]'
                   }`}
                 >
+                  {onEditCard && (
+                    <button
+                      type="button"
+                      tabIndex={flipped ? 0 : -1}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onTouchStart={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onEditCard(currentCard);
+                      }}
+                      aria-label={t.editWordAria}
+                      title={t.editWordAria}
+                      className="tactile-btn-sm absolute top-3.5 end-4 z-10 inline-flex h-8 w-8 items-center justify-center rounded-full border border-transparent bg-[#1A1715]/[0.03] text-[#1A1715]/35 hover:border-[#B45309]/30 hover:bg-[#FEF3C7]/70 hover:text-[#B45309] dark:border-transparent dark:bg-white/[0.03] dark:text-white/35 dark:hover:border-[#facc15]/35 dark:hover:bg-white/[0.08] dark:hover:text-[#facc15] cursor-pointer"
+                    >
+                      <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  )}
                   {studyMode === 'flashcard' ? (
                     <>
                       <span className="mb-1 text-[11px] text-[#8A8177] dark:text-white/55">

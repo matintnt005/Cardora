@@ -40,9 +40,9 @@ import {
   needsEnrichment,
   parseBulkEntry,
   sanitizePhonetic,
-  speakWord,
   type ParsedBulkEntry,
 } from '../lib/speechAndUtils';
+import { speakWord, stopAllAudio } from '../lib/audioController';
 import {
   ALL_EXPORT_LEVELS,
   UNCATEGORIZED_KEY,
@@ -83,8 +83,13 @@ interface ManageToolsProps {
   onAutoCategorize: (
     onProgress: (done: number, total: number) => void
   ) => Promise<{ done: number; none: boolean }>;
-  onExportPdf: (filteredCards: VocabCard[], filterSummary?: string) => void;
+  onExportPdf: (
+    filteredCards: VocabCard[],
+    filterSummary?: string,
+    onProgress?: (current: number, total: number) => void
+  ) => Promise<void>;
   onFocusCard: (cardId: string) => void;
+  editCardRequest?: { cardId: string; tick: number } | null;
 }
 
 type StatusFilter = 'all' | 'due' | 'learning' | 'mastered' | 'hardest' | 'missing';
@@ -162,6 +167,7 @@ export const ManageTools = memo(function ManageTools({
   onAutoCategorize,
   onExportPdf,
   onFocusCard,
+  editCardRequest,
 }: ManageToolsProps) {
   const t = translations[lang];
 
@@ -257,6 +263,13 @@ export const ManageTools = memo(function ManageTools({
   const [exportPanelOpen, setExportPanelOpen] = useState(false);
   const [exportSelectedCats, setExportSelectedCats] = useState<'all' | string[]>('all');
   const [exportSelectedLevels, setExportSelectedLevels] = useState<'all' | ExportLevelKey[]>('all');
+  const [pdfExporting, setPdfExporting] = useState(false);
+  const [pdfProgress, setPdfProgress] = useState<{ current: number; total: number } | null>(null);
+
+  // Library highlight state for "Show in Library"
+  const [highlightedCardId, setHighlightedCardId] = useState<string | null>(null);
+  const highlightTimerRef = useRef<number | null>(null);
+  const lastHandledEditTickRef = useRef<number>(0);
 
   // Card Edit Modal state
   const [editingCard, setEditingCard] = useState<VocabCard | null>(null);
@@ -324,12 +337,17 @@ export const ManageTools = memo(function ManageTools({
     setNoExtraIds(loadNoExtraSet(uid));
   }, [uid]);
 
-  // Abort bulk enrich loop cleanly on unmount
+  // Abort bulk enrich loop and stop audio cleanly on unmount
   useEffect(() => {
     unmountedRef.current = false;
     return () => {
       unmountedRef.current = true;
       enrichAbortRef.current = true;
+      stopAllAudio();
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+        highlightTimerRef.current = null;
+      }
     };
   }, []);
 
@@ -338,11 +356,12 @@ export const ManageTools = memo(function ManageTools({
     setVisibleCount(INITIAL_VISIBLE_COUNT);
   }, [debouncedSearchQuery, libCategoryFilter, statusFilter, sortOption]);
 
-  // Close edit modal on Escape
+  // Close edit modal on Escape and stop any active audio
   useEffect(() => {
     if (!editingCard) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        stopAllAudio();
         setEditingCard(null);
       }
     };
@@ -797,7 +816,12 @@ export const ManageTools = memo(function ManageTools({
     }
   };
 
-  const openEditModal = (card: VocabCard) => {
+  const closeEditModal = useCallback(() => {
+    stopAllAudio();
+    setEditingCard(null);
+  }, []);
+
+  const openEditModal = useCallback((card: VocabCard) => {
     setEditingCard(card);
     setEditWord(card.word);
     setEditMeaning(card.meaning);
@@ -812,7 +836,82 @@ export const ManageTools = memo(function ManageTools({
     setEditNotes(card.notes || '');
     setEditError(null);
     setEditEnrichMsg(null);
-  };
+  }, []);
+
+  // Open Edit Card Modal directly when requested from active flashcard quick-edit button
+  useEffect(() => {
+    if (!editCardRequest || editCardRequest.tick <= lastHandledEditTickRef.current) return;
+    lastHandledEditTickRef.current = editCardRequest.tick;
+    const target = cards.find((c) => c.id === editCardRequest.cardId);
+    if (target) {
+      openEditModal(target);
+    }
+  }, [editCardRequest, cards, openEditModal]);
+
+  const handleShowInLibrary = useCallback(
+    (card: VocabCard) => {
+      stopAllAudio();
+      setEditingCard(null);
+
+      // Reset any restrictive category/status filters so the target card is guaranteed visible
+      const hiddenByCat =
+        (libCategoryFilter === '__nocat__' && Boolean(card.category)) ||
+        (libCategoryFilter !== '__all__' &&
+          libCategoryFilter !== '__nocat__' &&
+          card.category !== libCategoryFilter);
+      if (hiddenByCat) {
+        setLibCategoryFilter('__all__');
+      }
+
+      const hiddenByStatus =
+        (statusFilter === 'due' && !isCardDueForReview(card)) ||
+        (statusFilter === 'learning' && Boolean(card.mastered)) ||
+        (statusFilter === 'mastered' && !card.mastered) ||
+        (statusFilter === 'hardest' && (card.lapseCount || 0) <= 0) ||
+        (statusFilter === 'missing' && !isCardMissingDetails(card));
+      if (hiddenByStatus) {
+        setStatusFilter('all');
+      }
+
+      // Immediately sync both search inputs so the row appears without debounce delay
+      setSearchQuery(card.word);
+      setDebouncedSearchQuery(card.word);
+
+      setHighlightedCardId(card.id);
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+      highlightTimerRef.current = window.setTimeout(() => {
+        setHighlightedCardId((prev) => (prev === card.id ? null : prev));
+        highlightTimerRef.current = null;
+      }, 1800);
+
+      const scrollToRow = (attemptsLeft: number) => {
+        const nodes = document.querySelectorAll<HTMLElement>('#library-section [data-card-id]');
+        let match: HTMLElement | null = null;
+        for (const el of nodes) {
+          if (el.dataset.cardId === card.id) {
+            match = el;
+            break;
+          }
+        }
+        if (match) {
+          match.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        } else if (attemptsLeft > 0) {
+          window.setTimeout(() => scrollToRow(attemptsLeft - 1), 60);
+        } else {
+          document.getElementById('library-section')?.scrollIntoView({ behavior: 'smooth' });
+        }
+      };
+
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
+          scrollToRow(4);
+        });
+      });
+    },
+    [libCategoryFilter, statusFilter]
+  );
 
   const commitEditSyn = () => {
     const clean = editSynInput.trim();
@@ -902,7 +1001,7 @@ export const ManageTools = memo(function ManageTools({
         antonyms: finalAnts,
         notes: editNotes.trim() || null,
       });
-      setEditingCard(null);
+      closeEditModal();
     } catch {
       setEditError(t.errNeedBoth);
     } finally {
@@ -1424,7 +1523,7 @@ export const ManageTools = memo(function ManageTools({
                       <button
                         type="button"
                         onClick={() =>
-                          speakWord(word, { preferredAudioUrl: lookupData.audioUrl })
+                          speakWord(word, { audioUrl: lookupData.audioUrl || null })
                         }
                         aria-label={t.pronounceAria}
                         className="tactile-btn-sm inline-flex h-8 w-8 items-center justify-center rounded-full border border-[#1A1715]/15 bg-[#F1ECE1]/70 text-[#1A1715]/85 hover:bg-[#E7DFCE] hover:text-[#1A1715] dark:border-white/15 dark:bg-white/[0.06] dark:text-white/85 dark:hover:bg-white/[0.15] dark:hover:text-white cursor-pointer"
@@ -2593,13 +2692,38 @@ export const ManageTools = memo(function ManageTools({
 
               <button
                 type="button"
-                disabled={exportMatchedCards.length === 0}
-                onClick={() => onExportPdf(exportMatchedCards, exportFilterSummary)}
-                className="tactile-btn flex min-h-[40px] w-full items-center justify-center gap-2 rounded-full border border-[#B45309]/30 bg-[#FEF3C7]/85 py-2.5 text-xs font-semibold text-[#92400E] hover:bg-[#FDE68A]/90 dark:border-[#facc15]/30 dark:bg-[#facc15]/12 dark:text-[#fef08a] dark:hover:bg-[#facc15]/20 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                disabled={exportMatchedCards.length === 0 || pdfExporting}
+                onClick={async () => {
+                  if (pdfExporting || exportMatchedCards.length === 0) return;
+                  setPdfExporting(true);
+                  setPdfProgress(null);
+                  try {
+                    await onExportPdf(exportMatchedCards, exportFilterSummary, (cur, total) => {
+                      setPdfProgress({ current: cur, total });
+                    });
+                  } finally {
+                    setPdfExporting(false);
+                    setPdfProgress(null);
+                  }
+                }}
+                className="tactile-btn flex min-h-[40px] w-full items-center justify-center gap-2 rounded-full border border-[#B45309]/30 bg-[#FEF3C7]/85 py-2.5 text-xs font-semibold text-[#92400E] hover:bg-[#FDE68A]/90 dark:border-[#facc15]/30 dark:bg-[#facc15]/12 dark:text-[#fef08a] dark:hover:bg-[#facc15]/20 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
               >
-                <FileDown className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{t.exportPdf}</span>
-                <span className="font-mono-nums opacity-80">({exportMatchedCards.length})</span>
+                {pdfExporting ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    <span className="font-mono-nums">
+                      {pdfProgress
+                        ? t.generatingPdfProgress(pdfProgress.current, pdfProgress.total)
+                        : t.generatingPdf}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <FileDown className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{t.exportPdf}</span>
+                    <span className="font-mono-nums opacity-80">({exportMatchedCards.length})</span>
+                  </>
+                )}
               </button>
 
               <div className="grid grid-cols-2 gap-2">
@@ -2726,7 +2850,12 @@ export const ManageTools = memo(function ManageTools({
                       return (
                         <div
                           key={card.id}
-                          className="group flex items-center justify-between gap-2.5 py-3"
+                          data-card-id={card.id}
+                          className={`group flex items-center justify-between gap-2.5 py-3 transition-all duration-300 ${
+                            highlightedCardId === card.id
+                              ? 'rounded-xl bg-[#FEF3C7]/45 px-2 -mx-2 ring-2 ring-[#B45309]/55 dark:bg-[#facc15]/10 dark:ring-[#facc15]/55'
+                              : ''
+                          }`}
                         >
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -2905,7 +3034,7 @@ export const ManageTools = memo(function ManageTools({
           aria-label={t.editCardTitle}
           onClick={(e) => {
             if (e.target === e.currentTarget) {
-              setEditingCard(null);
+              closeEditModal();
             }
           }}
           className="fixed inset-0 z-50 flex items-center justify-center bg-[#1A1715]/45 dark:bg-black/75 p-4 pt-[calc(1rem+env(safe-area-inset-top))] pb-[calc(1rem+env(safe-area-inset-bottom))] backdrop-blur-sm"
@@ -2915,14 +3044,24 @@ export const ManageTools = memo(function ManageTools({
               <h3 className="text-base font-semibold text-[#1A1715] dark:text-white">
                 {t.editCardTitle}
               </h3>
-              <button
-                type="button"
-                onClick={() => setEditingCard(null)}
-                aria-label={t.closeCard}
-                className="tactile-btn-sm inline-flex h-9 w-9 items-center justify-center rounded-full text-[#625B54] hover:bg-[#1A1715]/[0.06] hover:text-[#1A1715] dark:text-white/75 dark:hover:bg-white/10 dark:hover:text-white cursor-pointer"
-              >
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => handleShowInLibrary(editingCard)}
+                  className="tactile-btn-sm inline-flex items-center gap-1.5 rounded-full border border-[#1A1715]/12 bg-transparent px-3 py-1.5 text-[11px] font-medium text-[#625B54] hover:border-[#B45309]/35 hover:bg-[#FEF3C7]/60 hover:text-[#92400E] dark:border-white/12 dark:bg-transparent dark:text-white/70 dark:hover:border-[#facc15]/35 dark:hover:bg-[#facc15]/10 dark:hover:text-[#fef08a] cursor-pointer whitespace-nowrap"
+                >
+                  <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{t.showInLibrary}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={closeEditModal}
+                  aria-label={t.closeCard}
+                  className="tactile-btn-sm inline-flex h-9 w-9 items-center justify-center rounded-full text-[#625B54] hover:bg-[#1A1715]/[0.06] hover:text-[#1A1715] dark:text-white/75 dark:hover:bg-white/10 dark:hover:text-white cursor-pointer"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
             </div>
 
             <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 sm:px-6">
@@ -3215,7 +3354,7 @@ export const ManageTools = memo(function ManageTools({
               </button>
               <button
                 type="button"
-                onClick={() => setEditingCard(null)}
+                onClick={closeEditModal}
                 className="tactile-btn min-h-[42px] flex-1 rounded-full border border-[#1A1715]/16 bg-[#F1ECE1]/70 py-2 text-xs font-medium text-[#1A1715] hover:bg-[#E7DFCE] dark:border-white/20 dark:bg-white/[0.05] dark:text-white dark:hover:bg-white/[0.1] cursor-pointer"
               >
                 {t.cancel}

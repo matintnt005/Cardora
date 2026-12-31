@@ -1,6 +1,7 @@
 import { memo, useEffect, useState } from 'react';
 import { GraduationCap, RotateCcw, X } from 'lucide-react';
 import type { Lang, VocabCard } from '../types/vocab';
+import { stopAllAudio } from '../lib/audioController';
 import { translations } from '../lib/i18n';
 
 interface MasteredModalProps {
@@ -24,13 +25,19 @@ export const MasteredModal = memo(function MasteredModal({
   const [busyId, setBusyId] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      stopAllAudio();
+      return;
+    }
     setVisibleCount(INITIAL_VISIBLE);
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      stopAllAudio();
+    };
   }, [open, onClose]);
 
   if (!open) return null;
