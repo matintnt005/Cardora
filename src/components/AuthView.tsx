@@ -13,6 +13,7 @@ import {
   type PortraitExpression,
 } from './TransparentPortrait';
 import { AccountRecoveryModal, PostSignupKeyModal } from './AuthRecoveryModals';
+import { InfinityTagline } from './InfinityTagline';
 
 const LOGIN_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
@@ -897,13 +898,10 @@ export function AuthView({
         {/* Left/Visual Showcase: Gold-and-Blue Transparent Cutout Portrait (closes eyes on password!) + Preview Orbit */}
         <div className="flex flex-col items-center lg:col-span-7">
           <div className="mx-auto max-w-xl text-center">
-            <h1
-              dir="ltr"
-              className="font-instrument text-balance text-4xl leading-[1.06] tracking-tight text-[#1A1715] sm:text-5xl md:text-6xl dark:text-white"
-            >
-              Keep WORDS in here and in your{' '}
-              <em className="italic text-[#B45309] dark:text-[#fef08a]">mind</em>
-            </h1>
+            <InfinityTagline
+              variant="auth"
+              playOnceKey="cardora_infinity_auth_played"
+            />
             <p className="mt-3 text-sm leading-relaxed text-[#625B54] dark:text-white/60">
               {t.authHeroSubtitle}
             </p>

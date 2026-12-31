@@ -19,12 +19,18 @@ import {
   CheckCheck,
   ChevronLeft,
   ChevronRight,
+  Eye,
+  EyeOff,
   Flame,
   HelpCircle,
   Keyboard,
   Layers,
+  Lightbulb,
+  Link2,
   ListChecks,
+  Loader2,
   Pencil,
+  PlayCircle,
   Plus,
   RotateCcw,
   Settings2,
@@ -38,7 +44,6 @@ import { formatCategoryName, translations } from '../lib/i18n';
 import {
   NEW_CARDS_PER_DAY_OPTIONS,
   categoryHue,
-  highlightWordInExample,
   isCardNew,
   isCardScheduledDue,
   sanitizePhonetic,
@@ -46,6 +51,12 @@ import {
   type UserStudyStats,
 } from '../lib/speechAndUtils';
 import { speakWord, stopAllAudio } from '../lib/audioController';
+import {
+  appendCollocationsToNotes,
+  CollocationsError,
+  fetchCollocations,
+} from '../lib/collocations';
+import type { CardMutableFields } from '../lib/offlineDb';
 import { getYellowStageStyle } from './OrbitalStage';
 import { SectionErrorBoundary } from './SectionErrorBoundary';
 import { MeaningDisplay } from './MeaningPills';
@@ -97,6 +108,7 @@ interface StudyDockProps {
   onSrsReview: (card: VocabCard, outcome: 'pass' | 'again') => Promise<void>;
   onAlreadyKnow: (card: VocabCard) => Promise<void>;
   onEditCard?: (card: VocabCard) => void;
+  onUpdateCard?: (cardId: string, patch: CardMutableFields) => Promise<void>;
   studyStats: UserStudyStats;
   newCardsPerDay: NewCardsPerDay;
   onChangeNewCardsPerDay: (value: NewCardsPerDay) => void;
@@ -104,6 +116,33 @@ interface StudyDockProps {
   onLearnMoreNew: (delta?: number) => void;
   dueQueueRequestTick: number;
   focusRequest: { cardId: string; tick: number } | null;
+}
+
+function splitExampleForCloze(
+  example: string,
+  word: string
+): Array<{ text: string; match: boolean }> {
+  const cleanWord = word.trim();
+  if (!example || !cleanWord) {
+    return [{ text: example, match: false }];
+  }
+  const escaped = cleanWord.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const startBoundary = /^[A-Za-z0-9]/.test(cleanWord) ? '\\b' : '';
+  const endBoundary = /[A-Za-z0-9]$/.test(cleanWord) ? '\\b' : '';
+  const regex = new RegExp(
+    `(${startBoundary}${escaped}(?:s|es|ed|ing|ly)?${endBoundary})`,
+    'gi'
+  );
+  const parts = example.split(regex);
+  if (parts.length <= 1) {
+    return [{ text: example, match: false }];
+  }
+  return parts
+    .filter((p) => p.length > 0)
+    .map((part, idx) => ({
+      text: part,
+      match: idx % 2 === 1,
+    }));
 }
 
 function hashNumber(str: string): number {
@@ -190,6 +229,7 @@ export const StudyDock = memo(function StudyDock({
   onSrsReview,
   onAlreadyKnow,
   onEditCard,
+  onUpdateCard,
   studyStats,
   newCardsPerDay,
   onChangeNewCardsPerDay,
@@ -316,6 +356,11 @@ export const StudyDock = memo(function StudyDock({
 
   // Interactive Card State
   const [flipped, setFlipped] = useState(false);
+  const [clozeMasked, setClozeMasked] = useState(false);
+  const [collocStatus, setCollocStatus] = useState<
+    'idle' | 'loading' | 'added' | 'none' | 'offline' | 'error'
+  >('idle');
+  const collocTimerRef = useRef<number | null>(null);
   const [graduating, setGraduating] = useState(false);
   const [busyReview, setBusyReview] = useState(false);
 
@@ -868,8 +913,14 @@ export const StudyDock = memo(function StudyDock({
     [currentCard, accent, speechRate, voiceGender]
   );
 
-  // Stop any playing audio when switching cards or unmounting
+  // Stop any playing audio and reset card-local Cloze/Collocation status when switching cards or unmounting
   useEffect(() => {
+    setClozeMasked(false);
+    setCollocStatus('idle');
+    if (collocTimerRef.current !== null) {
+      window.clearTimeout(collocTimerRef.current);
+      collocTimerRef.current = null;
+    }
     return () => {
       stopAllAudio();
     };
@@ -1192,75 +1243,240 @@ export const StudyDock = memo(function StudyDock({
       ? t.noCategory
       : formatCategoryName(activeCategory, lang);
 
-  const renderRichBackDetails = (card: VocabCard) => (
-    <div className="mt-2.5 w-full space-y-2 text-center">
-      {(card.phonetic || card.partOfSpeech) && (
-        <div
-          dir="ltr"
-          className="flex flex-wrap items-center justify-center gap-2 text-xs text-[#625B54] dark:text-white/75"
-        >
-          {sanitizePhonetic(card.phonetic) && (
-            <span className="font-phonetic text-[#B45309] dark:text-[#fde047]">
-              {sanitizePhonetic(card.phonetic)}
-            </span>
+  const handleFetchCollocationsForCard = async (card: VocabCard) => {
+    if (!onUpdateCard || collocStatus === 'loading') return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setCollocStatus('offline');
+      return;
+    }
+    const targetId = card.id;
+    setCollocStatus('loading');
+    try {
+      const list = await fetchCollocations(card.word);
+      if (currentCard?.id !== targetId) return;
+      if (list.length === 0) {
+        setCollocStatus('none');
+      } else {
+        const nextNotes = appendCollocationsToNotes(card.notes || '', list);
+        await onUpdateCard(card.id, { notes: nextNotes });
+        if (currentCard?.id !== targetId) return;
+        setCollocStatus('added');
+      }
+    } catch (err) {
+      if (currentCard?.id !== targetId) return;
+      if (
+        err instanceof CollocationsError &&
+        err.message.toLowerCase().includes('network')
+      ) {
+        setCollocStatus('offline');
+      } else {
+        setCollocStatus('error');
+      }
+    }
+    if (collocTimerRef.current !== null) {
+      window.clearTimeout(collocTimerRef.current);
+    }
+    collocTimerRef.current = window.setTimeout(() => {
+      setCollocStatus('idle');
+      collocTimerRef.current = null;
+    }, 2400);
+  };
+
+  const renderRichBackDetails = (card: VocabCard) => {
+    const cleanWord = card.word.trim();
+    const youglishUrl = `https://youglish.com/pronounce/${encodeURIComponent(
+      cleanWord
+    )}/english/${accent === 'UK' ? 'uk' : 'us'}`;
+    const exampleChunks = card.example
+      ? splitExampleForCloze(card.example, card.word)
+      : [];
+
+    return (
+      <div className="mt-2.5 w-full space-y-2 text-center">
+        {(card.phonetic || card.partOfSpeech) && (
+          <div
+            dir="ltr"
+            className="flex flex-wrap items-center justify-center gap-2 text-xs text-[#625B54] dark:text-white/75"
+          >
+            {sanitizePhonetic(card.phonetic) && (
+              <span className="font-phonetic text-[#B45309] dark:text-[#fde047]">
+                {sanitizePhonetic(card.phonetic)}
+              </span>
+            )}
+            {card.phonetic && card.partOfSpeech && (
+              <span aria-hidden="true" className="text-[#1A1715]/30 dark:text-white/30">
+                ·
+              </span>
+            )}
+            {card.partOfSpeech && (
+              <span className="text-[#625B54] dark:text-white/70">{card.partOfSpeech}</span>
+            )}
+          </div>
+        )}
+
+        {card.example && (
+          <div className="mx-auto flex max-w-md items-start justify-center gap-1.5">
+            <p
+              dir="auto"
+              className="text-xs leading-relaxed text-[#625B54] italic dark:text-white/85"
+            >
+              “
+              {exampleChunks.map((chunk, i) =>
+                chunk.match ? (
+                  clozeMasked ? (
+                    <button
+                      key={i}
+                      type="button"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onTouchStart={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setClozeMasked(false);
+                      }}
+                      title={t.clozeBlankTitle}
+                      aria-label={t.clozeShowAria}
+                      className="mx-0.5 inline-flex items-center rounded border border-[#D97706]/50 bg-[#FEF3C7]/75 px-1.5 py-0 font-mono text-[11px] font-bold not-italic text-[#92400E] hover:bg-[#FDE68A] dark:border-[#fde047]/45 dark:bg-[#fde047]/15 dark:text-[#fef08a] dark:hover:bg-[#fde047]/25 cursor-pointer"
+                    >
+                      _____
+                    </button>
+                  ) : (
+                    <span
+                      key={i}
+                      className="font-semibold not-italic text-[#92400E] underline decoration-[#D97706]/60 underline-offset-2 dark:text-[#fef08a] dark:decoration-[#facc15]/60"
+                    >
+                      {chunk.text}
+                    </span>
+                  )
+                ) : (
+                  <span key={i}>{chunk.text}</span>
+                )
+              )}
+              ”
+            </p>
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onTouchStart={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                setClozeMasked((prev) => !prev);
+              }}
+              aria-label={clozeMasked ? t.clozeShowAria : t.clozeHideAria}
+              title={clozeMasked ? t.clozeShowAria : t.clozeHideAria}
+              aria-pressed={clozeMasked}
+              className={`tactile-btn-sm mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border transition-colors cursor-pointer ${
+                clozeMasked
+                  ? 'border-[#B45309]/45 bg-[#FEF3C7]/85 text-[#92400E] dark:border-[#fde047]/45 dark:bg-[#fde047]/15 dark:text-[#fef08a]'
+                  : 'border-[#1A1715]/10 bg-[#1A1715]/[0.04] text-[#625B54] hover:text-[#1A1715] dark:border-white/10 dark:bg-white/[0.05] dark:text-white/60 dark:hover:text-white'
+              }`}
+            >
+              {clozeMasked ? (
+                <Eye className="h-3 w-3" aria-hidden="true" />
+              ) : (
+                <EyeOff className="h-3 w-3" aria-hidden="true" />
+              )}
+            </button>
+          </div>
+        )}
+
+        {card.synonyms && card.synonyms.length > 0 && (
+          <p dir="ltr" className="text-[11px] text-[#92400E] dark:text-[#fde047]/90">
+            <span className="text-[#8A8177] dark:text-white/55">{t.synonyms}: </span>
+            {card.synonyms.slice(0, 6).join(', ')}
+          </p>
+        )}
+
+        {card.antonyms && card.antonyms.length > 0 && (
+          <p dir="ltr" className="text-[11px] text-[#0369A1] dark:text-sky-300/90">
+            <span className="text-[#8A8177] dark:text-white/55">{t.antonymsLabel}: </span>
+            {card.antonyms.slice(0, 4).join(', ')}
+          </p>
+        )}
+
+        {card.mnemonic?.trim() && (
+          <div
+            dir="auto"
+            className="liquid-glass mx-auto flex max-w-md items-start justify-center gap-1.5 rounded-lg border border-[#B45309]/30 bg-[#FEF3C7]/55 px-3 py-1.5 text-[11px] text-[#92400E] dark:border-[#fde047]/30 dark:bg-[#fde047]/10 dark:text-[#fef08a]"
+          >
+            <Lightbulb
+              className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#B45309] dark:text-[#fde047]"
+              aria-hidden="true"
+            />
+            <span className="leading-relaxed">{card.mnemonic.trim()}</span>
+          </div>
+        )}
+
+        {card.notes && (
+          <p
+            dir="auto"
+            className="mx-auto max-w-md rounded-lg border border-[#1A1715]/10 bg-[#1A1715]/[0.04] px-3 py-1.5 text-[11px] text-[#625B54] dark:border-white/10 dark:bg-white/[0.04] dark:text-white/80"
+          >
+            {card.notes}
+          </p>
+        )}
+
+        {/* Quiet secondary utilities: YouGlish + 1-Click Collocations */}
+        <div className="flex flex-wrap items-center justify-center gap-1.5 pt-0.5">
+          {cleanWord && (
+            <a
+              href={youglishUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onPointerDown={(e) => e.stopPropagation()}
+              onTouchStart={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
+              title={t.youglishTooltip}
+              aria-label={t.youglishTooltip}
+              className="tactile-btn-sm inline-flex items-center gap-1 rounded-full border border-[#1A1715]/10 bg-[#1A1715]/[0.03] px-2.5 py-1 text-[10px] font-medium text-[#625B54] hover:border-[#B45309]/35 hover:text-[#B45309] dark:border-white/10 dark:bg-white/[0.04] dark:text-white/65 dark:hover:border-[#fde047]/35 dark:hover:text-[#fde047]"
+            >
+              <PlayCircle className="h-3 w-3" aria-hidden="true" />
+              <span>{t.youglishShort}</span>
+            </a>
           )}
-          {card.phonetic && card.partOfSpeech && (
-            <span aria-hidden="true" className="text-[#1A1715]/30 dark:text-white/30">
-              ·
-            </span>
-          )}
-          {card.partOfSpeech && (
-            <span className="text-[#625B54] dark:text-white/70">{card.partOfSpeech}</span>
+          {onUpdateCard && cleanWord && (
+            <button
+              type="button"
+              disabled={collocStatus === 'loading'}
+              onPointerDown={(e) => e.stopPropagation()}
+              onTouchStart={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                void handleFetchCollocationsForCard(card);
+              }}
+              className={`tactile-btn-sm inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[10px] font-medium transition-colors disabled:opacity-60 cursor-pointer ${
+                collocStatus === 'added'
+                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-800 dark:border-emerald-400/40 dark:bg-emerald-400/15 dark:text-emerald-200'
+                  : collocStatus === 'offline' || collocStatus === 'error'
+                  ? 'border-amber-500/40 bg-amber-500/15 text-amber-800 dark:border-amber-400/40 dark:bg-amber-400/15 dark:text-amber-200'
+                  : 'border-[#1A1715]/10 bg-[#1A1715]/[0.03] text-[#625B54] hover:border-[#B45309]/35 hover:text-[#B45309] dark:border-white/10 dark:bg-white/[0.04] dark:text-white/65 dark:hover:border-[#fde047]/35 dark:hover:text-[#fde047]'
+              }`}
+            >
+              {collocStatus === 'loading' ? (
+                <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+              ) : collocStatus === 'added' ? (
+                <Check className="h-3 w-3" aria-hidden="true" />
+              ) : (
+                <Link2 className="h-3 w-3" aria-hidden="true" />
+              )}
+              <span>
+                {collocStatus === 'loading'
+                  ? t.collocationsLoading
+                  : collocStatus === 'added'
+                  ? t.collocationsAdded
+                  : collocStatus === 'none'
+                  ? t.collocationsNone
+                  : collocStatus === 'offline'
+                  ? t.collocationsOffline
+                  : collocStatus === 'error'
+                  ? t.collocationsError
+                  : t.collocationsBtn}
+              </span>
+            </button>
           )}
         </div>
-      )}
-
-      {card.example && (
-        <p
-          dir="auto"
-          className="mx-auto max-w-md text-xs leading-relaxed text-[#625B54] italic dark:text-white/85"
-        >
-          “
-          {highlightWordInExample(card.example, card.word).map((chunk, i) =>
-            chunk.match ? (
-              <span
-                key={i}
-                className="font-semibold not-italic text-[#92400E] underline decoration-[#D97706]/60 underline-offset-2 dark:text-[#fef08a] dark:decoration-[#facc15]/60"
-              >
-                {chunk.text}
-              </span>
-            ) : (
-              <span key={i}>{chunk.text}</span>
-            )
-          )}
-          ”
-        </p>
-      )}
-
-      {card.synonyms && card.synonyms.length > 0 && (
-        <p dir="ltr" className="text-[11px] text-[#92400E] dark:text-[#fde047]/90">
-          <span className="text-[#8A8177] dark:text-white/55">{t.synonyms}: </span>
-          {card.synonyms.slice(0, 6).join(', ')}
-        </p>
-      )}
-
-      {card.antonyms && card.antonyms.length > 0 && (
-        <p dir="ltr" className="text-[11px] text-[#0369A1] dark:text-sky-300/90">
-          <span className="text-[#8A8177] dark:text-white/55">{t.antonymsLabel}: </span>
-          {card.antonyms.slice(0, 4).join(', ')}
-        </p>
-      )}
-
-      {card.notes && (
-        <p
-          dir="auto"
-          className="mx-auto max-w-md rounded-lg border border-[#1A1715]/10 bg-[#1A1715]/[0.04] px-3 py-1.5 text-[11px] text-[#625B54] dark:border-white/10 dark:bg-white/[0.04] dark:text-white/80"
-        >
-          {card.notes}
-        </p>
-      )}
-    </div>
-  );
+      </div>
+    );
+  };
 
   return (
     <section
@@ -1393,6 +1609,8 @@ export const StudyDock = memo(function StudyDock({
               <ProgressChart
                 lang={lang}
                 voiceGender={voiceGender}
+                accent={accent}
+                speechRate={speechRate}
                 hasCustomCategoryOrder={hasCustomCategoryOrder}
                 cards={cards}
                 categories={categories}

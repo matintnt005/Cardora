@@ -27,6 +27,7 @@ export interface VocabCard {
   synonyms?: string[];
   antonyms?: string[];
   notes?: string | null;
+  mnemonic?: string;
   updatedAt?: number;
 }
 

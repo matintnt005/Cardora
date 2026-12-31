@@ -4,6 +4,7 @@
 @layer base {
   :root {
     --font-display-serif: 'Instrument Serif', Georgia, serif;
+    --font-tagline-en: 'Space Grotesk', 'DM Sans', system-ui, sans-serif;
     --font-body-en: 'DM Sans', system-ui, sans-serif;
     --font-fa: 'Vazirmatn', system-ui, sans-serif;
     --font-mono: 'JetBrains Mono', monospace;
@@ -116,6 +117,112 @@
 
 html[lang="fa"] .font-editorial {
   font-family: var(--font-fa);
+}
+
+/* Signature sculptural tagline typography (preserves Vazirmatn for Persian RTL text) */
+.cardora-tagline {
+  font-family: var(--font-tagline-en);
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  font-synthesis-weight: none;
+}
+
+.cardora-tagline[dir="rtl"],
+html[lang="fa"] .cardora-tagline[dir="rtl"] {
+  font-family: var(--font-fa);
+  letter-spacing: 0;
+}
+
+.cardora-tagline-words {
+  font-weight: 600;
+  letter-spacing: 0.06em;
+}
+
+/* Non-italic static sculpted Metallic Molten Gold & Deep Bronze `mind` */
+.cardora-mind-spiral {
+  font-style: normal !important;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  display: inline-block;
+  position: relative;
+  /* Prevent clipping of ascenders/descenders and metallic rim glow */
+  padding-block: 0.1em;
+  padding-inline: 0.04em;
+  margin-block: -0.1em;
+  margin-inline: -0.04em;
+}
+
+.cardora-mind-spiral-char {
+  font-style: normal !important;
+  font-weight: 700;
+  display: inline-block;
+  padding-block: 0.12em;
+  padding-inline: 0.04em;
+  margin-block: -0.12em;
+  margin-inline: -0.04em;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  -webkit-background-clip: text;
+  background-clip: text;
+  /* Light Mode (Warm Ivory): burnished antique gold & deep bronze reflections */
+  background-image:
+    linear-gradient(
+      180deg,
+      rgba(255, 251, 235, 0.42) 0%,
+      rgba(255, 255, 255, 0.04) 38%,
+      rgba(133, 77, 14, 0.1) 68%,
+      rgba(113, 63, 18, 0.24) 100%
+    ),
+    repeating-linear-gradient(
+      -34deg,
+      #713f12 0px,
+      #854d0e 4.5px,
+      #b45309 8.5px,
+      #d97706 12.5px,
+      #f59e0b 16px,
+      #fef08a 19px,
+      #f59e0b 22px,
+      #d97706 25.5px,
+      #b45309 29px,
+      #713f12 33px
+    );
+  background-size: 100% 100%, 240% 240%;
+  background-position: 0% 0%, var(--mind-px-offset, 0px) 0px;
+  -webkit-text-stroke: 0.35px rgba(120, 53, 15, 0.25);
+  filter: drop-shadow(0 1.5px 2px rgba(92, 40, 8, 0.22));
+}
+
+html.dark .cardora-mind-spiral-char,
+html[data-theme="dark"] .cardora-mind-spiral-char {
+  /* Dark Mode (Obsidian): sculpted molten gold, champagne speculars & deep bronze */
+  background-image:
+    linear-gradient(
+      180deg,
+      rgba(255, 251, 235, 0.46) 0%,
+      rgba(255, 255, 255, 0.05) 38%,
+      rgba(146, 64, 14, 0.12) 70%,
+      rgba(120, 53, 15, 0.28) 100%
+    ),
+    repeating-linear-gradient(
+      -34deg,
+      #78350f 0px,
+      #92400e 4px,
+      #b45309 8px,
+      #d97706 11.5px,
+      #eab308 14.5px,
+      #facc15 17px,
+      #fde047 19px,
+      #fffbeb 20.5px,
+      #fef08a 22px,
+      #facc15 24.5px,
+      #d97706 28px,
+      #92400e 31px,
+      #78350f 34px
+    );
+  -webkit-text-stroke: 0.45px rgba(254, 240, 138, 0.35);
+  filter:
+    drop-shadow(0 1.5px 1px rgba(42, 20, 4, 0.78))
+    drop-shadow(0 0 10px rgba(250, 204, 21, 0.28));
 }
 
 .font-mono-nums {

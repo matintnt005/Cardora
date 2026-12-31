@@ -27,6 +27,7 @@ interface StoredCard {
   synonyms: string[];
   antonyms: string[];
   notes: string | null;
+  mnemonic: string;
   updatedAt: number;
 }
 
@@ -48,6 +49,7 @@ type CardPatch = Partial<
     | 'synonyms'
     | 'antonyms'
     | 'notes'
+    | 'mnemonic'
     | 'updatedAt'
   >
 >;
@@ -568,6 +570,8 @@ function normalizeCardDefaults(card: Partial<StoredCard> & Pick<StoredCard, 'id'
     synonyms: parseStringArray(card.synonyms, 24),
     antonyms: parseStringArray(card.antonyms, 16),
     notes: typeof card.notes === 'string' && card.notes ? card.notes : null,
+    mnemonic:
+      typeof card.mnemonic === 'string' ? card.mnemonic.trim().slice(0, 300) : '',
     updatedAt:
       typeof card.updatedAt === 'number' && Number.isFinite(card.updatedAt)
         ? Math.max(0, Math.floor(card.updatedAt))
@@ -593,6 +597,7 @@ interface CardDbRow {
   synonyms?: unknown;
   antonyms?: unknown;
   notes?: string | null;
+  mnemonic?: string | null;
   updated_at?: string | number | null;
 }
 
@@ -616,13 +621,14 @@ function mapCardRow(row: CardDbRow): StoredCard {
     synonyms: parseStringArray(row.synonyms, 24),
     antonyms: parseStringArray(row.antonyms, 16),
     notes: typeof row.notes === 'string' && row.notes ? row.notes : null,
+    mnemonic: typeof row.mnemonic === 'string' ? row.mnemonic : '',
     updatedAt: row.updated_at != null ? Number(row.updated_at) : 0,
   };
 }
 
 const CARD_SELECT_COLUMNS = `id, word, meaning, category, review_count, mastered, created_at,
   next_review_at, last_reviewed_at, interval_days, lapse_count,
-  example, phonetic, part_of_speech, synonyms, antonyms, notes, updated_at`;
+  example, phonetic, part_of_speech, synonyms, antonyms, notes, mnemonic, updated_at`;
 
 function createPostgresStorage(connectionString: string): StorageBackend {
   const pgConnection = resolvePgConnection(connectionString);
@@ -785,6 +791,7 @@ function createPostgresStorage(connectionString: string): StorageBackend {
         ALTER TABLE cards ADD COLUMN IF NOT EXISTS synonyms JSONB DEFAULT '[]'::jsonb;
         ALTER TABLE cards ADD COLUMN IF NOT EXISTS antonyms JSONB DEFAULT '[]'::jsonb;
         ALTER TABLE cards ADD COLUMN IF NOT EXISTS notes TEXT DEFAULT NULL;
+        ALTER TABLE cards ADD COLUMN IF NOT EXISTS mnemonic TEXT NOT NULL DEFAULT '';
         ALTER TABLE cards ADD COLUMN IF NOT EXISTS updated_at BIGINT DEFAULT 0;
 
         CREATE INDEX IF NOT EXISTS idx_cards_user_created ON cards(user_uid, created_at ASC);
@@ -1204,9 +1211,9 @@ function createPostgresStorage(connectionString: string): StorageBackend {
         `INSERT INTO cards (
            id, user_uid, word, meaning, category, review_count, mastered, created_at,
            next_review_at, last_reviewed_at, interval_days, lapse_count,
-           example, phonetic, part_of_speech, synonyms, antonyms, notes, updated_at
+           example, phonetic, part_of_speech, synonyms, antonyms, notes, mnemonic, updated_at
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::jsonb, $17::jsonb, $18, $19)`,
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::jsonb, $17::jsonb, $18, $19, $20)`,
         [
           card.id,
           uid,
@@ -1226,6 +1233,7 @@ function createPostgresStorage(connectionString: string): StorageBackend {
           JSON.stringify(card.synonyms),
           JSON.stringify(card.antonyms),
           card.notes,
+          card.mnemonic,
           card.updatedAt,
         ]
       );
@@ -1242,9 +1250,9 @@ function createPostgresStorage(connectionString: string): StorageBackend {
             `INSERT INTO cards (
                id, user_uid, word, meaning, category, review_count, mastered, created_at,
                next_review_at, last_reviewed_at, interval_days, lapse_count,
-               example, phonetic, part_of_speech, synonyms, antonyms, notes, updated_at
+               example, phonetic, part_of_speech, synonyms, antonyms, notes, mnemonic, updated_at
              )
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::jsonb, $17::jsonb, $18, $19)`,
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::jsonb, $17::jsonb, $18, $19, $20)`,
             [
               card.id,
               uid,
@@ -1264,6 +1272,7 @@ function createPostgresStorage(connectionString: string): StorageBackend {
               JSON.stringify(card.synonyms),
               JSON.stringify(card.antonyms),
               card.notes,
+              card.mnemonic,
               card.updatedAt,
             ]
           );
@@ -1330,6 +1339,7 @@ function createPostgresStorage(connectionString: string): StorageBackend {
         synonyms: patch.synonyms !== undefined ? patch.synonyms : current.synonyms,
         antonyms: patch.antonyms !== undefined ? patch.antonyms : current.antonyms,
         notes: patch.notes !== undefined ? patch.notes : current.notes,
+        mnemonic: patch.mnemonic !== undefined ? patch.mnemonic : current.mnemonic,
         updatedAt:
           typeof patch.updatedAt === 'number' && patch.updatedAt > 0
             ? Math.max(patch.updatedAt, current.updatedAt)
@@ -1353,8 +1363,9 @@ function createPostgresStorage(connectionString: string): StorageBackend {
              synonyms = $13::jsonb,
              antonyms = $14::jsonb,
              notes = $15,
-             updated_at = $16
-         WHERE id = $17 AND user_uid = $18`,
+             mnemonic = $16,
+             updated_at = $17
+         WHERE id = $18 AND user_uid = $19`,
         [
           next.word,
           next.meaning,
@@ -1371,6 +1382,7 @@ function createPostgresStorage(connectionString: string): StorageBackend {
           JSON.stringify(next.synonyms),
           JSON.stringify(next.antonyms),
           next.notes,
+          next.mnemonic,
           next.updatedAt,
           cardId,
           uid,
@@ -1461,6 +1473,7 @@ function createPostgresStorage(connectionString: string): StorageBackend {
             synonyms: patch.synonyms !== undefined ? patch.synonyms : current.synonyms,
             antonyms: patch.antonyms !== undefined ? patch.antonyms : current.antonyms,
             notes: patch.notes !== undefined ? patch.notes : current.notes,
+            mnemonic: patch.mnemonic !== undefined ? patch.mnemonic : current.mnemonic,
             updatedAt:
               typeof patch.updatedAt === 'number' && patch.updatedAt > 0
                 ? Math.max(patch.updatedAt, current.updatedAt)
@@ -1484,8 +1497,9 @@ function createPostgresStorage(connectionString: string): StorageBackend {
                  synonyms = $13::jsonb,
                  antonyms = $14::jsonb,
                  notes = $15,
-                 updated_at = $16
-             WHERE id = $17 AND user_uid = $18`,
+                 mnemonic = $16,
+                 updated_at = $17
+             WHERE id = $18 AND user_uid = $19`,
             [
               next.word,
               next.meaning,
@@ -1502,6 +1516,7 @@ function createPostgresStorage(connectionString: string): StorageBackend {
               JSON.stringify(next.synonyms),
               JSON.stringify(next.antonyms),
               next.notes,
+              next.mnemonic,
               next.updatedAt,
               cardId,
               uid,
@@ -1885,6 +1900,7 @@ function createLocalJsonStorage(): StorageBackend {
       if (patch.synonyms !== undefined) card.synonyms = patch.synonyms;
       if (patch.antonyms !== undefined) card.antonyms = patch.antonyms;
       if (patch.notes !== undefined) card.notes = patch.notes;
+      if (patch.mnemonic !== undefined) card.mnemonic = patch.mnemonic;
       card.updatedAt =
         typeof patch.updatedAt === 'number' && patch.updatedAt > 0
           ? Math.max(patch.updatedAt, card.updatedAt)
@@ -1935,6 +1951,7 @@ function createLocalJsonStorage(): StorageBackend {
         if (patch.synonyms !== undefined) card.synonyms = patch.synonyms;
         if (patch.antonyms !== undefined) card.antonyms = patch.antonyms;
         if (patch.notes !== undefined) card.notes = patch.notes;
+        if (patch.mnemonic !== undefined) card.mnemonic = patch.mnemonic;
         card.updatedAt =
           typeof patch.updatedAt === 'number' && patch.updatedAt > 0
             ? Math.max(patch.updatedAt, card.updatedAt)
@@ -2897,6 +2914,14 @@ async function startServer(): Promise<void> {
     const synonyms = raw.synonyms !== undefined ? parseStringArray(raw.synonyms, 24) : undefined;
     const antonyms = raw.antonyms !== undefined ? parseStringArray(raw.antonyms, 16) : undefined;
     const notes = parseOptionalStringField(raw.notes, 2000);
+    const mnemonic =
+      raw.mnemonic === undefined
+        ? undefined
+        : typeof raw.mnemonic === 'string'
+        ? raw.mnemonic.trim().slice(0, 300)
+        : raw.mnemonic === null
+        ? ''
+        : undefined;
     const updatedAt =
       typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt) && raw.updatedAt >= 0
         ? Math.min(8640000000000000, Math.floor(raw.updatedAt))
@@ -2913,6 +2938,7 @@ async function startServer(): Promise<void> {
       synonyms,
       antonyms,
       notes,
+      mnemonic,
       updatedAt,
     };
   }
@@ -2965,6 +2991,7 @@ async function startServer(): Promise<void> {
           synonyms: meta.synonyms ?? [],
           antonyms: meta.antonyms ?? [],
           notes: meta.notes ?? null,
+          mnemonic: meta.mnemonic ?? '',
           updatedAt: meta.updatedAt || now,
         };
         const single = req.query.single === '1';
@@ -3026,6 +3053,7 @@ async function startServer(): Promise<void> {
             synonyms: meta.synonyms ?? [],
             antonyms: meta.antonyms ?? [],
             notes: meta.notes ?? null,
+            mnemonic: meta.mnemonic ?? '',
             updatedAt: meta.updatedAt || now + idx,
           });
         });
@@ -3086,6 +3114,7 @@ async function startServer(): Promise<void> {
     if (meta.synonyms !== undefined) patch.synonyms = meta.synonyms;
     if (meta.antonyms !== undefined) patch.antonyms = meta.antonyms;
     if (meta.notes !== undefined) patch.notes = meta.notes;
+    if (meta.mnemonic !== undefined) patch.mnemonic = meta.mnemonic;
     if (typeof body.updatedAt === 'number' && Number.isFinite(body.updatedAt) && body.updatedAt > 0) {
       patch.updatedAt = meta.updatedAt;
     }
@@ -3184,6 +3213,113 @@ async function startServer(): Promise<void> {
       } catch (err) {
         next(err);
       }
+    }
+  );
+
+  // ---------- Free Datamuse Collocation Proxy (GET /api/collocations) ----------
+  const COLLOCATION_WORD_REGEX = /^[a-zA-Z\s-]{1,64}$/;
+  const COLLOCATION_STOPWORDS = new Set([
+    'the', 'and', 'or', 'of', 'to', 'in', 'on', 'at', 'for', 'with', 'from', 'by', 'as',
+    'is', 'are', 'was', 'were', 'be', 'been', 'being', 'have', 'has', 'had', 'do', 'does', 'did',
+    'a', 'an', 'that', 'this', 'these', 'those', 'it', 'its', 'he', 'she', 'they', 'we', 'you',
+    'i', 'not', 'no', 'but', 'if', 'so', 'than', 'then', 'when', 'where', 'which', 'who',
+    'whom', 'whose', 'what', 'why', 'how', 'can', 'could', 'will', 'would', 'shall', 'should',
+    'may', 'might', 'must', 'into', 'onto', 'upon', 'about', 'after', 'before', 'over', 'under',
+  ]);
+  const collocationCache = new Map<string, { collocations: string[]; expiresAt: number }>();
+  const COLLOC_CACHE_MAX = 500;
+  const COLLOC_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
+
+  app.get(
+    '/api/collocations',
+    requireAuth,
+    async (req: AuthedRequest, res: Response) => {
+      const clientIp = req.ip || 'unknown';
+      if (isRateLimited(`colloc:${clientIp}:${req.authUid}`, 60)) {
+        res.status(429).json({ error: 'Too many requests.' });
+        return;
+      }
+
+      const rawWord = typeof req.query.word === 'string' ? req.query.word.trim().replace(/\s+/g, ' ') : '';
+      if (!rawWord || !/[a-zA-Z]/.test(rawWord) || !COLLOCATION_WORD_REGEX.test(rawWord)) {
+        res.status(400).json({ error: 'Invalid word.' });
+        return;
+      }
+
+      const base = rawWord.toLowerCase();
+      const now = Date.now();
+      const cached = collocationCache.get(base);
+      if (cached && cached.expiresAt > now) {
+        res.json({ word: rawWord, collocations: cached.collocations });
+        return;
+      }
+
+      const enc = encodeURIComponent(base);
+      const isSingle = !base.includes(' ');
+      const queries: Array<{ url: string; position: 'before' | 'after' }> = isSingle
+        ? [
+            { url: `https://api.datamuse.com/words?rel_jjb=${enc}&max=10`, position: 'before' },
+            { url: `https://api.datamuse.com/words?rel_jja=${enc}&max=10`, position: 'after' },
+            { url: `https://api.datamuse.com/words?rc=${enc}&max=12`, position: 'before' },
+            { url: `https://api.datamuse.com/words?lc=${enc}&max=12`, position: 'after' },
+          ]
+        : [
+            { url: `https://api.datamuse.com/words?rc=${enc}&max=10`, position: 'before' },
+            { url: `https://api.datamuse.com/words?lc=${enc}&max=10`, position: 'after' },
+          ];
+
+      let anySucceeded = false;
+      const scoredCandidates: Array<{ phrase: string; score: number }> = [];
+
+      const results = await Promise.allSettled(
+        queries.map(async ({ url, position }) => {
+          const upstream = await fetch(url, {
+            redirect: 'manual',
+            signal: AbortSignal.timeout(5000),
+          });
+          if (!upstream.ok) return;
+          anySucceeded = true;
+          const json = (await upstream.json()) as Array<{ word?: unknown; score?: unknown }>;
+          if (!Array.isArray(json)) return;
+
+          for (const item of json) {
+            if (typeof item?.word !== 'string') continue;
+            const partner = item.word.trim().toLowerCase();
+            if (!/^[a-z]{2,24}$/.test(partner)) continue;
+            if (partner === base || COLLOCATION_STOPWORDS.has(partner)) continue;
+            const score = typeof item.score === 'number' && Number.isFinite(item.score) ? item.score : 1;
+            const phrase = position === 'before' ? `${partner} ${base}` : `${base} ${partner}`;
+            scoredCandidates.push({ phrase, score });
+          }
+        })
+      );
+
+      if (!anySucceeded && results.every((r) => r.status === 'rejected')) {
+        res.status(502).json({ error: 'Collocation lookup unavailable.' });
+        return;
+      }
+
+      scoredCandidates.sort((a, b) => b.score - a.score);
+      const collocations: string[] = [];
+      const seen = new Set<string>();
+      for (const c of scoredCandidates) {
+        if (seen.has(c.phrase)) continue;
+        seen.add(c.phrase);
+        collocations.push(c.phrase);
+        if (collocations.length >= 6) break;
+      }
+
+      while (collocationCache.size >= COLLOC_CACHE_MAX) {
+        const oldestKey = collocationCache.keys().next().value;
+        if (!oldestKey) break;
+        collocationCache.delete(oldestKey);
+      }
+      collocationCache.set(base, {
+        collocations,
+        expiresAt: now + (collocations.length > 0 ? COLLOC_CACHE_TTL_MS : 10 * 60 * 1000),
+      });
+
+      res.json({ word: rawWord, collocations });
     }
   );
 

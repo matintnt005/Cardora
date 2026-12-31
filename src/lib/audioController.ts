@@ -7,7 +7,8 @@ export interface SpeakWordOptions {
 
 const DUPLICATE_TRIGGER_WINDOW_MS = 180;
 const TTS_FETCH_TIMEOUT_MS = 6500;
-const EXTERNAL_AUDIO_TIMEOUT_MS = 6500;
+const EXTERNAL_AUDIO_TIMEOUT_MS = 12000;
+const PLAYBACK_MAX_WAIT_MS = 15000;
 const VOICES_WAIT_TIMEOUT_MS = 450;
 
 const VOICE_CANDIDATES: Record<'us' | 'uk', Record<'female' | 'male', readonly string[]>> = {
@@ -73,6 +74,7 @@ let activeRequestTimer: number | null = null;
 let activeUtterance: SpeechSynthesisUtterance | null = null;
 let fallbackSpeechTimer: number | null = null;
 let activeSpeechCancelReject: (() => void) | null = null;
+let activeAudioInterruptResolve: (() => void) | null = null;
 let lastSpeakAt = 0;
 let lastSpeakKey = '';
 
@@ -133,6 +135,12 @@ function teardownActiveMedia(): void {
       // Ignore abort errors
     }
     activeAbortController = null;
+  }
+
+  if (activeAudioInterruptResolve) {
+    const interruptPending = activeAudioInterruptResolve;
+    activeAudioInterruptResolve = null;
+    interruptPending();
   }
 
   if (activeAudio) {
@@ -326,11 +334,12 @@ function playExternalAudioUrl(
 ): Promise<boolean> {
   return new Promise((resolve) => {
     if (myId !== activePlaybackId) {
-      resolve(false);
+      resolve(true);
       return;
     }
 
     let settled = false;
+    let started = false;
     let audio: HTMLAudioElement;
     try {
       audio = new Audio();
@@ -344,6 +353,9 @@ function playExternalAudioUrl(
       if (settled) return;
       settled = true;
       clearRequestTimer();
+      if (activeAudioInterruptResolve === onInterrupt) {
+        activeAudioInterruptResolve = null;
+      }
       if (cleanupElement && activeAudio === audio) {
         activeAudio = null;
         teardownAudioElement(audio);
@@ -351,14 +363,17 @@ function playExternalAudioUrl(
       resolve(ok);
     };
 
+    const onInterrupt = () => finish(true, false);
+    activeAudioInterruptResolve = onInterrupt;
+
     activeAudio = audio;
     activeRequestTimer = window.setTimeout(() => {
-      finish(false, true);
+      finish(started, true);
     }, EXTERNAL_AUDIO_TIMEOUT_MS);
 
     audio.onloadedmetadata = () => {
       if (myId !== activePlaybackId) {
-        finish(false, true);
+        finish(true, true);
         return;
       }
       try {
@@ -370,10 +385,10 @@ function playExternalAudioUrl(
 
     audio.onplaying = () => {
       if (myId !== activePlaybackId) {
-        finish(false, true);
+        finish(true, true);
         return;
       }
-      finish(true, false);
+      started = true;
     };
 
     audio.onended = () => {
@@ -385,7 +400,8 @@ function playExternalAudioUrl(
     };
 
     audio.onerror = () => {
-      finish(false, true);
+      // Never fall back to a second source if playback already started or was interrupted
+      finish(started || myId !== activePlaybackId, true);
     };
 
     try {
@@ -397,13 +413,13 @@ function playExternalAudioUrl(
         playPromise
           .then(() => {
             if (myId !== activePlaybackId) {
-              finish(false, true);
+              finish(true, true);
               return;
             }
-            finish(true, false);
+            started = true;
           })
           .catch(() => {
-            finish(false, true);
+            finish(started || myId !== activePlaybackId, true);
           });
       }
     } catch {
@@ -469,6 +485,7 @@ async function playServerTts(
       }
 
       let settled = false;
+      let started = false;
       let audio: HTMLAudioElement;
       try {
         audio = new Audio();
@@ -483,6 +500,9 @@ async function playServerTts(
         if (settled) return;
         settled = true;
         clearRequestTimer();
+        if (activeAudioInterruptResolve === onInterrupt) {
+          activeAudioInterruptResolve = null;
+        }
         if (cleanup) {
           if (activeAudio === audio) {
             activeAudio = null;
@@ -495,14 +515,17 @@ async function playServerTts(
         resolve(ok);
       };
 
+      const onInterrupt = () => finish(true, false);
+      activeAudioInterruptResolve = onInterrupt;
+
       activeAudio = audio;
       activeRequestTimer = window.setTimeout(() => {
-        finish(false, true);
-      }, TTS_FETCH_TIMEOUT_MS);
+        finish(started, true);
+      }, PLAYBACK_MAX_WAIT_MS);
 
       audio.onloadedmetadata = () => {
         if (myId !== activePlaybackId) {
-          finish(false, true);
+          finish(true, true);
           return;
         }
         try {
@@ -514,10 +537,10 @@ async function playServerTts(
 
       audio.onplaying = () => {
         if (myId !== activePlaybackId) {
-          finish(false, true);
+          finish(true, true);
           return;
         }
-        finish(true, false);
+        started = true;
       };
 
       audio.onended = () => {
@@ -532,7 +555,7 @@ async function playServerTts(
       };
 
       audio.onerror = () => {
-        finish(false, true);
+        finish(started || myId !== activePlaybackId, true);
       };
 
       try {
@@ -544,13 +567,13 @@ async function playServerTts(
           playPromise
             .then(() => {
               if (myId !== activePlaybackId) {
-                finish(false, true);
+                finish(true, true);
                 return;
               }
-              finish(true, false);
+              started = true;
             })
             .catch(() => {
-              finish(false, true);
+              finish(started || myId !== activePlaybackId, true);
             });
         }
       } catch {
@@ -584,15 +607,21 @@ function speakWithWebSpeech(
 
   return new Promise((resolve) => {
     let settled = false;
+    let started = false;
+    let safetyTimer: number | null = null;
     const finish = (ok: boolean) => {
       if (settled) return;
       settled = true;
+      if (safetyTimer !== null) {
+        window.clearTimeout(safetyTimer);
+        safetyTimer = null;
+      }
       if (activeSpeechCancelReject === cancelHandler) {
         activeSpeechCancelReject = null;
       }
       resolve(ok);
     };
-    const cancelHandler = () => finish(false);
+    const cancelHandler = () => finish(true);
     activeSpeechCancelReject = cancelHandler;
 
     try {
@@ -605,7 +634,7 @@ function speakWithWebSpeech(
 
       const runSpeak = () => {
         if (myId !== activePlaybackId) {
-          finish(false);
+          finish(true);
           return;
         }
         try {
@@ -629,10 +658,10 @@ function speakWithWebSpeech(
           activeUtterance = utter;
           utter.onstart = () => {
             if (myId !== activePlaybackId) {
-              finish(false);
+              finish(true);
               return;
             }
-            finish(true);
+            started = true;
           };
           utter.onend = () => {
             if (activeUtterance === utter) activeUtterance = null;
@@ -641,8 +670,8 @@ function speakWithWebSpeech(
           utter.onerror = (ev) => {
             if (activeUtterance === utter) activeUtterance = null;
             const errType = (ev as SpeechSynthesisErrorEvent | undefined)?.error;
-            // Interrupted/canceled means another playback took over — never trigger fallback
-            if (errType === 'interrupted' || errType === 'canceled') {
+            // Interrupted/canceled or post-start errors must never trigger fallback
+            if (started || myId !== activePlaybackId || errType === 'interrupted' || errType === 'canceled') {
               finish(true);
               return;
             }
@@ -650,12 +679,12 @@ function speakWithWebSpeech(
           };
 
           synth.speak(utter);
-          // Safety resolve so engines that omit onstart don't hang waiting for fallback
-          window.setTimeout(() => {
-            if (myId === activePlaybackId && !settled) {
+          // Safety bound in case a browser engine fails to emit onend
+          safetyTimer = window.setTimeout(() => {
+            if (!settled) {
               finish(true);
             }
-          }, 900);
+          }, PLAYBACK_MAX_WAIT_MS);
         } catch {
           finish(false);
         }
@@ -680,11 +709,13 @@ function speakWithWebSpeech(
  *      `pickDeviceVoice(accent, voiceGender)`, speak ONLY via `window.speechSynthesis`.
  *   2. Otherwise (or if gendered speech errors while still active), fall back sequentially:
  *      `audioUrl` (if provided) -> `/api/tts` -> default `window.speechSynthesis`.
+ *
+ * Returns a Promise<void> that resolves once playback completes (or immediately if interrupted).
  */
-export function speakWord(text: string, options?: SpeakWordOptions): void {
-  if (typeof window === 'undefined') return;
+export function speakWord(text: string, options?: SpeakWordOptions): Promise<void> {
+  if (typeof window === 'undefined') return Promise.resolve();
   const clean = text.trim();
-  if (!clean) return;
+  if (!clean) return Promise.resolve();
 
   const accent = normalizeAccent(options?.accent);
   const accentKey: 'us' | 'uk' = accent === 'UK' ? 'uk' : 'us';
@@ -695,7 +726,7 @@ export function speakWord(text: string, options?: SpeakWordOptions): void {
   const now = Date.now();
   const speakKey = `${clean.toLowerCase()}|${accent}|${rate}|${audioUrl || ''}|${voiceGender || ''}`;
   if (now - lastSpeakAt < DUPLICATE_TRIGGER_WINDOW_MS && lastSpeakKey === speakKey) {
-    return;
+    return Promise.resolve();
   }
 
   teardownActiveMedia();
@@ -703,7 +734,7 @@ export function speakWord(text: string, options?: SpeakWordOptions): void {
   lastSpeakKey = speakKey;
   const myId = ++activePlaybackId;
 
-  const runSequence = async () => {
+  const runSequence = async (): Promise<void> => {
     if (myId !== activePlaybackId) return;
 
     // 1. Prefer gender-matched native device voice via window.speechSynthesis
@@ -746,5 +777,5 @@ export function speakWord(text: string, options?: SpeakWordOptions): void {
     await speakWithWebSpeech(clean, accent, rate, myId, null, cachedVoices);
   };
 
-  void runSequence();
+  return runSequence().catch(() => {});
 }
