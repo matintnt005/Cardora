@@ -180,7 +180,7 @@ export function AccountSecurityModal({
       setPassError(t.wrongCurrentPasswordErr);
       return;
     }
-    if (newPassword.length < 6 || newPassword.length > 128) {
+    if (newPassword.length < 8 || newPassword.length > 128) {
       setPassError(t.weakNewPasswordErr);
       return;
     }

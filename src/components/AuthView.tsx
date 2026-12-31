@@ -807,7 +807,7 @@ export function AuthView({
       setError(t.invalidUsername);
       return;
     }
-    if (mode === 'signup' && password.length < 6) {
+    if (mode === 'signup' && password.length < 8) {
       setError(t.passwordTooShort);
       return;
     }

@@ -123,25 +123,32 @@ const RECOVERY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const DATA_DIR = path.resolve(process.cwd(), '.data');
 const DATA_FILE = path.resolve(DATA_DIR, 'vocab-store.json');
 
-// Session signing key from env or ephemeral strong random fallback
-const HAS_STRONG_SESSION_SECRET =
-  Boolean(process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16);
-if (IS_PROD && !HAS_STRONG_SESSION_SECRET) {
-  console.warn(
-    'WARNING: SESSION_SECRET is missing or shorter than 16 characters in production. Using an ephemeral secret; active sessions will reset on restart.'
+// Session signing key from env (required >= 32 chars in production) or ephemeral random fallback in dev
+const MIN_PROD_SESSION_SECRET_LENGTH = 32;
+const rawSessionSecret = process.env.SESSION_SECRET;
+const trimmedSessionSecretLen = rawSessionSecret ? rawSessionSecret.trim().length : 0;
+if (IS_PROD && trimmedSessionSecretLen < MIN_PROD_SESSION_SECRET_LENGTH) {
+  console.error(
+    `FATAL: SESSION_SECRET must be set and at least ${MIN_PROD_SESSION_SECRET_LENGTH} characters long in production.`
   );
+  process.exit(1);
 }
-const SESSION_SECRET = HAS_STRONG_SESSION_SECRET
-  ? process.env.SESSION_SECRET!
+const HAS_SESSION_SECRET = trimmedSessionSecretLen >= 16;
+const SESSION_SECRET = HAS_SESSION_SECRET
+  ? rawSessionSecret!
   : crypto.randomBytes(32).toString('hex');
 
-// Simple in-memory sliding-window rate limiter for auth routes
+// Simple in-memory sliding-window rate limiter for auth and TTS routes (bounded Map size + expiry cleanup)
 const authAttempts = new Map<string, number[]>();
 const RATE_WINDOW_MS = 5 * 60 * 1000;
 const RATE_MAX_ATTEMPTS = 15;
+const RATE_MAX_ENTRIES = 5000;
+const RATE_PRUNE_INTERVAL_MS = 30 * 1000;
 const CLOCK_SKEW_TOLERANCE_MS = 5000;
+let lastAuthPruneAt = 0;
 
 function pruneAuthAttempts(now = Date.now()): void {
+  lastAuthPruneAt = now;
   for (const [k, timestamps] of authAttempts.entries()) {
     const valid = timestamps.filter((ts) => now - ts < RATE_WINDOW_MS);
     if (valid.length === 0) {
@@ -152,20 +159,34 @@ function pruneAuthAttempts(now = Date.now()): void {
   }
 }
 
-const authPruneTimer = setInterval(() => pruneAuthAttempts(), 10 * 60 * 1000);
+const authPruneTimer = setInterval(() => pruneAuthAttempts(), RATE_WINDOW_MS);
 if (typeof authPruneTimer.unref === 'function') {
   authPruneTimer.unref();
 }
 
 function isRateLimited(key: string, maxAttempts = RATE_MAX_ATTEMPTS): boolean {
   const now = Date.now();
-  if (authAttempts.size > 500) {
+  if (authAttempts.size > 500 && now - lastAuthPruneAt >= RATE_PRUNE_INTERVAL_MS) {
     pruneAuthAttempts(now);
   }
   const prev = (authAttempts.get(key) || []).filter((ts) => now - ts < RATE_WINDOW_MS);
+  if (prev.length >= maxAttempts) {
+    if (prev.length > 0) {
+      authAttempts.set(key, prev);
+    }
+    return true;
+  }
   prev.push(now);
+  if (!authAttempts.has(key) && authAttempts.size >= RATE_MAX_ENTRIES) {
+    pruneAuthAttempts(now);
+    while (authAttempts.size >= RATE_MAX_ENTRIES) {
+      const oldestKey = authAttempts.keys().next().value;
+      if (oldestKey === undefined) break;
+      authAttempts.delete(oldestKey);
+    }
+  }
   authAttempts.set(key, prev);
-  return prev.length > maxAttempts;
+  return false;
 }
 
 // ============================================================================
@@ -264,7 +285,7 @@ function resolvePgConnection(connectionString: string): {
     if (lower.includes('sslmode=no-verify')) {
       return { connectionString, ssl: { rejectUnauthorized: false } };
     }
-    return { connectionString, ssl: isLocal ? false : { rejectUnauthorized: false } };
+    return { connectionString, ssl: isLocal ? false : { rejectUnauthorized: true } };
   }
 
   if (sslMode === 'disable' || sslFlag === 'false' || sslFlag === '0') {
@@ -276,8 +297,8 @@ function resolvePgConnection(connectionString: string): {
   if (sslMode || sslFlag === 'true' || sslFlag === '1') {
     return { connectionString: cleaned, ssl: { rejectUnauthorized: true } };
   }
-  // No explicit SSL request: preserve previous defaults (no TLS for localhost, TLS for remote).
-  return { connectionString: cleaned, ssl: isLocal ? false : { rejectUnauthorized: false } };
+  // No explicit SSL request: no TLS for localhost, strict TLS verification for remote hosts.
+  return { connectionString: cleaned, ssl: isLocal ? false : { rejectUnauthorized: true } };
 }
 
 function createPgPool(connectionString: string, ssl: PgSslOption): Pool {
@@ -704,8 +725,8 @@ function createPostgresStorage(connectionString: string): StorageBackend {
         await pool.query('SELECT 1');
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);
-        // Handle internal Render Postgres URLs that do not support SSL
-        if (/does not support ssl/i.test(msg)) {
+        // Handle local/non-prod Postgres URLs that do not support SSL; never downgrade in production.
+        if (!IS_PROD && /does not support ssl/i.test(msg)) {
           await pool.end().catch(() => {});
           pool = createPgPool(pgConnection.connectionString, false);
           await pool.query('SELECT 1');
@@ -2381,7 +2402,7 @@ async function startServer(): Promise<void> {
         res.status(400).json({ code: 'auth/invalid-username' });
         return;
       }
-      if (password.length < 6 || password.length > 128) {
+      if (password.length < 8 || password.length > 128) {
         res.status(400).json({ code: 'auth/weak-password' });
         return;
       }
@@ -2573,7 +2594,7 @@ async function startServer(): Promise<void> {
         const rawIdentifier =
           typeof req.body?.identifier === 'string' ? req.body.identifier.trim() : '';
 
-        if (newPassword.length < 6 || newPassword.length > 128) {
+        if (newPassword.length < 8 || newPassword.length > 128) {
           res.status(400).json({ code: 'auth/weak-password' });
           return;
         }
@@ -2736,7 +2757,7 @@ async function startServer(): Promise<void> {
           res.status(401).json({ code: 'auth/wrong-password' });
           return;
         }
-        if (newPassword.length < 6 || newPassword.length > 128) {
+        if (newPassword.length < 8 || newPassword.length > 128) {
           res.status(400).json({ code: 'auth/weak-password' });
           return;
         }
