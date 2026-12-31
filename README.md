@@ -160,7 +160,7 @@ All environment variables read from `process.env` by `server.ts` and `vite.confi
 | Variable | Required | Default | Description |
 | --- | --- | --- | --- |
 | `DATABASE_URL` | No (recommended for prod) | Unset (uses `.data/vocab-store.json`) | PostgreSQL connection string (e.g., Neon). SSL handling is resolved explicitly in `server.ts`. |
-| `SESSION_SECRET` | Yes in production | Ephemeral random 32-byte hex | Secret for signing sessions (minimum 16 characters recommended). Without it, active sessions reset on server restart. |
+| `SESSION_SECRET` | Yes in production | Ephemeral random 32-byte hex (dev only) | Secret for signing sessions (minimum 32 characters required in production; server exits at boot if missing or shorter). |
 | `PORT` | No | `3000` | HTTP port the Express server binds to. |
 | `NODE_ENV` | No | `development` | Set to `production` to enable production cookie/HSTS/error-handling behavior and serve `dist/`. |
 | `DISABLE_HMR` | No | `false` | Set to `true` to disable Vite HMR and file watching during automated edits. |
@@ -178,7 +178,7 @@ Cardora/
 │   ├── dependabot.yml             # Weekly npm & github-actions updates
 │   └── workflows/
 │       └── ci.yml                 # Node 22+ & Bun install, type-check, build
-├── public/                        # Static PWA icons, manifest assets, and legacy AI Studio assets
+├── public/                        # Static PWA icons and manifest assets
 ├── src/
 │   ├── assets/images/             # Hero imagery and male/female portrait expression frames
 │   ├── components/                # UI modules (OrbitalStage, StudyDock, ProgressChart,
@@ -214,7 +214,7 @@ Please review [SECURITY.md](SECURITY.md) for:
 
 - Private vulnerability reporting guidance
 - Security hardening applied to the server and dependency tree
-- Status and owner action required for open alert `SEC-001`
+- `SEC-001` status (`Closed / Resolved`)
 - Non-destructive database and PWA guardrails
 
 ---
