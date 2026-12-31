@@ -19,6 +19,7 @@ import { formatCategoryName, translations } from '../lib/i18n';
 import { MeaningDisplay } from './MeaningPills';
 import { highlightWordInExample, sanitizePhonetic } from '../lib/speechAndUtils';
 import { speakWord, stopAllAudio } from '../lib/audioController';
+import { InfinityTagline } from './InfinityTagline';
 import heroArtworkSrc from '../assets/images/hero_mind_remaster_hd_1797351350653.jpg';
 
 // Faithful 8K photographic remaster of the user's original hero artwork (zero extra objects added)
@@ -856,16 +857,13 @@ export const OrbitalStage = memo(function OrbitalStage({
   };
 
   return (
-    <section id="orbit-stage" className="relative flex w-full flex-col bg-[#F7F4EE] dark:bg-black">
+    <section id="orbit-stage" className="relative flex w-full flex-col overflow-x-clip bg-[#F7F4EE] dark:bg-black">
       {/* Editorial Inscription: on ivory above framed gallery in Light Mode, overlaid inside hero sky in Dark Mode */}
       <div className="pointer-events-none relative z-30 flex flex-col items-center px-5 pt-[calc(5.1rem+env(safe-area-inset-top))] pb-4 text-center sm:pt-[calc(5.65rem+env(safe-area-inset-top))] sm:pb-5 dark:absolute dark:inset-x-0 dark:top-0 dark:pb-0 dark:sm:pt-[calc(5.85rem+env(safe-area-inset-top))]">
-        <h1
-          dir="ltr"
-          className="font-instrument text-balance text-[1.5rem] leading-tight tracking-[0.015em] text-[#1A1715] sm:text-3xl md:text-[2.2rem] dark:text-white/80 dark:drop-shadow-[0_2px_18px_rgba(0,0,0,0.85)]"
-        >
-          Keep WORDS in here and in your{' '}
-          <em className="italic text-[#B45309] dark:text-[#fef08a]/95">mind</em>
-        </h1>
+        <InfinityTagline
+          variant="stage"
+          playOnceKey="cardora_infinity_tagline_played"
+        />
 
         {/* Quick-Start Study Access: calm daily count, dismisses for the rest of today on first click */}
         {!heroDismissedToday &&
