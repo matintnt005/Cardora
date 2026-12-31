@@ -11,7 +11,9 @@ import {
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
+  ArrowUpDown,
   BarChart3,
   Check,
   CheckCheck,
@@ -80,12 +82,16 @@ const HARDEST_EMBERS = [
 
 interface StudyDockProps {
   lang: Lang;
+  voiceGender: 'female' | 'male';
+  onChangeVoiceGender: (gender: 'female' | 'male') => void;
+  hasCustomCategoryOrder?: boolean;
   cards: VocabCard[];
   categories: string[];
   activeCategory: string;
   onSelectCategory: (cat: string) => void;
   onAddCategory: (name: string) => Promise<void>;
   onRemoveCategory: (name: string) => Promise<void>;
+  onOpenReorderCategories?: () => void;
   selectedCardId: string | null;
   onSelectCardId: (cardId: string | null) => void;
   onSrsReview: (card: VocabCard, outcome: 'pass' | 'again') => Promise<void>;
@@ -124,14 +130,61 @@ function readStoredAutoSpeak(): boolean {
   return localStorage.getItem('cardio_auto_pronounce') === '1';
 }
 
+function VoiceGenderIcon({
+  gender,
+  className = 'h-3.5 w-3.5',
+}: {
+  gender: 'female' | 'male';
+  className?: string;
+}) {
+  if (gender === 'female') {
+    return (
+      <svg
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+        className={className}
+      >
+        <circle cx="12" cy="9" r="5" />
+        <path d="M12 14v7" />
+        <path d="M9 18h6" />
+      </svg>
+    );
+  }
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      <circle cx="10" cy="14" r="5" />
+      <path d="M13.8 10.2 19 5" />
+      <path d="M15 5h4v4" />
+    </svg>
+  );
+}
+
 export const StudyDock = memo(function StudyDock({
   lang,
+  voiceGender,
+  onChangeVoiceGender,
+  hasCustomCategoryOrder = false,
   cards,
   categories,
   activeCategory,
   onSelectCategory,
   onAddCategory,
   onRemoveCategory,
+  onOpenReorderCategories,
   selectedCardId,
   onSelectCardId,
   onSrsReview,
@@ -258,6 +311,8 @@ export const StudyDock = memo(function StudyDock({
   const [accent, setAccent] = useState<SpeechAccent>(readStoredAccent);
   const [speechRate, setSpeechRate] = useState<SpeechRate>(readStoredRate);
   const [autoPronounce, setAutoPronounce] = useState<boolean>(readStoredAutoSpeak);
+  const [audioMenuOpen, setAudioMenuOpen] = useState(false);
+  const audioMenuRef = useRef<HTMLDivElement | null>(null);
 
   // Interactive Card State
   const [flipped, setFlipped] = useState(false);
@@ -299,6 +354,27 @@ export const StudyDock = memo(function StudyDock({
   useEffect(() => {
     localStorage.setItem('cardio_auto_pronounce', autoPronounce ? '1' : '0');
   }, [autoPronounce]);
+
+  // Close Audio Orb popover on outside pointer click or Escape
+  useEffect(() => {
+    if (!audioMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (audioMenuRef.current && !audioMenuRef.current.contains(e.target as Node)) {
+        setAudioMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setAudioMenuOpen(false);
+      }
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [audioMenuOpen]);
 
   // Honor Hero "Start Today's Review" CTA
   useEffect(() => {
@@ -375,10 +451,13 @@ export const StudyDock = memo(function StudyDock({
     const keys: string[] = categories.map((c) => `cat:${c}`);
     if (uncatCount > 0) keys.push('__nocat__');
     keys.push('__add__');
+    if (onOpenReorderCategories && categories.length >= 2) {
+      keys.push('__reorder__');
+    }
     keys.push('__manage__');
     keys.push('__collapse__');
     return keys;
-  }, [categories, uncatCount]);
+  }, [categories, uncatCount, onOpenReorderCategories]);
 
   const deckCardKeysRef = useRef<string[]>(deckCardKeys);
   deckCardKeysRef.current = deckCardKeys;
@@ -784,9 +863,9 @@ export const StudyDock = memo(function StudyDock({
   const speakCurrent = useCallback(
     (card: VocabCard | null = currentCard) => {
       if (!card) return;
-      speakWord(card.word, { accent, rate: speechRate });
+      speakWord(card.word, { accent, rate: speechRate, voiceGender });
     },
-    [currentCard, accent, speechRate]
+    [currentCard, accent, speechRate, voiceGender]
   );
 
   // Stop any playing audio when switching cards or unmounting
@@ -1313,6 +1392,8 @@ export const StudyDock = memo(function StudyDock({
             >
               <ProgressChart
                 lang={lang}
+                voiceGender={voiceGender}
+                hasCustomCategoryOrder={hasCustomCategoryOrder}
                 cards={cards}
                 categories={categories}
                 dailyHistory={studyStats.dailyHistory}
@@ -1424,55 +1505,146 @@ export const StudyDock = memo(function StudyDock({
             </div>
           </div>
 
-          {/* Audio Accent, Speed & Auto-Speak Controls */}
-          <div className="flex flex-wrap items-center gap-1.5 text-[11px] lg:justify-end">
-            <div className="inline-flex rounded-lg border border-[#1A1715]/12 bg-[#F1ECE1]/70 p-0.5 dark:border-white/15 dark:bg-white/[0.03]">
-              {(['US', 'UK'] as SpeechAccent[]).map((ac) => (
-                <button
-                  key={ac}
-                  type="button"
-                  onClick={() => setAccent(ac)}
-                  className={`tactile-btn-sm rounded-md px-2.5 py-1 font-semibold cursor-pointer ${
-                    accent === ac
-                      ? 'bg-[#1A1715] text-[#FFFDF9] dark:bg-white dark:text-black'
-                      : 'text-[#625B54] hover:text-[#1A1715] dark:text-white/75 dark:hover:text-white'
-                  }`}
-                >
-                  {ac === 'US' ? t.accentUS : t.accentUK}
-                </button>
-              ))}
-            </div>
-
-            <div className="inline-flex rounded-lg border border-[#1A1715]/12 bg-[#F1ECE1]/70 p-0.5 dark:border-white/15 dark:bg-white/[0.03]">
-              {([1, 0.75] as SpeechRate[]).map((sp) => (
-                <button
-                  key={sp}
-                  type="button"
-                  onClick={() => setSpeechRate(sp)}
-                  className={`tactile-btn-sm rounded-md px-2 py-1 font-mono-nums font-medium cursor-pointer ${
-                    speechRate === sp
-                      ? 'bg-[#1A1715] text-[#FFFDF9] dark:bg-white dark:text-black'
-                      : 'text-[#625B54] hover:text-[#1A1715] dark:text-white/75 dark:hover:text-white'
-                  }`}
-                >
-                  {sp === 1 ? t.speedNormal : t.speedSlow}
-                </button>
-              ))}
-            </div>
-
+          {/* Single Expandable Frosted Audio Orb / Pill (Hybrid Model A + B) */}
+          <div ref={audioMenuRef} className="relative flex items-center justify-end text-[11px]">
             <button
               type="button"
-              aria-pressed={autoPronounce}
-              onClick={() => setAutoPronounce((v) => !v)}
-              className={`tactile-btn-sm inline-flex min-h-[30px] items-center gap-1.5 rounded-lg border px-2.5 py-1 font-medium cursor-pointer ${
-                autoPronounce
-                  ? 'border-[#B45309]/40 bg-[#FEF3C7] text-[#92400E] dark:border-[#fde047]/60 dark:bg-[#fde047]/15 dark:text-[#fef08a]'
-                  : 'border-[#1A1715]/14 bg-[#FFFDF9] text-[#625B54] hover:text-[#1A1715] dark:border-white/15 dark:bg-white/[0.03] dark:text-white/75 dark:hover:text-white'
+              aria-expanded={audioMenuOpen}
+              aria-haspopup="dialog"
+              aria-label={t.audioSettingsAria}
+              onClick={() => setAudioMenuOpen((open) => !open)}
+              className={`liquid-glass tactile-btn-sm inline-flex min-h-[38px] items-center gap-2 rounded-full border px-3 py-1.5 font-medium transition-colors cursor-pointer ${
+                audioMenuOpen
+                  ? 'border-[#B45309]/45 bg-[#FEF3C7]/85 text-[#92400E] shadow-[0_6px_18px_rgba(180,83,9,0.16)] dark:border-[#fde047]/50 dark:bg-[#fde047]/12 dark:text-[#fef08a] dark:shadow-[0_6px_22px_rgba(250,204,21,0.18)]'
+                  : 'border-[#1A1715]/12 bg-[#FFFDF9]/90 text-[#1A1715]/85 hover:border-[#B45309]/35 hover:text-[#1A1715] dark:border-white/14 dark:bg-white/[0.045] dark:text-white/85 dark:hover:border-[#fde047]/35 dark:hover:bg-white/[0.08] dark:hover:text-white'
               }`}
             >
-              <Volume2 className="tactile-icon-shift h-3.5 w-3.5" aria-hidden="true" />
-              <span>{t.autoPronounce}</span>
+              <span className="relative inline-flex items-center">
+                <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                {autoPronounce && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute -top-0.5 -end-1 h-2 w-2 rounded-full bg-[#D97706] ring-2 ring-[#FFFDF9] shadow-[0_0_6px_rgba(217,119,6,0.75)] dark:bg-[#facc15] dark:ring-[#0b0d14] dark:shadow-[0_0_8px_rgba(250,204,21,0.9)]"
+                  />
+                )}
+              </span>
+              <span className="font-mono-nums text-[11px] font-semibold tracking-tight whitespace-nowrap">
+                {accent} · {speechRate === 1 ? '1x' : '0.75x'}
+              </span>
+              <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#1A1715]/[0.06] text-[#B45309] dark:bg-white/[0.08] dark:text-[#fde047]">
+                <VoiceGenderIcon gender={voiceGender} className="h-3 w-3" />
+              </span>
             </button>
+
+            <AnimatePresence>
+              {audioMenuOpen && (
+                <motion.div
+                  role="dialog"
+                  aria-label={t.audioSettingsAria}
+                  initial={{ opacity: 0, scale: 0.94, y: -6 }}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  exit={{ opacity: 0, scale: 0.95, y: -6 }}
+                  transition={{ type: 'spring', stiffness: 460, damping: 32, mass: 0.7 }}
+                  className="liquid-glass absolute top-full end-0 z-40 mt-2 w-[228px] max-w-[calc(100vw-2rem)] origin-top-end space-y-2.5 rounded-2xl border border-[#1A1715]/14 bg-[#FFFDF9]/98 p-3 shadow-[0_18px_48px_rgba(26,23,21,0.2)] backdrop-blur-xl dark:border-white/16 dark:bg-[#090c14]/95 dark:shadow-[0_20px_54px_rgba(0,0,0,0.8)]"
+                >
+                  {/* Top: Male / Female Voice Icons Directly Above US / UK */}
+                  <div className="space-y-1.5">
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {(['male', 'female'] as const).map((vg) => {
+                        const active = voiceGender === vg;
+                        const label = vg === 'male' ? t.voiceGenderMale : t.voiceGenderFemale;
+                        return (
+                          <button
+                            key={vg}
+                            type="button"
+                            aria-label={label}
+                            aria-pressed={active}
+                            title={label}
+                            onClick={() => onChangeVoiceGender(vg)}
+                            className={`tactile-btn-sm inline-flex h-9 items-center justify-center rounded-xl border transition-all cursor-pointer ${
+                              active
+                                ? 'border-[#B45309]/45 bg-[#FEF3C7] text-[#92400E] shadow-sm dark:border-[#fde047]/60 dark:bg-[#fde047]/15 dark:text-[#fef08a] dark:shadow-[0_0_12px_rgba(250,204,21,0.2)]'
+                                : 'border-[#1A1715]/10 bg-[#F1ECE1]/55 text-[#625B54] hover:border-[#1A1715]/20 hover:text-[#1A1715] dark:border-white/10 dark:bg-white/[0.03] dark:text-white/55 dark:hover:border-white/20 dark:hover:text-white'
+                            }`}
+                          >
+                            <VoiceGenderIcon gender={vg} className="h-4 w-4" />
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-1 rounded-xl border border-[#1A1715]/12 bg-[#F1ECE1]/70 p-0.5 dark:border-white/14 dark:bg-white/[0.03]">
+                      {(['US', 'UK'] as SpeechAccent[]).map((ac) => (
+                        <button
+                          key={ac}
+                          type="button"
+                          aria-pressed={accent === ac}
+                          onClick={() => setAccent(ac)}
+                          className={`tactile-btn-sm h-8 rounded-lg text-[11px] font-semibold cursor-pointer ${
+                            accent === ac
+                              ? 'bg-[#1A1715] text-[#FFFDF9] dark:bg-white dark:text-black'
+                              : 'text-[#625B54] hover:text-[#1A1715] dark:text-white/75 dark:hover:text-white'
+                          }`}
+                        >
+                          {ac === 'US' ? t.accentUS : t.accentUK}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Middle: Speed */}
+                  <div className="space-y-1 border-t border-[#1A1715]/8 pt-2.5 dark:border-white/10">
+                    <span className="block px-0.5 text-[10px] font-medium text-[#8A8177] dark:text-white/50">
+                      {t.audioSpeedLabel}
+                    </span>
+                    <div className="grid grid-cols-2 gap-1 rounded-xl border border-[#1A1715]/12 bg-[#F1ECE1]/70 p-0.5 dark:border-white/14 dark:bg-white/[0.03]">
+                      {([1, 0.75] as SpeechRate[]).map((sp) => (
+                        <button
+                          key={sp}
+                          type="button"
+                          aria-pressed={speechRate === sp}
+                          onClick={() => setSpeechRate(sp)}
+                          className={`tactile-btn-sm h-8 rounded-lg font-mono-nums text-[11px] font-medium cursor-pointer ${
+                            speechRate === sp
+                              ? 'bg-[#1A1715] text-[#FFFDF9] dark:bg-white dark:text-black'
+                              : 'text-[#625B54] hover:text-[#1A1715] dark:text-white/75 dark:hover:text-white'
+                          }`}
+                        >
+                          {sp === 1 ? t.speedNormal : t.speedSlow}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Bottom: Auto-speak Toggle */}
+                  <button
+                    type="button"
+                    aria-pressed={autoPronounce}
+                    onClick={() => setAutoPronounce((v) => !v)}
+                    className={`tactile-btn-sm flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-[11px] font-medium transition-colors cursor-pointer ${
+                      autoPronounce
+                        ? 'border-[#B45309]/40 bg-[#FEF3C7]/90 text-[#92400E] dark:border-[#fde047]/55 dark:bg-[#fde047]/15 dark:text-[#fef08a]'
+                        : 'border-[#1A1715]/12 bg-[#F1ECE1]/50 text-[#625B54] hover:text-[#1A1715] dark:border-white/12 dark:bg-white/[0.03] dark:text-white/75 dark:hover:text-white'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>{t.autoPronounce}</span>
+                    </span>
+                    <span
+                      aria-hidden="true"
+                      className={`inline-flex h-4 w-7 items-center rounded-full p-0.5 transition-colors ${
+                        autoPronounce
+                          ? 'bg-[#D97706] justify-end dark:bg-[#facc15]'
+                          : 'bg-[#1A1715]/20 justify-start dark:bg-white/20'
+                      }`}
+                    >
+                      <span className="h-3 w-3 rounded-full bg-[#FFFDF9] shadow-sm dark:bg-[#090c14]" />
+                    </span>
+                  </button>
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
         </div>
 
@@ -1683,6 +1855,23 @@ export const StudyDock = memo(function StudyDock({
                     </button>
                   )}
                 </span>
+
+                {onOpenReorderCategories && categories.length >= 2 && (
+                  <button
+                    ref={setCardRef('__reorder__')}
+                    type="button"
+                    tabIndex={deckPhase === 'open' ? 0 : -1}
+                    aria-hidden={deckPhase !== 'open'}
+                    onClick={onOpenReorderCategories}
+                    aria-label={t.reorderCategoriesAria}
+                    title={t.reorderCategoriesAria}
+                    className={`tactile-btn-sm inline-flex min-h-[36px] w-9 items-center justify-center rounded-lg border border-[#1A1715]/14 bg-[#FFFDF9] text-[#625B54] hover:border-[#B45309]/40 hover:text-[#B45309] transition-colors cursor-pointer dark:border-white/15 dark:bg-white/[0.03] dark:text-white/65 dark:hover:border-[#fde047]/40 dark:hover:text-[#fef08a] ${
+                      deckPhase === 'open' ? '' : 'pointer-events-none'
+                    }`}
+                  >
+                    <ArrowUpDown className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                )}
 
                 <button
                   ref={setCardRef('__manage__')}

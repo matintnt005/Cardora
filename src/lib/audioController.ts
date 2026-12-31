@@ -8,6 +8,62 @@ export interface SpeakWordOptions {
 const DUPLICATE_TRIGGER_WINDOW_MS = 180;
 const TTS_FETCH_TIMEOUT_MS = 6500;
 const EXTERNAL_AUDIO_TIMEOUT_MS = 6500;
+const VOICES_WAIT_TIMEOUT_MS = 450;
+
+const VOICE_CANDIDATES: Record<'us' | 'uk', Record<'female' | 'male', readonly string[]>> = {
+  us: {
+    female: [
+      'samantha',
+      'ava',
+      'allison',
+      'susan',
+      'nicky',
+      'zira',
+      'aria',
+      'jenny',
+      'michelle',
+      'sara',
+      'google us english',
+    ],
+    male: [
+      'aaron',
+      'alex',
+      'fred',
+      'tom',
+      'evan',
+      'david',
+      'mark',
+      'guy',
+      'andrew',
+      'christopher',
+      'eric',
+    ],
+  },
+  uk: {
+    female: [
+      'martha',
+      'serena',
+      'kate',
+      'stephanie',
+      'fiona',
+      'hazel',
+      'sonia',
+      'libby',
+      'maisie',
+      'google uk english female',
+    ],
+    male: [
+      'daniel',
+      'arthur',
+      'oliver',
+      'gordon',
+      'george',
+      'ryan',
+      'thomas',
+      'google uk english male',
+    ],
+  },
+};
 
 let activePlaybackId = 0;
 let activeAudio: HTMLAudioElement | null = null;
@@ -16,6 +72,7 @@ let activeAbortController: AbortController | null = null;
 let activeRequestTimer: number | null = null;
 let activeUtterance: SpeechSynthesisUtterance | null = null;
 let fallbackSpeechTimer: number | null = null;
+let activeSpeechCancelReject: (() => void) | null = null;
 let lastSpeakAt = 0;
 let lastSpeakKey = '';
 
@@ -85,6 +142,12 @@ function teardownActiveMedia(): void {
   }
 
   revokeActiveObjectUrl();
+
+  if (activeSpeechCancelReject) {
+    const cancelPending = activeSpeechCancelReject;
+    activeSpeechCancelReject = null;
+    cancelPending();
+  }
   activeUtterance = null;
 
   if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
@@ -118,6 +181,142 @@ function normalizeRate(rate?: number): number {
     return Math.max(0.5, Math.min(1.5, rate));
   }
   return 0.95;
+}
+
+function waitForVoices(myId: number): Promise<SpeechSynthesisVoice[]> {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+    return Promise.resolve([]);
+  }
+  const synth = window.speechSynthesis;
+  const existing = synth.getVoices?.() || [];
+  if (existing.length > 0) {
+    return Promise.resolve(existing);
+  }
+
+  return new Promise((resolve) => {
+    let done = false;
+    let timer: number | null = null;
+
+    const finish = () => {
+      if (done) return;
+      done = true;
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
+      try {
+        synth.removeEventListener?.('voiceschanged', onVoicesChanged);
+      } catch {
+        // Ignore engines lacking removeEventListener
+      }
+      if (myId !== activePlaybackId) {
+        resolve([]);
+        return;
+      }
+      resolve(synth.getVoices?.() || []);
+    };
+
+    const onVoicesChanged = () => {
+      const list = synth.getVoices?.() || [];
+      if (list.length > 0) finish();
+    };
+
+    try {
+      synth.addEventListener?.('voiceschanged', onVoicesChanged);
+    } catch {
+      // Fall through to bounded timeout
+    }
+
+    timer = window.setTimeout(finish, VOICES_WAIT_TIMEOUT_MS);
+  });
+}
+
+function scoreVoiceMatch(
+  voice: SpeechSynthesisVoice,
+  accent: 'us' | 'uk',
+  gender: 'female' | 'male'
+): number {
+  const nameLower = (voice.name || '').toLowerCase();
+  const uriLower = (voice.voiceURI || '').toLowerCase();
+  const langLower = (voice.lang || '').toLowerCase().replace(/_/g, '-');
+
+  const isExactLocale = accent === 'uk' ? langLower === 'en-gb' || langLower.startsWith('en-gb-') : langLower === 'en-us' || langLower.startsWith('en-us-');
+  if (!isExactLocale) return -1;
+
+  const targetList = VOICE_CANDIDATES[accent][gender];
+  const oppositeList = VOICE_CANDIDATES[accent][gender === 'female' ? 'male' : 'female'];
+
+  let score = 0;
+
+  // Reject explicit opposite gender hints
+  const oppositeWord = gender === 'female' ? /\bmale\b/i : /\bfemale\b/i;
+  if (oppositeWord.test(nameLower) && !(gender === 'female' && /\bfemale\b/i.test(nameLower))) {
+    return -1;
+  }
+
+  // Exact/curated voice list match (highest priority)
+  const targetIdx = targetList.findIndex((candidate) => {
+    const escaped = candidate.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`\\b${escaped}\\b`, 'i').test(nameLower) || nameLower.includes(candidate) || uriLower.includes(candidate);
+  });
+  if (targetIdx >= 0) {
+    score = 1000 - targetIdx * 10;
+  } else {
+    // Reject known opposite-gender curated voices
+    const oppositeIdx = oppositeList.findIndex((candidate) => {
+      const escaped = candidate.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      return new RegExp(`\\b${escaped}\\b`, 'i').test(nameLower);
+    });
+    if (oppositeIdx >= 0) return -1;
+
+    // Secondary generic gender keyword match
+    const targetWord = gender === 'female' ? /\bfemale\b|\bwoman\b/i : /\bmale\b|\bman\b/i;
+    if (targetWord.test(nameLower)) {
+      score = 400;
+    } else {
+      return -1;
+    }
+  }
+
+  // Prefer higher-quality neural/enhanced/premium/natural voices
+  if (/enhanced|premium|natural|neural|online/i.test(nameLower) || /premium|enhanced/i.test(uriLower)) {
+    score += 40;
+  }
+  if (/compact/i.test(uriLower)) {
+    score -= 20;
+  }
+  if (voice.localService) {
+    score += 8;
+  }
+
+  return score;
+}
+
+/**
+ * Picks the best matching native device voice for the requested accent & gender.
+ * Returns null if no matching voice is available on the current device.
+ */
+export function pickDeviceVoice(
+  accent: 'us' | 'uk',
+  gender: 'female' | 'male',
+  voicesOverride?: SpeechSynthesisVoice[]
+): SpeechSynthesisVoice | null {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
+  const voices = voicesOverride ?? (window.speechSynthesis.getVoices?.() || []);
+  if (!voices.length) return null;
+
+  let best: SpeechSynthesisVoice | null = null;
+  let bestScore = -1;
+
+  for (const voice of voices) {
+    const score = scoreVoiceMatch(voice, accent, gender);
+    if (score > bestScore) {
+      bestScore = score;
+      best = voice;
+    }
+  }
+
+  return best;
 }
 
 function playExternalAudioUrl(
@@ -154,10 +353,6 @@ function playExternalAudioUrl(
 
     activeAudio = audio;
     activeRequestTimer = window.setTimeout(() => {
-      if (myId !== activePlaybackId) {
-        finish(false, true);
-        return;
-      }
       finish(false, true);
     }, EXTERNAL_AUDIO_TIMEOUT_MS);
 
@@ -190,10 +385,6 @@ function playExternalAudioUrl(
     };
 
     audio.onerror = () => {
-      if (myId !== activePlaybackId) {
-        finish(false, true);
-        return;
-      }
       finish(false, true);
     };
 
@@ -383,64 +574,112 @@ function speakWithWebSpeech(
   accent: 'US' | 'UK',
   rate: number,
   myId: number,
-  _voiceGender?: 'female' | 'male'
-): void {
-  if (myId !== activePlaybackId) return;
-  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-
-  try {
-    const synth = window.speechSynthesis;
-    const wasActive = synth.speaking || synth.pending;
-    synth.cancel();
-    if (synth.paused) {
-      synth.resume();
-    }
-
-    const runSpeak = () => {
-      if (myId !== activePlaybackId) return;
-      try {
-        const utter = new SpeechSynthesisUtterance(text);
-        utter.lang = accent === 'UK' ? 'en-GB' : 'en-US';
-        utter.rate = rate;
-        const voices = synth.getVoices?.() || [];
-        const preferredPattern = accent === 'UK' ? /^en[-_]GB/i : /^en[-_]US/i;
-        const enVoice =
-          voices.find((v) => preferredPattern.test(v.lang)) ||
-          voices.find((v) => /^en/i.test(v.lang));
-        if (enVoice) {
-          utter.voice = enVoice;
-        }
-        activeUtterance = utter;
-        utter.onend = () => {
-          if (activeUtterance === utter) activeUtterance = null;
-        };
-        utter.onerror = () => {
-          if (activeUtterance === utter) activeUtterance = null;
-        };
-        synth.speak(utter);
-      } catch {
-        // Ignore if speech synthesis is blocked
-      }
-    };
-
-    clearFallbackSpeechTimer();
-    // Small delay after cancel() avoids an Android Chrome / iOS Safari bug that drops new utterances.
-    if (wasActive) {
-      fallbackSpeechTimer = window.setTimeout(runSpeak, 65);
-    } else {
-      runSpeak();
-    }
-  } catch {
-    // Ignore if speech synthesis is unavailable
+  explicitVoice?: SpeechSynthesisVoice | null,
+  voicesList?: SpeechSynthesisVoice[]
+): Promise<boolean> {
+  if (myId !== activePlaybackId) return Promise.resolve(false);
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+    return Promise.resolve(false);
   }
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      if (activeSpeechCancelReject === cancelHandler) {
+        activeSpeechCancelReject = null;
+      }
+      resolve(ok);
+    };
+    const cancelHandler = () => finish(false);
+    activeSpeechCancelReject = cancelHandler;
+
+    try {
+      const synth = window.speechSynthesis;
+      const wasActive = synth.speaking || synth.pending;
+      synth.cancel();
+      if (synth.paused) {
+        synth.resume();
+      }
+
+      const runSpeak = () => {
+        if (myId !== activePlaybackId) {
+          finish(false);
+          return;
+        }
+        try {
+          const utter = new SpeechSynthesisUtterance(text);
+          utter.lang = accent === 'UK' ? 'en-GB' : 'en-US';
+          utter.rate = rate;
+
+          if (explicitVoice) {
+            utter.voice = explicitVoice;
+          } else {
+            const voices = voicesList ?? (synth.getVoices?.() || []);
+            const preferredPattern = accent === 'UK' ? /^en[-_]GB/i : /^en[-_]US/i;
+            const enVoice =
+              voices.find((v) => preferredPattern.test(v.lang)) ||
+              voices.find((v) => /^en/i.test(v.lang));
+            if (enVoice) {
+              utter.voice = enVoice;
+            }
+          }
+
+          activeUtterance = utter;
+          utter.onstart = () => {
+            if (myId !== activePlaybackId) {
+              finish(false);
+              return;
+            }
+            finish(true);
+          };
+          utter.onend = () => {
+            if (activeUtterance === utter) activeUtterance = null;
+            finish(true);
+          };
+          utter.onerror = (ev) => {
+            if (activeUtterance === utter) activeUtterance = null;
+            const errType = (ev as SpeechSynthesisErrorEvent | undefined)?.error;
+            // Interrupted/canceled means another playback took over — never trigger fallback
+            if (errType === 'interrupted' || errType === 'canceled') {
+              finish(true);
+              return;
+            }
+            finish(false);
+          };
+
+          synth.speak(utter);
+          // Safety resolve so engines that omit onstart don't hang waiting for fallback
+          window.setTimeout(() => {
+            if (myId === activePlaybackId && !settled) {
+              finish(true);
+            }
+          }, 900);
+        } catch {
+          finish(false);
+        }
+      };
+
+      clearFallbackSpeechTimer();
+      // Small delay after cancel() avoids an Android Chrome / iOS Safari bug that drops new utterances.
+      if (wasActive) {
+        fallbackSpeechTimer = window.setTimeout(runSpeak, 65);
+      } else {
+        runSpeak();
+      }
+    } catch {
+      finish(false);
+    }
+  });
 }
 
 /**
- * Single-source pronunciation controller with strict sequential fallback:
- *   1. If `options.audioUrl` is provided, attempt ONLY that URL first.
- *   2. Otherwise (or if `audioUrl` fails while still active), fetch and play `/api/tts`.
- *   3. Only if `/api/tts` fails or the device is offline while still active, fall back
- *      to `window.speechSynthesis`.
+ * Single-source pronunciation controller with strict sequential fallback (never parallel):
+ *   1. When `voiceGender` is set and a matching native device voice exists via
+ *      `pickDeviceVoice(accent, voiceGender)`, speak ONLY via `window.speechSynthesis`.
+ *   2. Otherwise (or if gendered speech errors while still active), fall back sequentially:
+ *      `audioUrl` (if provided) -> `/api/tts` -> default `window.speechSynthesis`.
  */
 export function speakWord(text: string, options?: SpeakWordOptions): void {
   if (typeof window === 'undefined') return;
@@ -448,6 +687,7 @@ export function speakWord(text: string, options?: SpeakWordOptions): void {
   if (!clean) return;
 
   const accent = normalizeAccent(options?.accent);
+  const accentKey: 'us' | 'uk' = accent === 'UK' ? 'uk' : 'us';
   const rate = normalizeRate(options?.rate);
   const voiceGender = options?.voiceGender;
   const audioUrl = options?.audioUrl?.trim() || null;
@@ -466,24 +706,44 @@ export function speakWord(text: string, options?: SpeakWordOptions): void {
   const runSequence = async () => {
     if (myId !== activePlaybackId) return;
 
-    // Offline fast-path: skip network audio and go directly to Web Speech API
+    // 1. Prefer gender-matched native device voice via window.speechSynthesis
+    let cachedVoices: SpeechSynthesisVoice[] | undefined;
+    if (voiceGender && 'speechSynthesis' in window) {
+      cachedVoices = await waitForVoices(myId);
+      if (myId !== activePlaybackId) return;
+
+      const matchedVoice = pickDeviceVoice(accentKey, voiceGender, cachedVoices);
+      if (matchedVoice) {
+        const spokeOk = await speakWithWebSpeech(
+          clean,
+          accent,
+          rate,
+          myId,
+          matchedVoice,
+          cachedVoices
+        );
+        if (myId !== activePlaybackId || spokeOk) return;
+      }
+    }
+
+    // Offline fast-path: skip network requests and use default Web Speech API
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      speakWithWebSpeech(clean, accent, rate, myId, voiceGender);
+      await speakWithWebSpeech(clean, accent, rate, myId, null, cachedVoices);
       return;
     }
 
-    // 1. External audio URL (when provided)
+    // 2a. External dictionary audio URL (when provided)
     if (audioUrl) {
       const ok = await playExternalAudioUrl(audioUrl, myId, rate);
       if (myId !== activePlaybackId || ok) return;
     }
 
-    // 2. Same-origin /api/tts proxy
+    // 2b. Same-origin /api/tts proxy
     const ttsOk = await playServerTts(clean, accent, rate, myId);
     if (myId !== activePlaybackId || ttsOk) return;
 
-    // 3. Final fallback: browser Web Speech API
-    speakWithWebSpeech(clean, accent, rate, myId, voiceGender);
+    // 3. Final fallback: default browser Web Speech API
+    await speakWithWebSpeech(clean, accent, rate, myId, null, cachedVoices);
   };
 
   void runSequence();

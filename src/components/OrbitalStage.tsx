@@ -307,6 +307,7 @@ function evaluateBrainToEyePath(
 
 interface OrbitalStageProps {
   lang: Lang;
+  voiceGender?: 'female' | 'male';
   username: string;
   activeCards: VocabCard[];
   masteredCards: VocabCard[];
@@ -329,6 +330,7 @@ const MASTERED_WAVE_SIZE = 12;
 
 export const OrbitalStage = memo(function OrbitalStage({
   lang,
+  voiceGender = 'female',
   username,
   activeCards,
   masteredCards,
@@ -1468,7 +1470,7 @@ export const OrbitalStage = memo(function OrbitalStage({
                 <div className="mt-4 flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => speakWord(expandedCard.word)}
+                    onClick={() => speakWord(expandedCard.word, { voiceGender })}
                     aria-label={t.pronounceAria}
                     className="tactile-btn-sm liquid-glass inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#1A1715]/[0.05] text-[#1A1715] hover:bg-[#1A1715]/[0.1] cursor-pointer dark:bg-white/[0.04] dark:text-white/85 dark:hover:bg-white/[0.12]"
                   >

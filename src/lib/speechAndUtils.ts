@@ -12,6 +12,11 @@ import {
   mergeMeanings,
   splitMeanings,
 } from './meanings';
+import {
+  loadCategoryOrder,
+  sanitizeCategoryOrder,
+  saveCategoryOrder,
+} from './categoryOrder';
 
 export type { DailyStudyMergeInput, DailyStudyRecord, StudyPrefs };
 export { isMeaningAnswerMatch, joinMeanings, mergeMeanings, splitMeanings };
@@ -632,6 +637,10 @@ export function readLocalStudyPrefsForMigration(uid: string | null): StudyPrefs 
   } catch {
     // Ignore
   }
+  const savedOrder = loadCategoryOrder(uid);
+  if (savedOrder.length > 0) {
+    prefs.categoryOrder = savedOrder;
+  }
   return prefs;
 }
 
@@ -661,6 +670,9 @@ export function applyStudyPrefsToLocalStorage(uid: string | null, prefs?: StudyP
     }
     if (uid && typeof prefs.heroDismissedDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(prefs.heroDismissedDate)) {
       localStorage.setItem(`cardio_hero_cta_dismissed_${uid}`, prefs.heroDismissedDate);
+    }
+    if (uid && Array.isArray(prefs.categoryOrder)) {
+      saveCategoryOrder(uid, sanitizeCategoryOrder(prefs.categoryOrder));
     }
   } catch {
     // Ignore storage quota errors
@@ -703,6 +715,14 @@ export function buildMergedStudyPrefsPatch(
       merged.heroDismissedDate = localPrefs.heroDismissedDate;
       patch.heroDismissedDate = localPrefs.heroDismissedDate;
     }
+  }
+
+  if (Array.isArray(server.categoryOrder)) {
+    merged.categoryOrder = sanitizeCategoryOrder(server.categoryOrder);
+  } else if (Array.isArray(localPrefs.categoryOrder) && localPrefs.categoryOrder.length > 0) {
+    const cleaned = sanitizeCategoryOrder(localPrefs.categoryOrder);
+    merged.categoryOrder = cleaned;
+    patch.categoryOrder = cleaned;
   }
 
   return {

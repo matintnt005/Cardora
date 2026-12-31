@@ -632,6 +632,9 @@ export async function mergeStudyStats(payload: {
     ) {
       localPrefs.heroDismissedDate = payload.prefs.heroDismissedDate;
     }
+    if (Array.isArray(payload.prefs.categoryOrder)) {
+      localPrefs.categoryOrder = payload.prefs.categoryOrder;
+    }
   }
 
   if (existingWs) {

@@ -82,6 +82,7 @@ export interface StudyPrefs {
   bonusNewDate?: string | null;
   bonusNewQuota?: number;
   heroDismissedDate?: string | null;
+  categoryOrder?: string[];
 }
 
 export interface WorkspaceSnapshot {
