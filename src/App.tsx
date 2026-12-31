@@ -35,6 +35,12 @@ import {
 import type { CardMutableFields } from './lib/offlineDb';
 import { exportCardsAsPdf } from './lib/exportUtils';
 import {
+  loadCategoryOrder,
+  sanitizeCategoryOrder,
+  saveCategoryOrder,
+  sortCategoriesByOrder,
+} from './lib/categoryOrder';
+import {
   addBonusNewQuota,
   applyStudyPrefsToLocalStorage,
   buildStudyStatsFromHistory,
@@ -76,6 +82,11 @@ const CelebrationOverlay = lazy(() =>
 const AccountSecurityModal = lazy(() =>
   import('./components/AccountSecurityModal').then((m) => ({
     default: m.AccountSecurityModal,
+  }))
+);
+const ReorderCategoriesModal = lazy(() =>
+  import('./components/ReorderCategoriesModal').then((m) => ({
+    default: m.ReorderCategoriesModal,
   }))
 );
 
@@ -167,6 +178,10 @@ export default function App() {
     const saved = localStorage.getItem('auria_vocab_gender');
     return saved === 'male' ? 'male' : 'female';
   });
+  const [voiceGender, setVoiceGender] = useState<'female' | 'male'>(() => {
+    const saved = localStorage.getItem('cardio_audio_gender');
+    return saved === 'male' ? 'male' : 'female';
+  });
 
   const [authReady, setAuthReady] = useState(false);
   const [uid, setUid] = useState<string | null>(null);
@@ -177,6 +192,8 @@ export default function App() {
 
   const [cards, setCards] = useState<VocabCard[]>([]);
   const [categories, setCategories] = useState<string[]>([]);
+  const [categoryOrder, setCategoryOrder] = useState<string[]>([]);
+  const [reorderOpen, setReorderOpen] = useState(false);
   const [activeCategory, setActiveCategory] = useState<string>('__all__');
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [studyStats, setStudyStats] = useState<UserStudyStats>(() =>
@@ -221,6 +238,13 @@ export default function App() {
 
       if (ws.studyPrefs) {
         applyStudyPrefsToLocalStorage(targetUid, ws.studyPrefs);
+      }
+
+      if (Array.isArray(ws.studyPrefs?.categoryOrder)) {
+        const cleanOrder = sanitizeCategoryOrder(ws.studyPrefs.categoryOrder);
+        setCategoryOrder(cleanOrder);
+      } else {
+        setCategoryOrder(loadCategoryOrder(targetUid));
       }
 
       const todayKey = toLocalDateKey();
@@ -275,6 +299,11 @@ export default function App() {
     localStorage.setItem('auria_vocab_lang', lang);
   }, [lang]);
 
+  // Persist local voice gender preference immediately
+  useEffect(() => {
+    localStorage.setItem('cardio_audio_gender', voiceGender);
+  }, [voiceGender]);
+
   // Persist local gender immediately
   useEffect(() => {
     localStorage.setItem('auria_vocab_gender', gender);
@@ -293,6 +322,8 @@ export default function App() {
       setSecurityOpen(false);
       setCards([]);
       setCategories([]);
+      setCategoryOrder([]);
+      setReorderOpen(false);
       setSelectedCardId(null);
       setActiveCategory('__all__');
       setMasteredOpen(false);
@@ -365,6 +396,8 @@ export default function App() {
           setSecurityOpen(false);
           setCards([]);
           setCategories([]);
+          setCategoryOrder([]);
+          setReorderOpen(false);
           setSelectedCardId(null);
           setActiveCategory('__all__');
           setMasteredOpen(false);
@@ -404,6 +437,11 @@ export default function App() {
       setActiveCategory('__all__');
     }
   }, [categories, activeCategory]);
+
+  const orderedCategories = useMemo(
+    () => sortCategoriesByOrder(categories, categoryOrder),
+    [categories, categoryOrder]
+  );
 
   // Active cards filtered by activeCategory (for OrbitalStage particles)
   const filteredActiveCards = useMemo(() => {
@@ -451,6 +489,8 @@ export default function App() {
     setSecurityOpen(false);
     setCards([]);
     setCategories([]);
+    setCategoryOrder([]);
+    setReorderOpen(false);
     setSelectedCardId(null);
     setActiveCategory('__all__');
     setMasteredOpen(false);
@@ -540,6 +580,29 @@ export default function App() {
     },
     [uid]
   );
+
+  const handleReorderCategories = useCallback(
+    (nextOrder: string[]) => {
+      const cleaned = sanitizeCategoryOrder(nextOrder);
+      setCategoryOrder(cleaned);
+      if (uid) {
+        saveCategoryOrder(uid, cleaned);
+        void mergeStudyStats({ prefs: { categoryOrder: cleaned } });
+      }
+    },
+    [uid]
+  );
+
+  const handleResetCategoryOrderAZ = useCallback(() => {
+    setCategoryOrder([]);
+    if (uid) {
+      saveCategoryOrder(uid, []);
+      void mergeStudyStats({ prefs: { categoryOrder: [] } });
+    }
+  }, [uid]);
+
+  const handleOpenReorder = useCallback(() => setReorderOpen(true), []);
+  const handleCloseReorder = useCallback(() => setReorderOpen(false), []);
 
   const handleOpenMastered = useCallback(() => setMasteredOpen(true), []);
   const handleCloseMastered = useCallback(() => setMasteredOpen(false), []);
@@ -933,6 +996,7 @@ export default function App() {
         <main className="pb-[env(safe-area-inset-bottom)]">
           <OrbitalStage
             lang={lang}
+            voiceGender={voiceGender}
             username={username || ''}
             activeCards={filteredActiveCards}
             masteredCards={masteredCards}
@@ -952,12 +1016,16 @@ export default function App() {
 
           <StudyDock
             lang={lang}
+            voiceGender={voiceGender}
+            onChangeVoiceGender={setVoiceGender}
+            hasCustomCategoryOrder={categoryOrder.length > 0}
             cards={cards}
-            categories={categories}
+            categories={orderedCategories}
             activeCategory={activeCategory}
             onSelectCategory={handleSelectCategory}
             onAddCategory={handleAddCategory}
             onRemoveCategory={handleRemoveCategory}
+            onOpenReorderCategories={handleOpenReorder}
             selectedCardId={selectedCardId}
             onSelectCardId={setSelectedCardId}
             onSrsReview={handleSrsReview}
@@ -977,8 +1045,9 @@ export default function App() {
               <ManageTools
                 uid={uid}
                 lang={lang}
+                voiceGender={voiceGender}
                 cards={cards}
-                categories={categories}
+                categories={orderedCategories}
                 activeCategory={activeCategory}
                 onAddCard={handleAddCard}
                 onAddCategories={handleAddCategories}
@@ -989,6 +1058,7 @@ export default function App() {
                 onAutoCategorize={handleAutoCategorize}
                 onExportPdf={handleExportPdf}
                 onFocusCard={handleFocusCardInDeck}
+                onOpenReorderCategories={handleOpenReorder}
                 editCardRequest={editCardRequest}
               />
             </Suspense>
@@ -1034,6 +1104,26 @@ export default function App() {
                   hasRecoveryKey={hasRecoveryKey}
                   onEmailUpdated={(nextEmail) => setUserEmail(nextEmail)}
                   onRecoveryKeyGenerated={() => setHasRecoveryKey(true)}
+                />
+              </Suspense>
+            </SectionErrorBoundary>
+          )}
+
+          {reorderOpen && (
+            <SectionErrorBoundary
+              lang={lang}
+              variant="modal"
+              onDismiss={handleCloseReorder}
+            >
+              <Suspense fallback={null}>
+                <ReorderCategoriesModal
+                  open={reorderOpen}
+                  lang={lang}
+                  categories={orderedCategories}
+                  cards={cards}
+                  onClose={handleCloseReorder}
+                  onReorder={handleReorderCategories}
+                  onResetAZ={handleResetCategoryOrderAZ}
                 />
               </Suspense>
             </SectionErrorBoundary>

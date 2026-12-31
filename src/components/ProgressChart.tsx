@@ -28,6 +28,8 @@ import { MeaningDisplay } from './MeaningPills';
 
 interface ProgressChartProps {
   lang: Lang;
+  voiceGender?: 'female' | 'male';
+  hasCustomCategoryOrder?: boolean;
   cards: VocabCard[];
   categories: string[];
   dailyHistory: Record<string, DailyStudyRecord>;
@@ -37,7 +39,7 @@ interface ProgressChartProps {
 }
 
 type ProgressViewMode = 'daily' | 'category' | 'levels';
-type CategorySortMode = 'most_words' | 'lowest_mastery' | 'highest_mastery' | 'most_due';
+type CategorySortMode = 'custom' | 'most_words' | 'lowest_mastery' | 'highest_mastery' | 'most_due';
 type TrailFilterMode = 'all' | 'new' | 'reviewed' | 'mastered' | 'hard';
 
 interface DayPoint {
@@ -89,6 +91,8 @@ function formatFullDateLabel(date: Date): string {
 
 export const ProgressChart = memo(function ProgressChart({
   lang,
+  voiceGender = 'female',
+  hasCustomCategoryOrder = false,
   cards,
   categories,
   dailyHistory,
@@ -103,7 +107,9 @@ export const ProgressChart = memo(function ProgressChart({
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [trailFilter, setTrailFilter] = useState<TrailFilterMode>('all');
   const [expandedTrailCardId, setExpandedTrailCardId] = useState<string | null>(null);
-  const [categorySort, setCategorySort] = useState<CategorySortMode>('most_words');
+  const [categorySort, setCategorySort] = useState<CategorySortMode>(() =>
+    hasCustomCategoryOrder ? 'custom' : 'most_words'
+  );
   const [levelCategoryFilter, setLevelCategoryFilter] = useState<string>('__all__');
 
   // Stop pronunciation when switching trail day, switching views, or unmounting
@@ -264,6 +270,18 @@ export const ProgressChart = memo(function ProgressChart({
 
   const sortedCategoryRows = useMemo(() => {
     const copy = [...categoryRows];
+    if (categorySort === 'custom') {
+      const orderIndex = new Map<string, number>();
+      categories.forEach((cat, idx) => orderIndex.set(cat, idx));
+      copy.sort((a, b) => {
+        if (a.key === '__nocat__') return 1;
+        if (b.key === '__nocat__') return -1;
+        const ai = orderIndex.has(a.key) ? orderIndex.get(a.key)! : Number.MAX_SAFE_INTEGER;
+        const bi = orderIndex.has(b.key) ? orderIndex.get(b.key)! : Number.MAX_SAFE_INTEGER;
+        return ai - bi || a.label.localeCompare(b.label);
+      });
+      return copy;
+    }
     copy.sort((a, b) => {
       if (categorySort === 'lowest_mastery') {
         const aEmpty = a.total === 0 ? 1 : 0;
@@ -284,7 +302,7 @@ export const ProgressChart = memo(function ProgressChart({
       return b.total - a.total || b.dueNow - a.dueNow || a.label.localeCompare(b.label);
     });
     return copy;
-  }, [categoryRows, categorySort]);
+  }, [categoryRows, categorySort, categories]);
 
   const categoryInsights = useMemo(() => {
     const nonEmpty = categoryRows.filter((r) => r.total > 0);
@@ -1105,7 +1123,7 @@ export const ProgressChart = memo(function ProgressChart({
                               <div className="flex shrink-0 items-center gap-1">
                                 <button
                                   type="button"
-                                  onClick={() => speakWord(card.word)}
+                                  onClick={() => speakWord(card.word, { voiceGender })}
                                   aria-label={t.pronounceAria}
                                   className="tactile-btn-sm inline-flex h-7 w-7 items-center justify-center rounded-full border border-[#1A1715]/12 bg-[#F1ECE1]/70 text-[#1A1715]/80 hover:bg-[#E7DFCE] dark:border-white/12 dark:bg-white/[0.06] dark:text-white/80 dark:hover:bg-white/[0.14] cursor-pointer"
                                 >
@@ -1253,6 +1271,7 @@ export const ProgressChart = memo(function ProgressChart({
                   ariaLabel={t.catSortLabel}
                   className="w-[196px] sm:w-[216px]"
                   options={[
+                    { value: 'custom', label: t.catSortCustom },
                     { value: 'most_words', label: t.catSortMostWords },
                     { value: 'lowest_mastery', label: t.catSortLowestMastery },
                     { value: 'highest_mastery', label: t.catSortHighestMastery },

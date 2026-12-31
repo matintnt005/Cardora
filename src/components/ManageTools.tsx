@@ -1,6 +1,8 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertCircle,
+  ArrowUpDown,
   BookOpen,
   Check,
   ChevronDown,
@@ -60,6 +62,7 @@ import { joinMeanings, splitMeanings } from '../lib/meanings';
 interface ManageToolsProps {
   uid: string;
   lang: Lang;
+  voiceGender?: 'female' | 'male';
   cards: VocabCard[];
   categories: string[];
   activeCategory: string;
@@ -89,8 +92,11 @@ interface ManageToolsProps {
     onProgress?: (current: number, total: number) => void
   ) => Promise<void>;
   onFocusCard: (cardId: string) => void;
+  onOpenReorderCategories?: () => void;
   editCardRequest?: { cardId: string; tick: number } | null;
 }
+
+type ActionHubPanel = 'bulk' | 'smart' | 'export' | null;
 
 type StatusFilter = 'all' | 'due' | 'learning' | 'mastered' | 'hardest' | 'missing';
 type SortOption = 'newest' | 'az' | 'least_reviewed' | 'most_missed';
@@ -155,6 +161,7 @@ function saveNoExtraSet(uid: string, set: Set<string>): void {
 export const ManageTools = memo(function ManageTools({
   uid,
   lang,
+  voiceGender = 'female',
   cards,
   categories,
   activeCategory,
@@ -167,6 +174,7 @@ export const ManageTools = memo(function ManageTools({
   onAutoCategorize,
   onExportPdf,
   onFocusCard,
+  onOpenReorderCategories,
   editCardRequest,
 }: ManageToolsProps) {
   const t = translations[lang];
@@ -204,8 +212,10 @@ export const ManageTools = memo(function ManageTools({
   const [quickAddMeaning, setQuickAddMeaning] = useState('');
   const [quickAdding, setQuickAdding] = useState(false);
 
+  // Action Hub active panel (all closed by default)
+  const [activeHubPanel, setActiveHubPanel] = useState<ActionHubPanel>(null);
+
   // Bulk add state
-  const [showBulk, setShowBulk] = useState(false);
   const [bulkText, setBulkText] = useState('');
   const [bulkDefaultCat, setBulkDefaultCat] = useState<string>(() =>
     activeCategory !== '__all__' && activeCategory !== '__nocat__' ? activeCategory : ''
@@ -1060,12 +1070,23 @@ export const ManageTools = memo(function ManageTools({
 
   const exportCategoryOptions = useMemo(() => {
     const hasUncat = cards.some((c) => !c.category || !c.category.trim());
-    const set = new Set<string>(categories);
-    for (const c of cards) {
-      if (c.category && c.category.trim()) set.add(c.category);
+    const ordered: string[] = [];
+    const seen = new Set<string>();
+    for (const cat of categories) {
+      if (cat && !seen.has(cat)) {
+        seen.add(cat);
+        ordered.push(cat);
+      }
     }
-    const list = Array.from(set).sort((a, b) => a.localeCompare(b));
-    return { list, hasUncat };
+    const extra: string[] = [];
+    for (const c of cards) {
+      if (c.category && c.category.trim() && !seen.has(c.category)) {
+        seen.add(c.category);
+        extra.push(c.category);
+      }
+    }
+    extra.sort((a, b) => a.localeCompare(b));
+    return { list: [...ordered, ...extra], hasUncat };
   }, [cards, categories]);
 
   const exportMatchedCards = useMemo(
@@ -1076,6 +1097,13 @@ export const ManageTools = memo(function ManageTools({
       }),
     [cards, exportSelectedCats, exportSelectedLevels]
   );
+
+  const exportActiveFilterCount = useMemo(() => {
+    let count = 0;
+    if (exportSelectedCats !== 'all') count += exportSelectedCats.length;
+    if (exportSelectedLevels !== 'all') count += exportSelectedLevels.length;
+    return count;
+  }, [exportSelectedCats, exportSelectedLevels]);
 
   const exportFilterSummary = useMemo(() => {
     const parts: string[] = [];
@@ -1379,17 +1407,26 @@ export const ManageTools = memo(function ManageTools({
       map[key].push(c);
     });
 
+    const orderMap = new Map<string, number>();
+    categories.forEach((cat, idx) => {
+      const label = formatCategoryName(cat, lang);
+      if (!orderMap.has(label)) {
+        orderMap.set(label, idx);
+      }
+    });
     const orderedKeys = Object.keys(map).sort((a, b) => {
       if (a === t.noCategory) return 1;
       if (b === t.noCategory) return -1;
-      return a.localeCompare(b);
+      const ai = orderMap.has(a) ? orderMap.get(a)! : Number.MAX_SAFE_INTEGER;
+      const bi = orderMap.has(b) ? orderMap.get(b)! : Number.MAX_SAFE_INTEGER;
+      return ai - bi || a.localeCompare(b);
     });
 
     return {
       filteredCount: sorted.length,
       groupedCards: orderedKeys.map((key) => ({ category: key, items: map[key] })),
     };
-  }, [cards, debouncedSearchQuery, libCategoryFilter, statusFilter, sortOption, lang, t.noCategory]);
+  }, [cards, categories, debouncedSearchQuery, libCategoryFilter, statusFilter, sortOption, lang, t.noCategory]);
 
   // Slice visible rows across groups for smooth 60fps progressive rendering
   const visibleGroups = useMemo(() => {
@@ -1523,7 +1560,7 @@ export const ManageTools = memo(function ManageTools({
                       <button
                         type="button"
                         onClick={() =>
-                          speakWord(word, { audioUrl: lookupData.audioUrl || null })
+                          speakWord(word, { audioUrl: lookupData.audioUrl || null, voiceGender })
                         }
                         aria-label={t.pronounceAria}
                         className="tactile-btn-sm inline-flex h-8 w-8 items-center justify-center rounded-full border border-[#1A1715]/15 bg-[#F1ECE1]/70 text-[#1A1715]/85 hover:bg-[#E7DFCE] hover:text-[#1A1715] dark:border-white/15 dark:bg-white/[0.06] dark:text-white/85 dark:hover:bg-white/[0.15] dark:hover:text-white cursor-pointer"
@@ -2060,22 +2097,70 @@ export const ManageTools = memo(function ManageTools({
             </p>
           )}
 
-          {/* Utility Actions: Bulk Add + Auto Categorize + PDF + JSON + CSV */}
-          <div className="mt-5 space-y-2.5 border-t border-[#1A1715]/10 dark:border-white/[0.08] pt-5">
-            <button
-              type="button"
-              onClick={() => {
-                setShowBulk((s) => !s);
-                setBulkMessage(null);
-              }}
-              className="tactile-btn flex min-h-[40px] w-full items-center justify-center gap-2 rounded-full border border-dashed border-[#1A1715]/22 bg-[#F1ECE1]/55 py-2.5 text-xs font-medium text-[#B45309] hover:bg-[#FEF3C7]/70 dark:border-white/25 dark:bg-white/[0.03] dark:text-[#fef08a] dark:hover:bg-white/[0.06] cursor-pointer"
-            >
-              <Layers className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{t.bulkToggle}</span>
-            </button>
+          {/* Compact Expandable Action Hub (Bulk Add · Smart Tools · Export) */}
+          <div className="mt-5 space-y-3 border-t border-[#1A1715]/10 dark:border-white/[0.08] pt-5">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                aria-expanded={activeHubPanel === 'bulk'}
+                onClick={() => {
+                  setActiveHubPanel((prev) => (prev === 'bulk' ? null : 'bulk'));
+                  setBulkMessage(null);
+                }}
+                className={`tactile-btn-sm inline-flex min-h-[38px] items-center gap-1.5 rounded-full border px-3.5 py-2 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  activeHubPanel === 'bulk'
+                    ? 'border-[#B45309]/45 bg-[#FEF3C7] text-[#92400E] shadow-sm dark:border-[#fde047]/55 dark:bg-[#fde047]/15 dark:text-[#fef08a]'
+                    : 'border-[#1A1715]/12 bg-[#F1ECE1]/60 text-[#1A1715]/85 hover:border-[#B45309]/30 hover:bg-[#FEF3C7]/60 hover:text-[#92400E] dark:border-white/14 dark:bg-white/[0.04] dark:text-white/85 dark:hover:border-[#fde047]/35 dark:hover:bg-white/[0.08] dark:hover:text-white'
+                }`}
+              >
+                <Layers className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>{t.bulkAddShort}</span>
+              </button>
 
-            {showBulk && (
-              <div className="space-y-3 rounded-2xl border border-[#1A1715]/12 bg-[#F1ECE1]/55 p-3.5 sm:p-4 dark:border-white/15 dark:bg-black/55">
+              <button
+                type="button"
+                aria-expanded={activeHubPanel === 'smart'}
+                onClick={() => setActiveHubPanel((prev) => (prev === 'smart' ? null : 'smart'))}
+                className={`tactile-btn-sm inline-flex min-h-[38px] items-center gap-1.5 rounded-full border px-3.5 py-2 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  activeHubPanel === 'smart'
+                    ? 'border-[#B45309]/45 bg-[#FEF3C7] text-[#92400E] shadow-sm dark:border-[#fde047]/55 dark:bg-[#fde047]/15 dark:text-[#fef08a]'
+                    : 'border-[#1A1715]/12 bg-[#F1ECE1]/60 text-[#1A1715]/85 hover:border-[#B45309]/30 hover:bg-[#FEF3C7]/60 hover:text-[#92400E] dark:border-white/14 dark:bg-white/[0.04] dark:text-white/85 dark:hover:border-[#fde047]/35 dark:hover:bg-white/[0.08] dark:hover:text-white'
+                }`}
+              >
+                <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#B45309] dark:text-[#fde047]" aria-hidden="true" />
+                <span>{t.smartToolsBtn}</span>
+                {bulkEnrichCandidates.length > 0 && (
+                  <span className="rounded-full bg-[#B45309]/15 px-1.5 py-0.5 font-mono-nums text-[10px] font-bold leading-none text-[#92400E] dark:bg-[#facc15]/20 dark:text-[#fef08a]">
+                    {bulkEnrichCandidates.length}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                aria-expanded={activeHubPanel === 'export'}
+                onClick={() => setActiveHubPanel((prev) => (prev === 'export' ? null : 'export'))}
+                className={`tactile-btn-sm inline-flex min-h-[38px] items-center gap-1.5 rounded-full border px-3.5 py-2 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  activeHubPanel === 'export'
+                    ? 'border-[#B45309]/45 bg-[#FEF3C7] text-[#92400E] shadow-sm dark:border-[#fde047]/55 dark:bg-[#fde047]/15 dark:text-[#fef08a]'
+                    : 'border-[#1A1715]/12 bg-[#F1ECE1]/60 text-[#1A1715]/85 hover:border-[#B45309]/30 hover:bg-[#FEF3C7]/60 hover:text-[#92400E] dark:border-white/14 dark:bg-white/[0.04] dark:text-white/85 dark:hover:border-[#fde047]/35 dark:hover:bg-white/[0.08] dark:hover:text-white'
+                }`}
+              >
+                <FileDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>{t.exportBtn}</span>
+              </button>
+            </div>
+
+            <AnimatePresence initial={false} mode="wait">
+              {activeHubPanel === 'bulk' && (
+                <motion.div
+                  key="hub-bulk"
+                  initial={{ opacity: 0, y: -6, scale: 0.98 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: -4, scale: 0.98 }}
+                  transition={{ type: 'spring', stiffness: 420, damping: 32, mass: 0.7 }}
+                  className="space-y-3 rounded-2xl border border-[#1A1715]/12 bg-[#F1ECE1]/55 p-3.5 sm:p-4 dark:border-white/15 dark:bg-black/55"
+                >
                 {/* Default Category Selector + Inline "+ New" */}
                 <div>
                   <div className="mb-1.5 flex items-center justify-between gap-2">
@@ -2419,7 +2504,7 @@ export const ManageTools = memo(function ManageTools({
                   <button
                     type="button"
                     onClick={() => {
-                      setShowBulk(false);
+                      setActiveHubPanel(null);
                       setBulkText('');
                       setBulkMessage(null);
                       setBulkAddingNewCat(false);
@@ -2451,314 +2536,361 @@ export const ManageTools = memo(function ManageTools({
                     <span>{bulkMessage.text}</span>
                   </p>
                 )}
-              </div>
-            )}
+              </motion.div>
+              )}
 
-            <button
-              type="button"
-              disabled={autoBusy}
-              onClick={handleAutoCategorizeClick}
-              className="tactile-btn flex min-h-[40px] w-full items-center justify-center gap-2 rounded-full border border-dashed border-[#1A1715]/22 bg-[#F1ECE1]/55 py-2.5 text-xs font-medium text-[#92400E] hover:bg-[#FEF3C7]/70 dark:border-white/25 dark:bg-white/[0.03] dark:text-[#fbbf24] dark:hover:bg-white/[0.06] disabled:opacity-50 cursor-pointer"
-            >
-              <Tags className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{t.autoCategorizeBtn}</span>
-            </button>
-
-            {autoMsg && (
-              <p className="text-center text-xs text-[#625B54] dark:text-white/75">{autoMsg}</p>
-            )}
-
-            {/* Bulk Auto-Enrich Incomplete Cards */}
-            <div className="space-y-2 rounded-2xl border border-[#B45309]/22 bg-[#FEF3C7]/45 p-3 dark:border-[#facc15]/20 dark:bg-[#facc15]/[0.04]">
-              {!bulkEnrichRunning ? (
-                <button
-                  type="button"
-                  disabled={!isOnline || bulkEnrichCandidates.length === 0}
-                  onClick={() => void handleStartBulkEnrich()}
-                  className="tactile-btn flex min-h-[40px] w-full items-center justify-center gap-2 rounded-full border border-[#B45309]/30 bg-[#FEF3C7] px-3 py-2 text-xs font-semibold text-[#92400E] hover:bg-[#FDE68A]/80 dark:border-[#facc15]/35 dark:bg-[#facc15]/10 dark:text-[#fef08a] dark:hover:bg-[#facc15]/20 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
+              {activeHubPanel === 'smart' && (
+                <motion.div
+                  key="hub-smart"
+                  initial={{ opacity: 0, y: -6, scale: 0.98 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: -4, scale: 0.98 }}
+                  transition={{ type: 'spring', stiffness: 420, damping: 32, mass: 0.7 }}
+                  className="liquid-glass space-y-3 rounded-2xl border border-[#B45309]/22 bg-[#FEF3C7]/40 p-3.5 dark:border-[#facc15]/22 dark:bg-[#facc15]/[0.04]"
                 >
-                  <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>
-                    {bulkEnrichCandidates.length > 0
-                      ? t.bulkEnrichBtn(bulkEnrichCandidates.length)
-                      : t.bulkEnrichAllDone}
-                  </span>
-                </button>
-              ) : (
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="font-semibold text-[#92400E] dark:text-[#fef08a] font-mono-nums">
-                      {t.bulkEnrichProgress(bulkEnrichDone, bulkEnrichTotal)}
-                    </span>
+                  {/* Bulk Auto-Enrich Incomplete Cards */}
+                  <div className="space-y-2">
+                    {!bulkEnrichRunning ? (
+                      <button
+                        type="button"
+                        disabled={!isOnline || bulkEnrichCandidates.length === 0}
+                        onClick={() => void handleStartBulkEnrich()}
+                        className="tactile-btn flex min-h-[40px] w-full items-center justify-center gap-2 rounded-full border border-[#B45309]/30 bg-[#FEF3C7] px-3 py-2 text-xs font-semibold text-[#92400E] hover:bg-[#FDE68A]/80 dark:border-[#facc15]/35 dark:bg-[#facc15]/10 dark:text-[#fef08a] dark:hover:bg-[#facc15]/20 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
+                      >
+                        <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>
+                          {bulkEnrichCandidates.length > 0
+                            ? t.bulkEnrichBtn(bulkEnrichCandidates.length)
+                            : t.bulkEnrichAllDone}
+                        </span>
+                      </button>
+                    ) : (
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="font-semibold text-[#92400E] dark:text-[#fef08a] font-mono-nums">
+                            {t.bulkEnrichProgress(bulkEnrichDone, bulkEnrichTotal)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={handlePauseBulkEnrich}
+                            className="tactile-btn-sm inline-flex min-h-[30px] items-center gap-1 rounded-full border border-[#1A1715]/15 bg-[#FFFDF9] px-2.5 py-1 text-[11px] font-medium text-[#1A1715] hover:bg-[#F1ECE1] dark:border-white/20 dark:bg-white/[0.08] dark:text-white dark:hover:bg-white/[0.15] cursor-pointer"
+                          >
+                            <Pause className="h-3 w-3" aria-hidden="true" />
+                            <span>{t.bulkEnrichPause}</span>
+                          </button>
+                        </div>
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#1A1715]/10 dark:bg-white/10">
+                          <div
+                            style={{
+                              width: `${
+                                bulkEnrichTotal > 0
+                                  ? Math.min(100, Math.round((bulkEnrichDone / bulkEnrichTotal) * 100))
+                                  : 0
+                              }%`,
+                            }}
+                            className="h-full rounded-full bg-gradient-to-r from-[#D97706] to-[#F59E0B] dark:from-[#fde047] dark:to-[#f59e0b] transition-all duration-300"
+                          />
+                        </div>
+                        <p className="text-[11px] text-[#625B54] dark:text-white/75 font-mono-nums">
+                          {bulkEnrichWaitSecs > 0
+                            ? t.bulkEnrichRateLimitWait(bulkEnrichWaitSecs)
+                            : t.bulkEnrichCounts(bulkEnrichEnriched, bulkEnrichSkipped)}
+                        </p>
+                      </div>
+                    )}
+
+                    {!bulkEnrichRunning && (
+                      <div className="space-y-1.5 px-1">
+                        <p className="text-center font-mono-nums text-[11px] text-[#625B54] dark:text-white/70">
+                          {t.bulkEnrichSummaryCounts(
+                            bulkEnrichCandidates.length,
+                            includeAlreadyEnriched ? 0 : bulkEnrichSkippedAlready
+                          )}
+                        </p>
+                        <label className="flex cursor-pointer items-center justify-center gap-2 text-[11px] text-[#625B54] hover:text-[#1A1715] dark:text-white/75 dark:hover:text-white select-none">
+                          <input
+                            type="checkbox"
+                            checked={includeAlreadyEnriched}
+                            onChange={(e) => setIncludeAlreadyEnriched(e.target.checked)}
+                            className="h-3.5 w-3.5 accent-[#B45309] dark:accent-[#facc15] rounded cursor-pointer"
+                          />
+                          <span>{t.bulkEnrichIncludeDone}</span>
+                        </label>
+                      </div>
+                    )}
+
+                    {!isOnline && (
+                      <p className="text-center text-[11px] text-[#92400E] dark:text-amber-300/90">
+                        {t.bulkEnrichOfflineNotice}
+                      </p>
+                    )}
+
+                    {bulkEnrichNotice && (
+                      <p className="text-center text-[11px] text-[#625B54] dark:text-white/80">
+                        {bulkEnrichNotice}
+                      </p>
+                    )}
+
+                    {!bulkEnrichRunning && noExtraIds.size > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleRetrySkippedEnrich}
+                        className="tactile-btn-sm flex min-h-[32px] w-full items-center justify-center gap-1.5 rounded-full border border-[#1A1715]/12 bg-[#FFFDF9]/80 px-3 py-1 text-[11px] text-[#625B54] hover:bg-[#F1ECE1] hover:text-[#1A1715] dark:border-white/12 dark:bg-white/[0.03] dark:text-white/75 dark:hover:bg-white/[0.08] dark:hover:text-white cursor-pointer"
+                      >
+                        <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                        <span>{t.bulkEnrichRetrySkipped(noExtraIds.size)}</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Auto-categorize uncategorized words */}
+                  <div className="space-y-2 border-t border-[#1A1715]/10 pt-3 dark:border-white/10">
                     <button
                       type="button"
-                      onClick={handlePauseBulkEnrich}
-                      className="tactile-btn-sm inline-flex min-h-[30px] items-center gap-1 rounded-full border border-[#1A1715]/15 bg-[#FFFDF9] px-2.5 py-1 text-[11px] font-medium text-[#1A1715] hover:bg-[#F1ECE1] dark:border-white/20 dark:bg-white/[0.08] dark:text-white dark:hover:bg-white/[0.15] cursor-pointer"
+                      disabled={autoBusy}
+                      onClick={handleAutoCategorizeClick}
+                      className="tactile-btn flex min-h-[40px] w-full items-center justify-center gap-2 rounded-full border border-dashed border-[#1A1715]/22 bg-[#FFFDF9]/75 py-2.5 text-xs font-medium text-[#92400E] hover:bg-[#FEF3C7]/70 dark:border-white/25 dark:bg-white/[0.03] dark:text-[#fbbf24] dark:hover:bg-white/[0.06] disabled:opacity-50 cursor-pointer"
                     >
-                      <Pause className="h-3 w-3" aria-hidden="true" />
-                      <span>{t.bulkEnrichPause}</span>
+                      <Tags className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>{t.autoCategorizeBtn}</span>
+                    </button>
+
+                    {autoMsg && (
+                      <p className="text-center text-xs text-[#625B54] dark:text-white/75">{autoMsg}</p>
+                    )}
+                  </div>
+                </motion.div>
+              )}
+
+              {activeHubPanel === 'export' && (
+                <motion.div
+                  key="hub-export"
+                  initial={{ opacity: 0, y: -6, scale: 0.98 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: -4, scale: 0.98 }}
+                  transition={{ type: 'spring', stiffness: 420, damping: 32, mass: 0.7 }}
+                  className="liquid-glass space-y-2.5 rounded-2xl border border-[#1A1715]/12 bg-[#F1ECE1]/45 p-3.5 dark:border-white/12 dark:bg-white/[0.025]"
+                >
+                  {/* Primary Dominant CTA: Export PDF (N) */}
+                  <button
+                    type="button"
+                    disabled={exportMatchedCards.length === 0 || pdfExporting}
+                    onClick={async () => {
+                      if (pdfExporting || exportMatchedCards.length === 0) return;
+                      setPdfExporting(true);
+                      setPdfProgress(null);
+                      try {
+                        await onExportPdf(exportMatchedCards, exportFilterSummary, (cur, total) => {
+                          setPdfProgress({ current: cur, total });
+                        });
+                      } finally {
+                        setPdfExporting(false);
+                        setPdfProgress(null);
+                      }
+                    }}
+                    className="tactile-btn flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full bg-gradient-to-r from-[#F59E0B] via-[#D97706] to-[#B45309] py-2.5 text-xs font-bold text-[#FFFDF9] shadow-[0_6px_20px_rgba(180,83,9,0.22)] hover:brightness-105 dark:from-[#fef08a] dark:via-[#facc15] dark:to-[#f59e0b] dark:text-black dark:shadow-[0_6px_22px_rgba(250,204,21,0.24)] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                  >
+                    {pdfExporting ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                        <span className="font-mono-nums">
+                          {pdfProgress
+                            ? t.generatingPdfProgress(pdfProgress.current, pdfProgress.total)
+                            : t.generatingPdf}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <FileDown className="h-4 w-4" aria-hidden="true" />
+                        <span>{t.exportBtn} PDF</span>
+                        <span className="font-mono-nums opacity-90">({exportMatchedCards.length})</span>
+                      </>
+                    )}
+                  </button>
+
+                  {/* Secondary Compact Row: Export CSV & Backup JSON */}
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      disabled={exportMatchedCards.length === 0}
+                      onClick={() => exportFilteredCardsAsCsv(exportMatchedCards)}
+                      className="tactile-btn-sm flex min-h-[38px] items-center justify-center gap-1.5 rounded-full border border-[#1A1715]/14 bg-[#FFFDF9] px-3 py-2 text-xs font-medium text-[#1A1715]/90 hover:bg-[#E7DFCE] hover:text-[#1A1715] dark:border-white/14 dark:bg-white/[0.04] dark:text-white/85 dark:hover:bg-white/[0.1] dark:hover:text-white disabled:opacity-40 cursor-pointer whitespace-nowrap"
+                    >
+                      <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>{t.exportCsv}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={exportMatchedCards.length === 0}
+                      onClick={() => exportFilteredCardsAsJson(exportMatchedCards)}
+                      className="tactile-btn-sm flex min-h-[38px] items-center justify-center gap-1.5 rounded-full border border-[#1A1715]/14 bg-[#FFFDF9] px-3 py-2 text-xs font-medium text-[#1A1715]/90 hover:bg-[#E7DFCE] hover:text-[#1A1715] dark:border-white/14 dark:bg-white/[0.04] dark:text-white/85 dark:hover:bg-white/[0.1] dark:hover:text-white disabled:opacity-40 cursor-pointer whitespace-nowrap"
+                    >
+                      <DatabaseBackup className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>{t.backupJson}</span>
                     </button>
                   </div>
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#1A1715]/10 dark:bg-white/10">
-                    <div
-                      style={{
-                        width: `${
-                          bulkEnrichTotal > 0
-                            ? Math.min(100, Math.round((bulkEnrichDone / bulkEnrichTotal) * 100))
-                            : 0
-                        }%`,
-                      }}
-                      className="h-full rounded-full bg-gradient-to-r from-[#D97706] to-[#F59E0B] dark:from-[#fde047] dark:to-[#f59e0b] transition-all duration-300"
-                    />
-                  </div>
-                  <p className="text-[11px] text-[#625B54] dark:text-white/75 font-mono-nums">
-                    {bulkEnrichWaitSecs > 0
-                      ? t.bulkEnrichRateLimitWait(bulkEnrichWaitSecs)
-                      : t.bulkEnrichCounts(bulkEnrichEnriched, bulkEnrichSkipped)}
-                  </p>
-                </div>
-              )}
 
-              {!bulkEnrichRunning && (
-                <div className="space-y-1.5 px-1">
-                  <p className="text-center font-mono-nums text-[11px] text-[#625B54] dark:text-white/70">
-                    {t.bulkEnrichSummaryCounts(
-                      bulkEnrichCandidates.length,
-                      includeAlreadyEnriched ? 0 : bulkEnrichSkippedAlready
-                    )}
-                  </p>
-                  <label className="flex cursor-pointer items-center justify-center gap-2 text-[11px] text-[#625B54] hover:text-[#1A1715] dark:text-white/75 dark:hover:text-white select-none">
-                    <input
-                      type="checkbox"
-                      checked={includeAlreadyEnriched}
-                      onChange={(e) => setIncludeAlreadyEnriched(e.target.checked)}
-                      className="h-3.5 w-3.5 accent-[#B45309] dark:accent-[#facc15] rounded cursor-pointer"
-                    />
-                    <span>{t.bulkEnrichIncludeDone}</span>
-                  </label>
-                </div>
-              )}
-
-              {!isOnline && (
-                <p className="text-center text-[11px] text-[#92400E] dark:text-amber-300/90">
-                  {t.bulkEnrichOfflineNotice}
-                </p>
-              )}
-
-              {bulkEnrichNotice && (
-                <p className="text-center text-[11px] text-[#625B54] dark:text-white/80">
-                  {bulkEnrichNotice}
-                </p>
-              )}
-
-              {!bulkEnrichRunning && noExtraIds.size > 0 && (
-                <button
-                  type="button"
-                  onClick={handleRetrySkippedEnrich}
-                  className="tactile-btn-sm flex min-h-[32px] w-full items-center justify-center gap-1.5 rounded-full border border-[#1A1715]/12 bg-[#FFFDF9]/80 px-3 py-1 text-[11px] text-[#625B54] hover:bg-[#F1ECE1] hover:text-[#1A1715] dark:border-white/12 dark:bg-white/[0.03] dark:text-white/75 dark:hover:bg-white/[0.08] dark:hover:text-white cursor-pointer"
-                >
-                  <RefreshCw className="h-3 w-3" aria-hidden="true" />
-                  <span>{t.bulkEnrichRetrySkipped(noExtraIds.size)}</span>
-                </button>
-              )}
-            </div>
-
-            {/* Unified Export & Filter Panel */}
-            <div className="space-y-2.5 rounded-2xl border border-[#1A1715]/12 bg-[#F1ECE1]/45 p-3 dark:border-white/12 dark:bg-white/[0.025]">
-              <button
-                type="button"
-                onClick={() => setExportPanelOpen((prev) => !prev)}
-                aria-expanded={exportPanelOpen}
-                className="tactile-btn-sm flex w-full items-center justify-between gap-2 text-xs font-semibold text-[#1A1715] dark:text-white cursor-pointer"
-              >
-                <span className="inline-flex items-center gap-1.5">
-                  <FileDown className="h-3.5 w-3.5 text-[#B45309] dark:text-[#fde047]" aria-hidden="true" />
-                  <span>{t.exportPanelToggle}</span>
-                </span>
-                {exportPanelOpen ? (
-                  <ChevronUp className="h-3.5 w-3.5 text-[#625B54] dark:text-white/60" aria-hidden="true" />
-                ) : (
-                  <ChevronDown className="h-3.5 w-3.5 text-[#625B54] dark:text-white/60" aria-hidden="true" />
-                )}
-              </button>
-
-              {exportPanelOpen && (
-                <div className="space-y-3 border-t border-[#1A1715]/10 pt-2.5 dark:border-white/10">
-                  {/* Categories multi-select */}
-                  <div>
-                    <p className="mb-1.5 text-[11px] font-medium text-[#625B54] dark:text-white/70">
-                      {t.exportCategoriesLabel}
-                    </p>
-                    <div className="flex flex-wrap gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => toggleExportCategory('__all__')}
-                        className={`tactile-btn-sm rounded-full border px-2.5 py-1 text-[11px] font-medium cursor-pointer ${
-                          exportSelectedCats === 'all'
-                            ? 'border-[#B45309]/50 bg-[#FEF3C7] text-[#92400E] dark:border-[#fde047]/60 dark:bg-[#fde047]/15 dark:text-[#fef08a]'
-                            : 'border-[#1A1715]/12 bg-[#FFFDF9] text-[#625B54] hover:text-[#1A1715] dark:border-white/12 dark:bg-white/[0.04] dark:text-white/75 dark:hover:text-white'
-                        }`}
-                      >
-                        {t.exportAllCategories}
-                      </button>
-                      {exportCategoryOptions.list.map((cat) => {
-                        const selected =
-                          exportSelectedCats !== 'all' && exportSelectedCats.includes(cat);
-                        return (
-                          <button
-                            key={cat}
-                            type="button"
-                            onClick={() => toggleExportCategory(cat)}
-                            className={`tactile-btn-sm rounded-full border px-2.5 py-1 text-[11px] font-medium cursor-pointer ${
-                              selected
-                                ? 'border-[#B45309]/50 bg-[#FEF3C7] text-[#92400E] dark:border-[#fde047]/60 dark:bg-[#fde047]/15 dark:text-[#fef08a]'
-                                : 'border-[#1A1715]/12 bg-[#FFFDF9] text-[#625B54] hover:text-[#1A1715] dark:border-white/12 dark:bg-white/[0.04] dark:text-white/75 dark:hover:text-white'
-                            }`}
-                          >
-                            {formatCategoryName(cat, lang)}
-                          </button>
-                        );
-                      })}
-                      {exportCategoryOptions.hasUncat && (
-                        <button
-                          type="button"
-                          onClick={() => toggleExportCategory(UNCATEGORIZED_KEY)}
-                          className={`tactile-btn-sm rounded-full border px-2.5 py-1 text-[11px] font-medium cursor-pointer ${
-                            exportSelectedCats !== 'all' &&
-                            exportSelectedCats.includes(UNCATEGORIZED_KEY)
-                              ? 'border-[#B45309]/50 bg-[#FEF3C7] text-[#92400E] dark:border-[#fde047]/60 dark:bg-[#fde047]/15 dark:text-[#fef08a]'
-                              : 'border-[#1A1715]/12 bg-[#FFFDF9] text-[#625B54] hover:text-[#1A1715] dark:border-white/12 dark:bg-white/[0.04] dark:text-white/75 dark:hover:text-white'
-                          }`}
-                        >
-                          {t.exportUncategorized}
-                        </button>
+                  {/* Collapsible Filters Accordion (closed by default) */}
+                  <div className="border-t border-[#1A1715]/10 pt-2 dark:border-white/10">
+                    <button
+                      type="button"
+                      onClick={() => setExportPanelOpen((prev) => !prev)}
+                      aria-expanded={exportPanelOpen}
+                      className="tactile-btn-sm flex w-full items-center justify-between gap-2 rounded-xl px-1.5 py-1.5 text-[11px] font-medium text-[#625B54] hover:text-[#1A1715] dark:text-white/75 dark:hover:text-white cursor-pointer"
+                    >
+                      <span className="inline-flex min-w-0 items-center gap-1.5">
+                        <span className="font-semibold text-[#1A1715] dark:text-white/90">
+                          {t.exportFiltersToggle}
+                        </span>
+                        <span className="truncate rounded-full border border-[#1A1715]/10 bg-[#FFFDF9]/80 px-2 py-0.5 font-mono-nums text-[10px] text-[#625B54] dark:border-white/10 dark:bg-white/[0.05] dark:text-white/65">
+                          {exportActiveFilterCount > 0
+                            ? t.exportFiltersActiveCount(exportActiveFilterCount)
+                            : t.exportFiltersAllSummary}
+                        </span>
+                      </span>
+                      {exportPanelOpen ? (
+                        <ChevronUp className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      ) : (
+                        <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                       )}
-                    </div>
-                  </div>
+                    </button>
 
-                  {/* Levels multi-select */}
-                  <div>
-                    <p className="mb-1.5 text-[11px] font-medium text-[#625B54] dark:text-white/70">
-                      {t.exportLevelsLabel}
-                    </p>
-                    <div className="flex flex-wrap gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => toggleExportLevel('__all__')}
-                        className={`tactile-btn-sm rounded-full border px-2.5 py-1 text-[11px] font-medium cursor-pointer ${
-                          exportSelectedLevels === 'all'
-                            ? 'border-[#0369A1]/45 bg-[#E0F2FE] text-[#0369A1] dark:border-sky-400/55 dark:bg-sky-400/15 dark:text-sky-200'
-                            : 'border-[#1A1715]/12 bg-[#FFFDF9] text-[#625B54] hover:text-[#1A1715] dark:border-white/12 dark:bg-white/[0.04] dark:text-white/75 dark:hover:text-white'
-                        }`}
-                      >
-                        {t.exportAllLevels}
-                      </button>
-                      {(
-                        [
-                          ['new', t.exportLevelNew],
-                          ['learning', t.exportLevelLearning],
-                          ['familiar', t.exportLevelFamiliar],
-                          ['mastered', t.exportLevelMastered],
-                          ['hard', t.exportLevelHard],
-                        ] as Array<[ExportLevelKey, string]>
-                      ).map(([lv, label]) => {
-                        const selected =
-                          exportSelectedLevels !== 'all' && exportSelectedLevels.includes(lv);
-                        return (
-                          <button
-                            key={lv}
-                            type="button"
-                            onClick={() => toggleExportLevel(lv)}
-                            className={`tactile-btn-sm rounded-full border px-2.5 py-1 text-[11px] font-medium cursor-pointer ${
-                              selected
-                                ? 'border-[#0369A1]/45 bg-[#E0F2FE] text-[#0369A1] dark:border-sky-400/55 dark:bg-sky-400/15 dark:text-sky-200'
-                                : 'border-[#1A1715]/12 bg-[#FFFDF9] text-[#625B54] hover:text-[#1A1715] dark:border-white/12 dark:bg-white/[0.04] dark:text-white/75 dark:hover:text-white'
-                            }`}
-                          >
-                            {label}
-                          </button>
-                        );
-                      })}
-                    </div>
+                    {exportPanelOpen && (
+                      <div className="mt-2 space-y-3 border-t border-[#1A1715]/8 pt-2.5 dark:border-white/8">
+                        {/* Categories multi-select (in custom order) */}
+                        <div>
+                          <p className="mb-1.5 text-[11px] font-medium text-[#625B54] dark:text-white/70">
+                            {t.exportCategoriesLabel}
+                          </p>
+                          <div className="flex flex-wrap gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => toggleExportCategory('__all__')}
+                              className={`tactile-btn-sm rounded-full border px-2.5 py-1 text-[11px] font-medium cursor-pointer ${
+                                exportSelectedCats === 'all'
+                                  ? 'border-[#B45309]/50 bg-[#FEF3C7] text-[#92400E] dark:border-[#fde047]/60 dark:bg-[#fde047]/15 dark:text-[#fef08a]'
+                                  : 'border-[#1A1715]/12 bg-[#FFFDF9] text-[#625B54] hover:text-[#1A1715] dark:border-white/12 dark:bg-white/[0.04] dark:text-white/75 dark:hover:text-white'
+                              }`}
+                            >
+                              {t.exportAllCategories}
+                            </button>
+                            {exportCategoryOptions.list.map((cat) => {
+                              const selected =
+                                exportSelectedCats !== 'all' && exportSelectedCats.includes(cat);
+                              return (
+                                <button
+                                  key={cat}
+                                  type="button"
+                                  onClick={() => toggleExportCategory(cat)}
+                                  className={`tactile-btn-sm rounded-full border px-2.5 py-1 text-[11px] font-medium cursor-pointer ${
+                                    selected
+                                      ? 'border-[#B45309]/50 bg-[#FEF3C7] text-[#92400E] dark:border-[#fde047]/60 dark:bg-[#fde047]/15 dark:text-[#fef08a]'
+                                      : 'border-[#1A1715]/12 bg-[#FFFDF9] text-[#625B54] hover:text-[#1A1715] dark:border-white/12 dark:bg-white/[0.04] dark:text-white/75 dark:hover:text-white'
+                                  }`}
+                                >
+                                  {formatCategoryName(cat, lang)}
+                                </button>
+                              );
+                            })}
+                            {exportCategoryOptions.hasUncat && (
+                              <button
+                                type="button"
+                                onClick={() => toggleExportCategory(UNCATEGORIZED_KEY)}
+                                className={`tactile-btn-sm rounded-full border px-2.5 py-1 text-[11px] font-medium cursor-pointer ${
+                                  exportSelectedCats !== 'all' &&
+                                  exportSelectedCats.includes(UNCATEGORIZED_KEY)
+                                    ? 'border-[#B45309]/50 bg-[#FEF3C7] text-[#92400E] dark:border-[#fde047]/60 dark:bg-[#fde047]/15 dark:text-[#fef08a]'
+                                    : 'border-[#1A1715]/12 bg-[#FFFDF9] text-[#625B54] hover:text-[#1A1715] dark:border-white/12 dark:bg-white/[0.04] dark:text-white/75 dark:hover:text-white'
+                                }`}
+                              >
+                                {t.exportUncategorized}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Levels multi-select */}
+                        <div>
+                          <p className="mb-1.5 text-[11px] font-medium text-[#625B54] dark:text-white/70">
+                            {t.exportLevelsLabel}
+                          </p>
+                          <div className="flex flex-wrap gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => toggleExportLevel('__all__')}
+                              className={`tactile-btn-sm rounded-full border px-2.5 py-1 text-[11px] font-medium cursor-pointer ${
+                                exportSelectedLevels === 'all'
+                                  ? 'border-[#0369A1]/45 bg-[#E0F2FE] text-[#0369A1] dark:border-sky-400/55 dark:bg-sky-400/15 dark:text-sky-200'
+                                  : 'border-[#1A1715]/12 bg-[#FFFDF9] text-[#625B54] hover:text-[#1A1715] dark:border-white/12 dark:bg-white/[0.04] dark:text-white/75 dark:hover:text-white'
+                              }`}
+                            >
+                              {t.exportAllLevels}
+                            </button>
+                            {(
+                              [
+                                ['new', t.exportLevelNew],
+                                ['learning', t.exportLevelLearning],
+                                ['familiar', t.exportLevelFamiliar],
+                                ['mastered', t.exportLevelMastered],
+                                ['hard', t.exportLevelHard],
+                              ] as Array<[ExportLevelKey, string]>
+                            ).map(([lv, label]) => {
+                              const selected =
+                                exportSelectedLevels !== 'all' && exportSelectedLevels.includes(lv);
+                              return (
+                                <button
+                                  key={lv}
+                                  type="button"
+                                  onClick={() => toggleExportLevel(lv)}
+                                  className={`tactile-btn-sm rounded-full border px-2.5 py-1 text-[11px] font-medium cursor-pointer ${
+                                    selected
+                                      ? 'border-[#0369A1]/45 bg-[#E0F2FE] text-[#0369A1] dark:border-sky-400/55 dark:bg-sky-400/15 dark:text-sky-200'
+                                      : 'border-[#1A1715]/12 bg-[#FFFDF9] text-[#625B54] hover:text-[#1A1715] dark:border-white/12 dark:bg-white/[0.04] dark:text-white/75 dark:hover:text-white'
+                                  }`}
+                                >
+                                  {label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <p className="text-center font-mono-nums text-[11px] font-medium text-[#625B54] dark:text-white/75">
+                          {exportMatchedCards.length > 0
+                            ? t.exportMatchedCount(exportMatchedCards.length)
+                            : t.exportNoMatch}
+                        </p>
+                      </div>
+                    )}
                   </div>
-                </div>
+                </motion.div>
               )}
-
-              <p className="text-center font-mono-nums text-[11px] font-medium text-[#625B54] dark:text-white/75">
-                {exportMatchedCards.length > 0
-                  ? t.exportMatchedCount(exportMatchedCards.length)
-                  : t.exportNoMatch}
-              </p>
-
-              <button
-                type="button"
-                disabled={exportMatchedCards.length === 0 || pdfExporting}
-                onClick={async () => {
-                  if (pdfExporting || exportMatchedCards.length === 0) return;
-                  setPdfExporting(true);
-                  setPdfProgress(null);
-                  try {
-                    await onExportPdf(exportMatchedCards, exportFilterSummary, (cur, total) => {
-                      setPdfProgress({ current: cur, total });
-                    });
-                  } finally {
-                    setPdfExporting(false);
-                    setPdfProgress(null);
-                  }
-                }}
-                className="tactile-btn flex min-h-[40px] w-full items-center justify-center gap-2 rounded-full border border-[#B45309]/30 bg-[#FEF3C7]/85 py-2.5 text-xs font-semibold text-[#92400E] hover:bg-[#FDE68A]/90 dark:border-[#facc15]/30 dark:bg-[#facc15]/12 dark:text-[#fef08a] dark:hover:bg-[#facc15]/20 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-              >
-                {pdfExporting ? (
-                  <>
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                    <span className="font-mono-nums">
-                      {pdfProgress
-                        ? t.generatingPdfProgress(pdfProgress.current, pdfProgress.total)
-                        : t.generatingPdf}
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <FileDown className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>{t.exportPdf}</span>
-                    <span className="font-mono-nums opacity-80">({exportMatchedCards.length})</span>
-                  </>
-                )}
-              </button>
-
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  disabled={exportMatchedCards.length === 0}
-                  onClick={() => exportFilteredCardsAsJson(exportMatchedCards)}
-                  className="tactile-btn-sm flex min-h-[38px] items-center justify-center gap-1.5 rounded-full border border-[#1A1715]/15 bg-[#FFFDF9] px-3 py-2 text-xs font-medium text-[#1A1715]/90 hover:bg-[#E7DFCE] hover:text-[#1A1715] dark:border-white/15 dark:bg-white/[0.04] dark:text-white/90 dark:hover:bg-white/[0.1] dark:hover:text-white disabled:opacity-40 cursor-pointer whitespace-nowrap"
-                >
-                  <DatabaseBackup className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{t.backupJson}</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={exportMatchedCards.length === 0}
-                  onClick={() => exportFilteredCardsAsCsv(exportMatchedCards)}
-                  className="tactile-btn-sm flex min-h-[38px] items-center justify-center gap-1.5 rounded-full border border-[#1A1715]/15 bg-[#FFFDF9] px-3 py-2 text-xs font-medium text-[#1A1715]/90 hover:bg-[#E7DFCE] hover:text-[#1A1715] dark:border-white/15 dark:bg-white/[0.04] dark:text-white/90 dark:hover:bg-white/[0.1] dark:hover:text-white disabled:opacity-40 cursor-pointer whitespace-nowrap"
-                >
-                  <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{t.exportCsv}</span>
-                </button>
-              </div>
-            </div>
+            </AnimatePresence>
           </div>
         </div>
 
         {/* Right Column: High-Contrast Vocabulary Library + Power Filters */}
         <div id="library-section" className="scroll-mt-24 lg:col-span-7">
           <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <h2 className="text-base font-semibold text-[#1A1715] dark:text-white">{t.libraryTitle}</h2>
-              <p className="mt-0.5 text-xs font-medium text-[#625B54] dark:text-white/75 font-mono-nums">
-                {t.cardsCount(filteredCount)}
-                {filteredCount !== cards.length ? ` / ${cards.length}` : ''}
-              </p>
+            <div className="flex items-start gap-2.5">
+              <div>
+                <h2 className="text-base font-semibold text-[#1A1715] dark:text-white">{t.libraryTitle}</h2>
+                <p className="mt-0.5 text-xs font-medium text-[#625B54] dark:text-white/75 font-mono-nums">
+                  {t.cardsCount(filteredCount)}
+                  {filteredCount !== cards.length ? ` / ${cards.length}` : ''}
+                </p>
+              </div>
+              {onOpenReorderCategories && categories.length >= 2 && (
+                <button
+                  type="button"
+                  onClick={onOpenReorderCategories}
+                  aria-label={t.reorderCategoriesAria}
+                  title={t.reorderCategoriesAria}
+                  className="tactile-btn-sm mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[#1A1715]/12 bg-[#FFFDF9] text-[#625B54] hover:border-[#B45309]/40 hover:text-[#B45309] dark:border-white/12 dark:bg-white/[0.04] dark:text-white/60 dark:hover:border-[#fde047]/40 dark:hover:text-[#fef08a] cursor-pointer"
+                >
+                  <ArrowUpDown className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              )}
             </div>
 
             {/* Collapsible Morphing Library Search with Glowing Gold-to-Cyan Border */}
@@ -2935,7 +3067,7 @@ export const ManageTools = memo(function ManageTools({
                           <div className="flex shrink-0 items-center gap-0.5">
                             <button
                               type="button"
-                              onClick={() => speakWord(card.word)}
+                              onClick={() => speakWord(card.word, { voiceGender })}
                               aria-label={t.pronounceAria}
                               className="tactile-btn-sm inline-flex h-10 w-10 items-center justify-center rounded-lg text-[#625B54] hover:bg-[#1A1715]/[0.06] hover:text-[#1A1715] dark:text-white/75 dark:hover:bg-white/[0.08] dark:hover:text-white cursor-pointer"
                             >

@@ -80,6 +80,7 @@ interface StudyPrefs {
   bonusNewDate?: string | null;
   bonusNewQuota?: number;
   heroDismissedDate?: string | null;
+  categoryOrder?: string[];
 }
 
 interface StoredUser {
@@ -383,6 +384,9 @@ function sanitizeStudyPrefs(raw: unknown): StudyPrefs {
   ) {
     out.heroDismissedDate = obj.heroDismissedDate;
   }
+  if (Array.isArray(obj.categoryOrder)) {
+    out.categoryOrder = parseStringArray(obj.categoryOrder, 200, 60);
+  }
   return out;
 }
 
@@ -429,6 +433,10 @@ function mergeStudyPrefsObjects(existing: StudyPrefs, incoming: StudyPrefs): Stu
         next.heroDismissedDate = incoming.heroDismissedDate;
       }
     }
+  }
+
+  if (Array.isArray(incoming.categoryOrder)) {
+    next.categoryOrder = parseStringArray(incoming.categoryOrder, 200, 60);
   }
 
   return next;

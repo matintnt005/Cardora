@@ -211,6 +211,27 @@ export interface Translations {
   speedNormal: string;
   speedSlow: string;
   autoPronounce: string;
+  audioSettingsAria: string;
+  voiceGenderFemale: string;
+  voiceGenderMale: string;
+  voiceGenderLabel: string;
+  audioAccentLabel: string;
+  audioSpeedLabel: string;
+  bulkAddShort: string;
+  smartToolsBtn: string;
+  exportBtn: string;
+  exportFiltersToggle: string;
+  exportFiltersAllSummary: string;
+  exportFiltersActiveCount: TranslationFn1;
+  reorderCategoriesAria: string;
+  reorderCategoriesTitle: string;
+  reorderCategoriesHint: string;
+  reorderCategoriesEmpty: string;
+  moveUpAria: string;
+  moveDownAria: string;
+  resetAZBtn: string;
+  doneBtn: string;
+  catSortCustom: string;
   swipeGotItHint: string;
   swipeAgainHint: string;
   reviewShortcutsHint: string;
@@ -633,6 +654,27 @@ export const translations: Record<Lang, Translations> = {
     speedNormal: '1.0x',
     speedSlow: '0.75x',
     autoPronounce: 'تلفظ خودکار',
+    audioSettingsAria: 'تنظیمات صدا و تلفظ',
+    voiceGenderFemale: 'صدای زن',
+    voiceGenderMale: 'صدای مرد',
+    voiceGenderLabel: 'گوینده',
+    audioAccentLabel: 'لهجه',
+    audioSpeedLabel: 'سرعت',
+    bulkAddShort: 'افزودن گروهی',
+    smartToolsBtn: 'ابزارهای هوشمند',
+    exportBtn: 'خروجی',
+    exportFiltersToggle: 'فیلترها',
+    exportFiltersAllSummary: 'همه دسته‌ها · همه سطوح',
+    exportFiltersActiveCount: (n) => `${n} فیلتر فعال`,
+    reorderCategoriesAria: 'مرتب‌سازی دسته‌ها',
+    reorderCategoriesTitle: 'مرتب‌سازی دسته‌ها',
+    reorderCategoriesHint: 'با کشیدن یا دکمه‌های بالا و پایین ترتیب را عوض کنید.',
+    reorderCategoriesEmpty: 'هنوز دسته‌ای ساخته نشده است.',
+    moveUpAria: 'انتقال به بالا',
+    moveDownAria: 'انتقال به پایین',
+    resetAZBtn: 'بازنشانی A–Z',
+    doneBtn: 'تایید',
+    catSortCustom: 'ترتیب دلخواه',
     swipeGotItHint: 'بلدمش ✓',
     swipeAgainHint: 'دوباره ↺',
     reviewShortcutsHint: 'Space: برگرداندن · 1: دوباره · 2 / Enter: بلدمش · ←/→: جابجایی · P: تلفظ',
@@ -1066,6 +1108,27 @@ export const translations: Record<Lang, Translations> = {
     speedNormal: '1.0x',
     speedSlow: '0.75x',
     autoPronounce: 'Auto-speak',
+    audioSettingsAria: 'Audio settings',
+    voiceGenderFemale: 'Female voice',
+    voiceGenderMale: 'Male voice',
+    voiceGenderLabel: 'Voice',
+    audioAccentLabel: 'Accent',
+    audioSpeedLabel: 'Speed',
+    bulkAddShort: 'Bulk Add',
+    smartToolsBtn: 'Smart Tools',
+    exportBtn: 'Export',
+    exportFiltersToggle: 'Filters',
+    exportFiltersAllSummary: 'All categories · All levels',
+    exportFiltersActiveCount: (n) => `${n} ${n === 1 ? 'filter' : 'filters'} active`,
+    reorderCategoriesAria: 'Reorder categories',
+    reorderCategoriesTitle: 'Reorder Categories',
+    reorderCategoriesHint: 'Drag rows or use the up/down buttons to arrange.',
+    reorderCategoriesEmpty: 'No custom categories yet.',
+    moveUpAria: 'Move up',
+    moveDownAria: 'Move down',
+    resetAZBtn: 'Reset A–Z',
+    doneBtn: 'Done',
+    catSortCustom: 'Custom Order',
     swipeGotItHint: 'Got it ✓',
     swipeAgainHint: 'Again ↺',
     reviewShortcutsHint: 'Space: Flip · 1: Again · 2 / Enter: Got it · ←/→: Navigate · P: Pronounce',
