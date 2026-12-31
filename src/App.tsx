@@ -192,6 +192,10 @@ export default function App() {
     cardId: string;
     tick: number;
   } | null>(null);
+  const [editCardRequest, setEditCardRequest] = useState<{
+    cardId: string;
+    tick: number;
+  } | null>(null);
   const cardsRef = useRef<VocabCard[]>(cards);
   cardsRef.current = cards;
   const needsOnlineRefreshRef = useRef(false);
@@ -199,7 +203,6 @@ export default function App() {
   const [masteredOpen, setMasteredOpen] = useState(false);
   const [celebrating, setCelebrating] = useState(false);
   const [addingStarter, setAddingStarter] = useState(false);
-  const [pdfCards, setPdfCards] = useState<VocabCard[] | null>(null);
 
   const applyWorkspace = useCallback(
     (ws: WorkspaceSnapshot, options?: { preserveSelection?: boolean }) => {
@@ -876,21 +879,25 @@ export default function App() {
     [uid, cards, categories, lang]
   );
 
+  const handleRequestEditCard = useCallback((card: VocabCard) => {
+    setEditCardRequest((prev) => ({
+      cardId: card.id,
+      tick: (prev?.tick ?? 0) + 1,
+    }));
+  }, []);
+
   const handleExportPdf = useCallback(
-    (filteredCards: VocabCard[], filterSummary?: string) => {
+    async (
+      filteredCards: VocabCard[],
+      filterSummary?: string,
+      onProgress?: (current: number, total: number) => void
+    ) => {
       const targetCards = filteredCards.length > 0 ? filteredCards : cards;
-      exportCardsAsPdf(targetCards, {
+      await exportCardsAsPdf(targetCards, {
         lang,
         username,
         filterSummary,
-        onFallbackPrint: () => {
-          setPdfCards(targetCards);
-          window.requestAnimationFrame(() => {
-            window.requestAnimationFrame(() => {
-              window.print();
-            });
-          });
-        },
+        onProgress,
       });
     },
     [cards, lang, username]
@@ -926,7 +933,6 @@ export default function App() {
         <main className="pb-[env(safe-area-inset-bottom)]">
           <OrbitalStage
             lang={lang}
-            onToggleLang={handleToggleLang}
             username={username || ''}
             activeCards={filteredActiveCards}
             masteredCards={masteredCards}
@@ -956,6 +962,7 @@ export default function App() {
             onSelectCardId={setSelectedCardId}
             onSrsReview={handleSrsReview}
             onAlreadyKnow={handleAlreadyKnow}
+            onEditCard={handleRequestEditCard}
             studyStats={studyStats}
             newCardsPerDay={newCardsPerDay}
             onChangeNewCardsPerDay={handleChangeNewCardsPerDay}
@@ -982,6 +989,7 @@ export default function App() {
                 onAutoCategorize={handleAutoCategorize}
                 onExportPdf={handleExportPdf}
                 onFocusCard={handleFocusCardInDeck}
+                editCardRequest={editCardRequest}
               />
             </Suspense>
           </SectionErrorBoundary>
@@ -1033,7 +1041,7 @@ export default function App() {
         </main>
       )}
 
-      <PrintArea lang={lang} username={username} cards={pdfCards || cards} />
+      <PrintArea lang={lang} username={username} cards={cards} />
       <OfflineSyncIndicator lang={lang} onRetrySync={handleRetrySync} />
     </div>
   );

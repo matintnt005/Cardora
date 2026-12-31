@@ -78,6 +78,8 @@ export interface Translations {
   save: string;
   cancel: string;
   editAria: string;
+  editWordAria: string;
+  showInLibrary: string;
   deleteAria: string;
   focusAria: string;
   removeCatAria: string;
@@ -101,6 +103,8 @@ export interface Translations {
   networkError: string;
   unknownAuthError: TranslationFn1Str;
   exportPdf: string;
+  generatingPdf: string;
+  generatingPdfProgress: TranslationFn2;
   printTitle: string;
   printSub: TranslationFn1;
   bulkToggle: string;
@@ -496,6 +500,8 @@ export const translations: Record<Lang, Translations> = {
     save: 'ذخیره',
     cancel: 'انصراف',
     editAria: 'ویرایش',
+    editWordAria: 'ویرایش کلمه',
+    showInLibrary: 'نمایش در کتابخانه',
     deleteAria: 'حذف',
     focusAria: 'مرور در مدار',
     removeCatAria: 'حذف دسته',
@@ -519,6 +525,8 @@ export const translations: Record<Lang, Translations> = {
     networkError: 'اتصال به سرور برقرار نشد. اتصال اینترنت را بررسی کن.',
     unknownAuthError: (code) => `مشکلی پیش اومد (${code}).`,
     exportPdf: 'خروجی PDF از همه‌ی کلمات',
+    generatingPdf: 'در حال ساخت PDF...',
+    generatingPdfProgress: (cur, total) => `در حال ساخت PDF... ${cur}/${total}`,
     printTitle: 'کارت‌های واژگان',
     printSub: (n) => `${n} کلمه`,
     bulkToggle: 'افزودن گروهی کلمات',
@@ -925,6 +933,8 @@ export const translations: Record<Lang, Translations> = {
     save: 'Save',
     cancel: 'Cancel',
     editAria: 'Edit',
+    editWordAria: 'Edit word',
+    showInLibrary: 'Show in Library',
     deleteAria: 'Delete',
     focusAria: 'Focus in orbit',
     removeCatAria: 'Remove category',
@@ -948,6 +958,8 @@ export const translations: Record<Lang, Translations> = {
     networkError: "Couldn't reach the server. Please check your internet connection.",
     unknownAuthError: (code) => `Something went wrong (${code}).`,
     exportPdf: 'Export all words as PDF',
+    generatingPdf: 'Generating PDF...',
+    generatingPdfProgress: (cur, total) => `Generating PDF... ${cur}/${total}`,
     printTitle: 'Vocabulary Cards',
     printSub: (n) => `${n} word${n === 1 ? '' : 's'}`,
     bulkToggle: 'Bulk add words',

@@ -20,9 +20,9 @@ import type { DailyStudyRecord, Lang, VocabCard } from '../types/vocab';
 import { formatCategoryName, translations } from '../lib/i18n';
 import {
   sanitizePhonetic,
-  speakWord,
   toLocalDateKey,
 } from '../lib/speechAndUtils';
+import { speakWord, stopAllAudio } from '../lib/audioController';
 import { CardoraWheelSelect } from './CardoraWheelSelect';
 import { MeaningDisplay } from './MeaningPills';
 
@@ -105,6 +105,13 @@ export const ProgressChart = memo(function ProgressChart({
   const [expandedTrailCardId, setExpandedTrailCardId] = useState<string | null>(null);
   const [categorySort, setCategorySort] = useState<CategorySortMode>('most_words');
   const [levelCategoryFilter, setLevelCategoryFilter] = useState<string>('__all__');
+
+  // Stop pronunciation when switching trail day, switching views, or unmounting
+  useEffect(() => {
+    return () => {
+      stopAllAudio();
+    };
+  }, [selectedKey, viewMode]);
 
   // Keep level category filter valid if a category is deleted
   useEffect(() => {
