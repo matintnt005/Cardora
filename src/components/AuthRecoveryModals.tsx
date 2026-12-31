@@ -93,7 +93,7 @@ export function AccountRecoveryModal({
       setResetError(t.invalidRecoveryKeyErr);
       return;
     }
-    if (newPassword.length < 6 || newPassword.length > 128) {
+    if (newPassword.length < 8 || newPassword.length > 128) {
       setResetError(t.weakNewPasswordErr);
       return;
     }
